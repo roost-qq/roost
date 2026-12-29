@@ -173,6 +173,12 @@ importers:
         specifier: 7.1.2
         version: 7.1.2
 
+  packages/adapter-qq-official:
+    dependencies:
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
   packages/cli:
     dependencies:
       '@roost/host-node':

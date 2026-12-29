@@ -157,6 +157,8 @@ export interface AdapterRuntime {
     setTimeout(fn: () => void, ms: number): unknown;
     clearTimeout(handle: unknown): void;
   };
+  /** Inbound message callback: adapters hand normalized messages to the kernel. */
+  emitMessage(message: Message): void | Promise<void>;
 }
 
 export interface AdapterBot {

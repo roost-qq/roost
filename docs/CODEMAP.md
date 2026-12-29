@@ -4,6 +4,7 @@
 
 | Package | Name | Description | Entry |
 |---|---|---|---|
+| `packages/adapter-qq-official` | `@roost/adapter-qq-official` | Roost adapter for the official QQ bot platform (adapter-qq-official) | `./dist/index.js` |
 | `packages/cli` | `@roost/cli` | roost command line interface (host-node shell) | `./dist/cli.js` |
 | `packages/depot` | `@roost/depot` | Roost dependency resolution: semver constraints, content hashing, content-addressed store layout | `./dist/index.js` |
 | `packages/host-node` | `@roost/host-node` | Roost Host API implementation for the Node shell (host-node) | `./dist/index.js` |
