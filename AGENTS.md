@@ -35,3 +35,11 @@
 - 文档中英配对（`foo.md` + `foo.en.md`），带 YAML front-matter；正式书面语。
 - 生成物（`docs/CODEMAP.md`、`docs/index.json`）不得手改，运行 `pnpm gen:codemap` / `pnpm gen:docs-index` 重生成。
 - 修改后运行 `pnpm build && pnpm test && pnpm check:gen`，全绿方可提交。
+
+## CodeScene
+
+每次改码后执行 Code Health 检查，保证改动不引入退化：
+
+After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard` and only stop when it passes.
+
+中文说明：改码后用 CodeScene MCP 对改动文件做健康检查（`code_health_review` / `code_health_score`），提交前运行 `pre_commit_code_health_safeguard` 并通过后才结束。
