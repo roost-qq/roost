@@ -181,9 +181,15 @@ importers:
 
   packages/cli:
     dependencies:
+      '@roost/adapter-qq-official':
+        specifier: workspace:*
+        version: link:../adapter-qq-official
       '@roost/host-node':
         specifier: workspace:*
         version: link:../host-node
+      '@roost/kernel':
+        specifier: workspace:*
+        version: link:../kernel
 
   packages/depot: {}
 

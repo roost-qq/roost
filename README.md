@@ -35,6 +35,7 @@ pnpm build
 pnpm test
 pnpm check:gen
 node packages/cli/dist/cli.js doctor --json
+ROOST_QQ_APP_ID=<appId> ROOST_QQ_CLIENT_SECRET=<secret> node packages/cli/dist/cli.js echo
 ```
 
 ## 许可

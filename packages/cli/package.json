@@ -14,7 +14,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@roost/host-node": "workspace:*"
+    "@roost/adapter-qq-official": "workspace:*",
+    "@roost/host-node": "workspace:*",
+    "@roost/kernel": "workspace:*"
   },
   "engines": { "node": ">=24" }
 }
