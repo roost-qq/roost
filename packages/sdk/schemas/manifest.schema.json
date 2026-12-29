@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://roost.qq.dev/schemas/manifest.v1.json",
+  "title": "Roost module manifest",
+  "type": "object",
+  "required": ["name", "version", "kind", "license", "api", "engines", "platforms"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "version": { "type": "string" },
+    "kind": {
+      "enum": ["shell", "ui", "adapter", "ai-provider", "agent", "feature", "storage", "panel", "tool"]
+    },
+    "description": { "type": "string" },
+    "license": { "type": "string" },
+    "licenseClass": { "enum": ["oss", "source-available", "proprietary"] },
+    "api": { "const": 1 },
+    "engines": {
+      "type": "object",
+      "required": ["kernel"],
+      "properties": { "kernel": { "type": "string" } }
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "enum": ["node", "android", "ios", "dsh"] }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "enum": ["net", "fs:data", "storage", "spawn", "native", "notify", "schedule", "clipboard"]
+      }
+    },
+    "isolation": { "enum": ["in-process", "worker", "process"] },
+    "provides": { "type": "array", "items": { "type": "string" } },
+    "requires": { "type": "array", "items": { "type": "string" } },
+    "deps": { "type": "object" },
+    "maintainers": { "type": "array", "items": { "type": "string" } },
+    "sourceUrl": { "type": "string" },
+    "attribution": { "type": "string" },
+    "aiHints": { "type": "object" }
+  }
+}

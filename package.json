@@ -1,0 +1,25 @@
+{
+  "name": "roost",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Roost — modular, multi-platform bot runtime (kernel + modules)",
+  "license": "MPL-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "node --test packages/*/test/*.test.mjs",
+    "gen:codemap": "node scripts/gen-codemap.mjs",
+    "gen:docs-index": "node scripts/gen-docs-index.mjs",
+    "check:gen": "node scripts/gen-codemap.mjs --check && node scripts/gen-docs-index.mjs --check",
+    "cli": "node packages/cli/dist/cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3"
+  }
+}

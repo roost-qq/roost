@@ -1,0 +1,79 @@
+{
+  "generatedBy": "scripts/gen-docs-index.mjs",
+  "docs": [
+    {
+      "id": "ADR-0001",
+      "title": "ADR-0001 单仓结构与内核契约基线",
+      "lang": "zh-CN",
+      "type": "adr",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "adr",
+        "monorepo",
+        "kernel"
+      ],
+      "summary": "Roost 采用单仓多包结构；内核零运行时依赖，仅通过 Host API 访问平台能力；包产物以 tsc 生成的 JS 发布。",
+      "related": [
+        "ADR-0001-EN"
+      ],
+      "path": "docs/adr/0001-monorepo-and-kernel-contract.md",
+      "hash": "33fee33c448b771af4d89a4e54593747fd4bbe7044af9d408e70b78636444445"
+    },
+    {
+      "id": "ADR-0001-EN",
+      "title": "ADR-0001 Monorepo layout and kernel contract baseline",
+      "lang": "en",
+      "type": "adr",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "adr",
+        "monorepo",
+        "kernel"
+      ],
+      "summary": "Roost uses a single-repo multi-package layout; the kernel has zero runtime dependencies and reaches platform capabilities only through the Host API; packages ship tsc-emitted JS.",
+      "related": [
+        "ADR-0001"
+      ],
+      "path": "docs/adr/0001-monorepo-and-kernel-contract.en.md",
+      "hash": "6d2650a5b1ac83db5a58ae40852b9111b23294fdf4fa6683bbe59982f6d4baae"
+    },
+    {
+      "id": "GLOSSARY",
+      "title": "Roost 术语表",
+      "lang": "zh-CN",
+      "type": "reference",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "glossary",
+        "terminology"
+      ],
+      "summary": "Roost 项目统一术语与英文译法。",
+      "related": [
+        "GLOSSARY-EN"
+      ],
+      "path": "docs/GLOSSARY.md",
+      "hash": "3b3d03da9b0f3b8387d7668db68b2da7713e160c9d515891c3102276d06f8f0e"
+    },
+    {
+      "id": "GLOSSARY-EN",
+      "title": "Roost Glossary",
+      "lang": "en",
+      "type": "reference",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "glossary",
+        "terminology"
+      ],
+      "summary": "Unified terminology and English translations for the Roost project.",
+      "related": [
+        "GLOSSARY"
+      ],
+      "path": "docs/GLOSSARY.en.md",
+      "hash": "df6979868810dc5f381941f16ba6658855ccdb808453e87be02648a600b4b616"
+    }
+  ]
+}

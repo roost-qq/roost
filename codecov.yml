@@ -1,0 +1,39 @@
+coverage:
+  status:
+    project:
+      default:
+        target: 80%
+        threshold: 1%
+    patch:
+      default:
+        target: 85%
+  precision: 2
+  round: down
+
+comment:
+  layout: "reach,diff,flags,files"
+  behavior: default
+  require_changes: false
+
+flags:
+  kernel:
+    paths:
+      - packages/kernel/src
+  sdk:
+    paths:
+      - packages/sdk/src
+  depot:
+    paths:
+      - packages/depot/src
+  host-node:
+    paths:
+      - packages/host-node/src
+  cli:
+    paths:
+      - packages/cli/src
+
+ignore:
+  - "**/dist/**"
+  - "**/test/**"
+  - "scripts/**"
+  - "docs/**"

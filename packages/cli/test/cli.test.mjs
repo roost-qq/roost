@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MPL-2.0
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const cli = join(here, "..", "dist", "cli.js");
+
+function run(args) {
+  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+}
+
+test("roost version --json prints name and version", () => {
+  const res = run(["version", "--json"]);
+  assert.equal(res.status, 0);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.name, "@roost/cli");
+  assert.equal(out.version, "0.1.0");
+});
+
+test("roost doctor --json reports runtime environment", () => {
+  const res = run(["doctor", "--json"]);
+  assert.equal(res.status, 0);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.ok, true);
+  assert.equal(out.node, process.version);
+  assert.equal(typeof out.platform.os, "string");
+});
+
+test("unknown command exits with code 2 and structured error", () => {
+  const res = run(["nope", "--json"]);
+  assert.equal(res.status, 2);
+  const out = JSON.parse(res.stderr);
+  assert.equal(out.ok, false);
+  assert.equal(out.error.code, "ROOST-E-CLI-001");
+});

@@ -1,0 +1,22 @@
+{
+  "name": "@roost/depot",
+  "version": "0.1.0",
+  "description": "Roost dependency resolution: semver constraints, content hashing, content-addressed store layout",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {},
+  "engines": { "node": ">=22.13" }
+}

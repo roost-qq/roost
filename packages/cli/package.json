@@ -1,0 +1,20 @@
+{
+  "name": "@roost/cli",
+  "version": "0.1.0",
+  "description": "roost command line interface (host-node shell)",
+  "license": "MPL-2.0",
+  "type": "module",
+  "bin": {
+    "roost": "./dist/cli.js"
+  },
+  "main": "./dist/cli.js",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@roost/host-node": "workspace:*"
+  },
+  "engines": { "node": ">=22.13" }
+}

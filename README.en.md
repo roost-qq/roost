@@ -1,0 +1,38 @@
+# Roost
+
+A modular, cross-platform bot runtime: one headless kernel (`@roost/kernel`) plus removable modules. CLI, WebUI, desktop app, DSH plugin and mobile apps are all combinations of the same kernel with different modules.
+
+> 中文：见 [README.md](README.md)。
+
+## Status
+
+Phase 0 foundation (v0.1 in progress): kernel, SDK contracts, Depot resolution helpers, the `host-node` host and the `roost` CLI are in place; feature modules (adapters, model providers, conversation runtimes, marketplace, MCP, etc.) follow the roadmap.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `packages/kernel` | Kernel: reversible effects, service injection, fiber lifecycle |
+| `packages/sdk` | Public contracts: manifest types, message model, service interfaces, JSON Schema |
+| `packages/depot` | Dependency resolution: semver constraints, content hashing, content-addressed store layout |
+| `packages/host-node` | Host API implementation for the Node shell (only package importing `node:fs` etc.) |
+| `packages/cli` | `roost` CLI (`version`, `doctor`, `module list`) |
+| `docs/` | Glossary, ADRs, code map, machine-readable index |
+| `scenarios/` | Scenario test catalogue (skeleton) |
+| `rules/` | Rule library (skeleton, rules as code) |
+
+## Quick start
+
+Requires Node ≥ 22.13 (24 LTS recommended) and pnpm.
+
+```bash
+pnpm install
+pnpm build
+pnpm test
+pnpm check:gen
+node packages/cli/dist/cli.js doctor --json
+```
+
+## License
+
+MPL-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

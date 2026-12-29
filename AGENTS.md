@@ -1,0 +1,37 @@
+# AGENTS.md
+
+本文件是 AI 与自动化工具进入本仓库的入口。阅读顺序：`llms.txt` → `docs/index.json` → 本文件路由表 → 目标包源码 → `pnpm test` 自证。
+
+## 常用命令
+
+| 命令 | 作用 |
+|---|---|
+| `pnpm install` | 安装工作区依赖 |
+| `pnpm build` | 按依赖顺序编译全部包到 `dist/` |
+| `pnpm test` | 对发布产物运行 `node --test` 测试 |
+| `pnpm typecheck` | 仅类型检查，不产出 |
+| `pnpm check:gen` | 校验生成物（`docs/CODEMAP.md`、`docs/index.json`）与重跑一致 |
+| `node packages/cli/dist/cli.js doctor --json` | 环境自检（机器可读） |
+
+## 修改路由表
+
+| 要改什么 | 去哪里 |
+|---|---|
+| 模块生命周期、服务注入、可逆副作用 | `packages/kernel/src/index.ts` |
+| 模块清单字段、消息模型、服务契约 | `packages/sdk/src/index.ts`、`packages/sdk/schemas/manifest.schema.json` |
+| 版本约束、哈希、存储布局 | `packages/depot/src/index.ts` |
+| Host API（文件、哈希、时间、UUID） | `packages/host-node/src/index.ts` |
+| 命令行子命令与 JSON 输出 | `packages/cli/src/cli.ts` |
+| 架构决策 | `docs/adr/`（中英配对，新增下一条编号） |
+| 术语译法 | `docs/GLOSSARY.md` 与 `docs/GLOSSARY.en.md` |
+
+## 硬约束
+
+- 源码以 TypeScript 为准；发布产物由 `tsc` 生成到 `dist/`，测试针对发布产物运行。
+- 运行时零外部依赖：内核与基础包只使用 Node 内置与 Web 标准，`dependencies` 保持为空（工作区引用除外）。
+- 仅 `host-node` 直接导入 `node:fs`、`node:crypto`、`node:os`；其他包通过 Host API 访问。
+- 单文件 ≤ 800 行；具名导出；无全局单例；跨模块只经公开契约。
+- 新文件带 SPDX 头：`// SPDX-License-Identifier: MPL-2.0`。
+- 文档中英配对（`foo.md` + `foo.en.md`），带 YAML front-matter；正式书面语。
+- 生成物（`docs/CODEMAP.md`、`docs/index.json`）不得手改，运行 `pnpm gen:codemap` / `pnpm gen:docs-index` 重生成。
+- 修改后运行 `pnpm build && pnpm test && pnpm check:gen`，全绿方可提交。
