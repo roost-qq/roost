@@ -40,6 +40,44 @@
       "hash": "6d2650a5b1ac83db5a58ae40852b9111b23294fdf4fa6683bbe59982f6d4baae"
     },
     {
+      "id": "ADR-0002",
+      "title": "ADR-0002 官方 QQ 机器人适配器（adapter-qq-official）",
+      "lang": "zh-CN",
+      "type": "adr",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "adr",
+        "adapter",
+        "qq-official"
+      ],
+      "summary": "adapter-qq-official 是 kind 为 adapter 的模块，首期仅实现 QQ 官方机器人；分层与账号模型参考 aurabot V2 适配器做法，基于 Roost 的 adapter@1 契约。",
+      "related": [
+        "ADR-0002-EN"
+      ],
+      "path": "docs/adr/0002-official-qq-adapter.md",
+      "hash": "7dd929a827ef28d119350227c011aa320ba901d5cae93719c739f18eb17440c3"
+    },
+    {
+      "id": "ADR-0002-EN",
+      "title": "ADR-0002 Official QQ bot adapter (adapter-qq-official)",
+      "lang": "en",
+      "type": "adr",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "adr",
+        "adapter",
+        "qq-official"
+      ],
+      "summary": "adapter-qq-official is an adapter-kind module implementing only the QQ Official Bot initially; layering and account model follow the aurabot V2 adapter approach on the Roost adapter@1 contract.",
+      "related": [
+        "ADR-0002"
+      ],
+      "path": "docs/adr/0002-official-qq-adapter.en.md",
+      "hash": "ae659aebc2a0da813b173ec18e2b64318feda7db161043b1f999aa3aa7f8616a"
+    },
+    {
       "id": "GLOSSARY",
       "title": "Roost 术语表",
       "lang": "zh-CN",

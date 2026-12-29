@@ -149,3 +149,25 @@ export interface MemoryService {
   recall(query: string, scope: { botId: string; channelId: string; userId?: string }): Promise<unknown[]>;
   remember(entry: { text: string; scope: { botId: string; channelId: string; userId?: string } }): Promise<void>;
 }
+
+/** Adapter contract (`adapter@1`): platform modules connect and emit unified messages. */
+export interface AdapterRuntime {
+  log(...args: unknown[]): void;
+  timers: {
+    setTimeout(fn: () => void, ms: number): unknown;
+    clearTimeout(handle: unknown): void;
+  };
+}
+
+export interface AdapterBot {
+  readonly id: string;
+  send(message: Message): Promise<{ id: string }>;
+  close(): Promise<void>;
+}
+
+export interface AdapterSpec<C = unknown> {
+  platform: string;
+  name?: string;
+  events: string[];
+  connect(rawConfig: C, runtime: AdapterRuntime): Promise<AdapterBot>;
+}

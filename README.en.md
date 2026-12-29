@@ -1,5 +1,7 @@
 # Roost
 
+[![CodeScene Average Code Health](https://codescene.io/projects/89866/status-badges/average-code-health)](https://codescene.io/projects/89866) [![codecov](https://codecov.io/gh/roost-qq/roost/branch/main/graph/badge.svg)](https://codecov.io/gh/roost-qq/roost)
+
 A modular, cross-platform bot runtime: one headless kernel (`@roost/kernel`) plus removable modules. CLI, WebUI, desktop app, DSH plugin and mobile apps are all combinations of the same kernel with different modules.
 
 > 中文：见 [README.md](README.md)。

@@ -1,5 +1,7 @@
 # Roost
 
+[![CodeScene Average Code Health](https://codescene.io/projects/89866/status-badges/average-code-health)](https://codescene.io/projects/89866) [![codecov](https://codecov.io/gh/roost-qq/roost/branch/main/graph/badge.svg)](https://codecov.io/gh/roost-qq/roost)
+
 模块化、跨平台的机器人运行时：一个无界面内核（`@roost/kernel`）加可装卸模块；CLI、WebUI、桌面软件、DSH 插件与移动端都是同一内核加不同模块的组合结果。
 
 > English: see [README.en.md](README.en.md).
