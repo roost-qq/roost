@@ -35,6 +35,7 @@
 - 文档中英配对（`foo.md` + `foo.en.md`），带 YAML front-matter；正式书面语。
 - 生成物（`docs/CODEMAP.md`、`docs/index.json`）不得手改，运行 `pnpm gen:codemap` / `pnpm gen:docs-index` 重生成。
 - 修改后运行 `pnpm build && pnpm test && pnpm check:gen`，全绿方可提交。
+- 命名遵循 `docs/conventions/naming.md`（中英配对）：包名、模块名、服务契约（`<domain>.<name>@<major>`）、事件（`<domain>.<past-tense-verb>`）、HTTP 路径、CLI、环境变量、错误码统一格式。
 
 ## CodeScene
 

@@ -78,6 +78,46 @@
       "hash": "ae659aebc2a0da813b173ec18e2b64318feda7db161043b1f999aa3aa7f8616a"
     },
     {
+      "id": "CONV-NAMING",
+      "title": "Roost 命名规范",
+      "lang": "zh-CN",
+      "type": "policy",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "convention",
+        "naming",
+        "api",
+        "modules"
+      ],
+      "summary": "Roost 包名、模块名、服务契约、事件、HTTP API、CLI、环境变量、配置键、代码与文档的统一命名规则。",
+      "related": [
+        "CONV-NAMING-EN"
+      ],
+      "path": "docs/conventions/naming.md",
+      "hash": "348ddc470b09a2692f20a6104af786b9d50163b53366a2f17e6164ce6bb7a362"
+    },
+    {
+      "id": "CONV-NAMING-EN",
+      "title": "Roost Naming Conventions",
+      "lang": "en",
+      "type": "policy",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "convention",
+        "naming",
+        "api",
+        "modules"
+      ],
+      "summary": "Unified naming rules for Roost package names, module names, service contracts, events, HTTP APIs, CLI, environment variables, config keys, code and documentation.",
+      "related": [
+        "CONV-NAMING"
+      ],
+      "path": "docs/conventions/naming.en.md",
+      "hash": "da6e7d3cf3b5c07fb7c9573e2ad83889bf10757c5c5af09fa58afc606687348e"
+    },
+    {
       "id": "GLOSSARY",
       "title": "Roost 术语表",
       "lang": "zh-CN",
