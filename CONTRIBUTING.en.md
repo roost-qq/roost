@@ -4,7 +4,7 @@ Thanks for contributing to Roost. 中文：见 [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## Workflow
 
-1. Install Node ≥ 22.13 (24 LTS recommended) and pnpm.
+1. Install Node ≥ 24 (LTS) and pnpm.
 2. `pnpm install && pnpm build && pnpm test && pnpm check:gen`.
 3. Branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`.
 4. Use Conventional Commits in English (e.g. `feat(kernel): add service injection`).

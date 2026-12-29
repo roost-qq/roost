@@ -16,5 +16,5 @@
   "dependencies": {
     "@roost/host-node": "workspace:*"
   },
-  "engines": { "node": ">=22.13" }
+  "engines": { "node": ">=24" }
 }

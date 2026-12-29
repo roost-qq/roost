@@ -4,7 +4,7 @@
 
 ## 开发流程
 
-1. 安装 Node ≥ 22.13（推荐 24 LTS）与 pnpm。
+1. 安装 Node ≥ 24（LTS）与 pnpm。
 2. `pnpm install && pnpm build && pnpm test && pnpm check:gen`。
 3. 从 `main` 开分支：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`。
 4. 提交信息使用 Conventional Commits（英文，如 `feat(kernel): add service injection`）。
