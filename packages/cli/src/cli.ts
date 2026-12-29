@@ -25,7 +25,56 @@ function print(value: unknown, json: boolean): void {
   }
 }
 
-function main(): number {
+async function runEcho(json: boolean): Promise<void> {
+  const appId = process.env.ROOST_QQ_APP_ID?.trim() ?? "";
+  const clientSecret = process.env.ROOST_QQ_CLIENT_SECRET?.trim() ?? "";
+  if (!appId || !clientSecret) {
+    const message = "ROOST_QQ_APP_ID and ROOST_QQ_CLIENT_SECRET are required";
+    process.stderr.write(
+      json ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-002", message } })}\n` : `${message}\n`,
+    );
+    process.exitCode = 2;
+    return;
+  }
+  const { startEcho } = await import("./echo.js");
+  const logger = (line: string) => (json ? process.stderr : process.stdout).write(`${line}\n`);
+  const echo = await startEcho({ appId, clientSecret, logger });
+  if (json) process.stdout.write(`${JSON.stringify({ ok: true, event: "listening", appId })}\n`);
+  const shutdown = () => {
+    void echo.dispose().then(
+      () => process.exit(0),
+      () => process.exit(0),
+    );
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+  await new Promise<void>(() => {});
+}
+
+function runDoctor(info: CliInfo, json: boolean): number {
+  const host = createNodeHost();
+  const report = {
+    ok: true,
+    name: info.name,
+    version: info.version,
+    node: process.version,
+    platform: host.platform,
+    dataDir: host.dataDir,
+  };
+  print(
+    json ? report : `roost ${info.version} · node ${process.version} · ${host.platform.os}/${host.platform.arch} · data ${host.dataDir}`,
+    json,
+  );
+  return 0;
+}
+
+function runModuleList(json: boolean): number {
+  const result = { ok: true, modules: [] as unknown[] };
+  print(json ? result : "no modules installed", json);
+  return 0;
+}
+
+function main(): number | Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -52,6 +101,7 @@ function main(): number {
         "Commands:",
         "  version            Print version (--json for machine-readable output)",
         "  doctor             Check runtime environment (--json)",
+        "  echo               Start QQ official echo bot (env: ROOST_QQ_APP_ID, ROOST_QQ_CLIENT_SECRET)",
         "  module list        List installed modules (--json)",
         "  help               Show this help",
       ].join("\n"),
@@ -59,27 +109,20 @@ function main(): number {
     );
     return 0;
   }
-  if (command === "doctor") {
-    const host = createNodeHost();
-    const report = {
-      ok: true,
-      name: info.name,
-      version: info.version,
-      node: process.version,
-      platform: host.platform,
-      dataDir: host.dataDir,
-    };
-    print(json ? report : `roost ${info.version} · node ${process.version} · ${host.platform.os}/${host.platform.arch} · data ${host.dataDir}`, json);
-    return 0;
-  }
-  if (command === "module" && sub === "list") {
-    const result = { ok: true, modules: [] as unknown[] };
-    print(json ? result : "no modules installed", json);
-    return 0;
-  }
+  if (command === "doctor") return runDoctor(info, json);
+  if (command === "echo") return runEcho(json);
+  if (command === "module" && sub === "list") return runModuleList(json);
   const message = `unknown command: ${[command, sub].filter(Boolean).join(" ")}`;
   process.stderr.write(json ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-001", message } })}\n` : `${message}\n`);
   return 2;
 }
 
-process.exitCode = main();
+const result = main();
+if (typeof result === "number") {
+  process.exitCode = result;
+} else {
+  void result.catch((error) => {
+    process.stderr.write(`${String(error)}\n`);
+    process.exitCode = 2;
+  });
+}
