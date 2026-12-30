@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { QQGateway } from "../dist/index.js";
+import { QQGateway } from "../src/index.ts";
 
 function createFakeTimers() {
   let now = 0;
