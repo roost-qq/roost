@@ -6,8 +6,9 @@ import type { AdapterBot, AdapterRuntime, AdapterSpec, Message } from "@roost/sd
 import { AccessTokenProvider } from "./access-token.js";
 import { QQGateway, type QQGatewaySocket } from "./gateway.js";
 import { normalizeDispatch } from "./inbound.js";
-import { QQOpenApi } from "./openapi.js";
+import { QQOpenApi, type QQMessageReceipt } from "./openapi.js";
 import { toQQPayload, type QQOutboundPayload } from "./outbound.js";
+import { createGroupReplyTracker, type GroupReplyTracker, type PassiveReplyDecision } from "./reply-tracker.js";
 
 export interface QQOfficialOptions {
   appId: string;
@@ -18,6 +19,7 @@ export interface QQOfficialOptions {
   tokenEndpoint?: string;
   fetchImpl?: typeof fetch;
   socketFactory?: (url: string) => QQGatewaySocket;
+  now?: () => number;
 }
 
 export const PLATFORM = "qq-official";
@@ -34,12 +36,14 @@ function mergeOptions(defaults: Partial<QQOfficialOptions>, config: QQOfficialOp
   const tokenEndpoint = config.tokenEndpoint ?? defaults.tokenEndpoint;
   const fetchImpl = config.fetchImpl ?? defaults.fetchImpl;
   const socketFactory = config.socketFactory ?? defaults.socketFactory;
+  const now = config.now ?? defaults.now;
   if (intents !== undefined) merged.intents = intents;
   if (wsUrl !== undefined) merged.wsUrl = wsUrl;
   if (apiBase !== undefined) merged.apiBase = apiBase;
   if (tokenEndpoint !== undefined) merged.tokenEndpoint = tokenEndpoint;
   if (fetchImpl !== undefined) merged.fetchImpl = fetchImpl;
   if (socketFactory !== undefined) merged.socketFactory = socketFactory;
+  if (now !== undefined) merged.now = now;
   return merged;
 }
 
@@ -56,15 +60,29 @@ async function resolveGatewayUrl(config: QQOfficialOptions, api: QQOpenApi): Pro
   return url;
 }
 
-function sendBotMessage(api: QQOpenApi, message: Message): Promise<{ id: string }> {
+function sendBotMessage(
+  api: QQOpenApi,
+  message: Message,
+  tracker: GroupReplyTracker,
+): Promise<{ id: string }> {
   const payload: QQOutboundPayload = toQQPayload(message);
+  let autoReply: PassiveReplyDecision | undefined;
+  if (message.channel.type === "group" && payload.msg_id === undefined) {
+    autoReply = tracker.resolveAutoReplyMsgId(message.channel.id);
+    if (autoReply) payload.msg_id = autoReply.msgId;
+  }
+  let sending: Promise<QQMessageReceipt>;
   if (message.channel.type === "group") {
-    return api.sendGroupMessage(message.channel.id, payload).then((receipt) => ({ id: receipt.id ?? "" }));
+    sending = api.sendGroupMessage(message.channel.id, payload);
+  } else if (message.channel.type === "private") {
+    sending = api.sendPrivateMessage(message.channel.id, payload);
+  } else {
+    return Promise.reject(new Error(`adapter-qq-official: unsupported channel type "${message.channel.type}"`));
   }
-  if (message.channel.type === "private") {
-    return api.sendPrivateMessage(message.channel.id, payload).then((receipt) => ({ id: receipt.id ?? "" }));
-  }
-  return Promise.reject(new Error(`adapter-qq-official: unsupported channel type "${message.channel.type}"`));
+  return sending.then((receipt) => {
+    if (autoReply) tracker.confirmAutoReply(autoReply.state);
+    return { id: receipt.id ?? "" };
+  });
 }
 
 export function createQQOfficialSpec(defaults: Partial<QQOfficialOptions> = {}): AdapterSpec<QQOfficialOptions> {
@@ -75,6 +93,8 @@ export function createQQOfficialSpec(defaults: Partial<QQOfficialOptions> = {}):
     async connect(rawConfig: QQOfficialOptions, runtime: AdapterRuntime): Promise<AdapterBot> {
       const config = mergeOptions(defaults, rawConfig);
       validateConfig(config);
+      const now = config.now ?? Date.now;
+      const tracker = createGroupReplyTracker(now);
       const tokens = new AccessTokenProvider({
         appId: config.appId,
         clientSecret: config.clientSecret,
@@ -95,8 +115,9 @@ export function createQQOfficialSpec(defaults: Partial<QQOfficialOptions> = {}):
         timers: runtime.timers,
         log: runtime.log,
         onDispatch: (event, data) => {
-          const message = normalizeDispatch(event, data, { appId: config.appId });
+          const message = normalizeDispatch(event, data, { appId: config.appId, now });
           if (!message) return;
+          if (message.channel.type === "group") tracker.recordInbound(message.channel.id, message.id);
           void Promise.resolve(runtime.emitMessage(message)).catch((error) => {
             runtime.log("adapter-qq-official: emitMessage failed", error);
           });
@@ -105,7 +126,7 @@ export function createQQOfficialSpec(defaults: Partial<QQOfficialOptions> = {}):
       await gateway.connect();
       return {
         id: config.appId,
-        send: (message) => sendBotMessage(api, message),
+        send: (message) => sendBotMessage(api, message, tracker),
         close: async () => {
           gateway.close();
         },

@@ -27,7 +27,7 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 | `apiBase` | `string` | 否 | OpenAPI 基础地址，默认 `https://api.sgroup.qq.com` |
 | `tokenEndpoint` | `string` | 否 | access token 接口地址，默认 `https://bots.qq.com/app/getAppAccessToken` |
 
-`fetchImpl` 与 `socketFactory` 为测试注入点，生产环境无需设置。
+`fetchImpl`、`socketFactory` 与 `now`（时间源，默认 `Date.now`）为测试注入点，生产环境无需设置。
 
 ## 建议环境变量
 
@@ -42,6 +42,15 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 - 出站：按 `channel.type` 调用群消息或私聊消息接口，`reply` 段映射为 `msg_id`。
 - 能力声明服务 `adapter.qq-official.capabilities@1`：`markdown: false`、`buttons: false`、`recall: true`、`edit: false`、`mediaUpload: false`、`maxTextLen: 2000`、`rateLimit: 5`。
 - 服务名：`adapter.qq-official@1`（机器人实例）、`adapter.qq-official.capabilities@1`（能力声明）。
+
+## 群聊被动回复
+
+QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需开启「机器人主动在群聊内发言」开关。适配器在每个连接闭包内按群记录最近一条 `GROUP_AT_MESSAGE_CREATE` 入站消息的 `msg_id`（私聊不记录），并在群消息出站时按以下规则补齐：
+
+- 仅在 `channel.type: group` 且消息体未显式携带 `msg_id` 时补齐；显式 `reply` 段优先，不消耗自动回复额度。
+- 被动回复窗口为入站后 5 分钟（300000 ms，含边界），同一条入站消息最多自动回复 5 次；新入站群消息会替换记录并重置计数。
+- 只有发送成功的自动回复消耗额度；发送失败不消耗，重试仍可使用同一 `msg_id`。
+- 私聊、其他群、超出窗口或超过次数的群发送行为不变，不补 `msg_id`。
 
 ## 限制
 

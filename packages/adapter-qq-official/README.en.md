@@ -27,7 +27,7 @@ related: [PKG-ADAPTER-QQ-OFFICIAL, ADR-0002-EN]
 | `apiBase` | `string` | No | OpenAPI base URL, defaults to `https://api.sgroup.qq.com` |
 | `tokenEndpoint` | `string` | No | Access token endpoint, defaults to `https://bots.qq.com/app/getAppAccessToken` |
 
-`fetchImpl` and `socketFactory` are injection points for tests and are not required in production.
+`fetchImpl`, `socketFactory`, and `now` (clock source, defaults to `Date.now`) are injection points for tests and are not required in production.
 
 ## Suggested environment variables
 
@@ -42,6 +42,15 @@ A later CLI task reads these variables and injects them into the module configur
 - Outbound: group or C2C message endpoints are selected by `channel.type`; a `reply` segment maps to `msg_id`.
 - Capability service `adapter.qq-official.capabilities@1`: `markdown: false`, `buttons: false`, `recall: true`, `edit: false`, `mediaUpload: false`, `maxTextLen: 2000`, `rateLimit: 5`.
 - Service names: `adapter.qq-official@1` (bot instance) and `adapter.qq-official.capabilities@1` (capability declaration).
+
+## Group passive replies
+
+In official QQ groups, a message carrying an inbound `msg_id` is a passive reply and does not require the "allow the bot to speak proactively in group chats" switch. Each connection closure tracks the most recent `GROUP_AT_MESSAGE_CREATE` inbound `msg_id` per group (C2C messages are not tracked) and fills it into outbound group messages under the following rules:
+
+- Applied only when `channel.type: group` and the payload has no explicit `msg_id`; an explicit `reply` segment takes precedence and does not consume the automatic reply quota.
+- The passive reply window is 5 minutes (300000 ms, inclusive) after the inbound message, with at most 5 automatic replies per inbound message; a newer inbound group message replaces the record and resets the counter.
+- Only successful automatic replies consume quota; failed sends do not, so a retry can still reuse the same `msg_id`.
+- C2C sends, other groups, expired records, and exhausted quotas keep the previous behavior without a `msg_id`.
 
 ## Limitations
 
