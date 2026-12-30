@@ -10,5 +10,6 @@
   "permissions": ["net"],
   "isolation": "in-process",
   "provides": ["adapter@1", "platform:qq-official"],
-  "maintainers": ["tdcq9594"]
+  "maintainers": ["tdcq9594"],
+  "budget": { "maxSrcLines": 1200, "maxFiles": 12, "maxExports": 30 }
 }

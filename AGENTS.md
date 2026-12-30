@@ -34,6 +34,7 @@
 - 运行时零外部依赖：内核与基础包只使用 Node 内置与 Web 标准，`dependencies` 保持为空（工作区引用除外）。
 - 仅 `host-node` 直接导入 `node:fs`、`node:crypto`、`node:os`；其他包通过 Host API 访问。
 - 单文件 ≤ 800 行；具名导出；无全局单例；跨模块只经公开契约。
+- 模块规模预算：单包 `src` 行数 / 文件数 / 导出数受 `check:module-size` 约束（基础包 ≤ 1200 行，其余 ≤ 2000 行；文件 ≤ 12；导出 ≤ 30），超出须拆分。
 - 新文件带 SPDX 头：`// SPDX-License-Identifier: MPL-2.0`。
 - 文档中英配对（`foo.md` + `foo.en.md`），带 YAML front-matter；正式书面语。
 - 生成物（`docs/CODEMAP.md`、`docs/index.json`）不得手改，运行 `pnpm gen:codemap` / `pnpm gen:docs-index` 重生成。

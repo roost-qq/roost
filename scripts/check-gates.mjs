@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { run as runL1 } from "./check-l1.mjs";
 import { run as runSpdx } from "./check-spdx.mjs";
 import { run as runLines } from "./check-lines.mjs";
+import { run as runModuleSize } from "./check-module-size.mjs";
 import { run as runDocs } from "./check-docs.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -22,6 +23,7 @@ function collect() {
     runL1(),
     runSpdx(),
     runLines(),
+    runModuleSize(),
     runDocs(),
     runGenerated("codemap", "gen-codemap.mjs"),
     runGenerated("docs-index", "gen-docs-index.mjs"),
