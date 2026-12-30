@@ -1,0 +1,14 @@
+{
+  "name": "host-dsh",
+  "version": "0.1.0",
+  "kind": "shell",
+  "description": "Roost Host API shell plugin for the DeepSeek Harness (DSH) host",
+  "license": "MPL-2.0",
+  "api": 1,
+  "engines": { "kernel": "^0.1.0" },
+  "platforms": ["dsh"],
+  "permissions": ["fs:data"],
+  "isolation": "in-process",
+  "provides": ["host@1"],
+  "maintainers": ["tdcq9594"]
+}
