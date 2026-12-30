@@ -40,6 +40,12 @@
 - 生成物（`docs/CODEMAP.md`、`docs/index.json`）不得手改，运行 `pnpm gen:codemap` / `pnpm gen:docs-index` 重生成。
 - 修改后运行 `pnpm build && pnpm test && pnpm check:gen`，全绿方可提交。
 - 命名遵循 `docs/conventions/naming.md`（中英配对）：包名、模块名、服务契约（`<domain>.<name>@<major>`）、事件（`<domain>.<past-tense-verb>`）、HTTP 路径、CLI、环境变量、错误码统一格式。
+- **边界与安全默认（规则 R-006–R-009，细则见 `docs/conventions/boundaries.md` 中英配对）**：
+  - 身份/复合键必须结构化解析与编码（限定 `platform:id` 与无冒号纯 id 分离；禁止裸拼接作安全键），未支持配置/保留字段必须显式拒绝（fail-closed），安全控制读写失败默认拒绝并写后确认；
+  - 模块安装/生命周期必须原子化（`apply` 失败逆序回滚，不留监听/服务/定时器；内核 `startFiber` 失败自动执行 disposer）；
+  - 事件模块必须按 `platform + botAccount(+channel/成员)` 过滤来源并核验账户，回复只回来源入口；
+  - 密钥脱敏覆盖主密钥与全部认证头值及所有错误/日志表面（含 cause 链/statusText/流内错误/回调）；等待与清理必须可取消或有界（含 `reader.cancel`、退避、逐事件取消）；失败回合不进入历史；
+  - 每个涉及边界的任务必须先在任务书包含威胁模型与负向测试矩阵，验收由主会话独立构造对抗探针（见 `handoff-roost/templates/` 与 PM-0002/PM-0001）；缺陷修复须附复盘/规则更新。
 
 ## CodeScene
 
