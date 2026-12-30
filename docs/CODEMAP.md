@@ -5,6 +5,7 @@
 | Package | Name | Description | Entry |
 |---|---|---|---|
 | `packages/adapter-qq-official` | `@roost/adapter-qq-official` | Roost adapter for the official QQ bot platform (adapter-qq-official) | `./dist/index.js` |
+| `packages/agent-command` | `@roost/agent-command` | Roost AstrBot-style command and conversation agent module (agent-command) | `./dist/index.js` |
 | `packages/ai-provider-openai-compatible` | `@roost/ai-provider-openai-compatible` | Roost AI provider for OpenAI-compatible /chat/completions endpoints (ai-provider-openai-compatible) | `./dist/index.js` |
 | `packages/cli` | `@roost/cli` | roost command line interface (host-node shell) | `./dist/cli.js` |
 | `packages/depot` | `@roost/depot` | Roost dependency resolution: semver constraints, content hashing, content-addressed store layout | `./dist/index.js` |
