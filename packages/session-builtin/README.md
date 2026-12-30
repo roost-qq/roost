@@ -59,7 +59,7 @@ related: [PKG-SESSION-BUILTIN-EN]
 - 群、频道、线程默认 `per-chat`：按 `platform + botAccount + container.kind + container.id` 隔离（线程同时纳入 `parentId`）。
 - 私聊默认 `per-channel-peer`：按 `platform + botAccount + peerId` 隔离，`peerId` 缺省时依次回退到 `senderId` 与 `container.id`。
 - 私聊 `per-channel`：按 `platform + botAccount + container.id` 隔离，忽略 `peerId`。
-- 0.1 仅支持上述两种 `dmScope` 与 `per-chat` 容器模式；`per-thread`、`per-guild`、`linked-channels`、`per-member`、`hybrid`、`per-peer`、`main` 等模式在 0.2 及以后提供，当前传入会抛出明确错误。
+- 0.1 仅支持上述两种 `dmScope`、`per-chat` 容器模式与 `group: "group-shared"`（默认值，可显式传入）；`per-thread`、`per-guild`、`linked-channels`、`per-member`、`hybrid`、`per-peer`、`main` 等模式以及任何显式 `memoryScope`、`threadInherit` 取值（包括 `"none"`）在 0.2 及以后提供，当前传入会在生成标识前抛出以 `scope:` 开头的明确错误。
 
 ## 失败条件
 

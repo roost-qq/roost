@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONTRACTS } from "@roost/sdk";
-import { AGENT_SERVICE } from "../src/index.ts";
+import { AGENT_SERVICE, createMetrics, executeCommand, resolveConfig } from "../src/index.ts";
 import {
   createAgentEnv,
   createFakeAi,
@@ -205,6 +205,155 @@ test("group switch persists through storage.kv across module instances", async (
   } finally {
     await second.ctx.dispose();
   }
+});
+
+test("/off and /on report explicit failure without claiming success when kv persistence fails", async () => {
+  const kv = createFakeKv();
+  kv.set = async () => {
+    throw new Error("kv set failed");
+  };
+  const ai = createFakeAi(() => "ok");
+  const env = createAgentEnv({ ai, kv, config: { access: owner } });
+  try {
+    env.emit(groupMsg("/off", "owner1", { id: "m1" }));
+    await env.settle();
+    const offText = env.adapter.sent.at(-1).segments[0].text;
+    assert.ok(offText.includes("关闭群对话失败"));
+    assert.ok(offText.includes("未生效"));
+    assert.equal(offText.includes("已关闭"), false);
+    env.emit(groupMsg("still active", "u1", { id: "m2" }));
+    await env.settle();
+    assert.equal(ai.calls.length, 1);
+
+    env.emit(groupMsg("/on", "owner1", { id: "m3" }));
+    await env.settle();
+    const onText = env.adapter.sent.at(-1).segments[0].text;
+    assert.ok(onText.includes("开启群对话失败"));
+    assert.ok(onText.includes("未生效"));
+    assert.equal(onText.includes("已开启"), false);
+  } finally {
+    await env.ctx.dispose();
+  }
+});
+
+test("group disabled via /off stays disabled when kv reads later fail", async () => {
+  const kv = createFakeKv();
+  const ai = createFakeAi(() => "ok");
+  const env = createAgentEnv({ ai, kv, config: { access: owner } });
+  try {
+    env.emit(groupMsg("/off", "owner1", { id: "m1" }));
+    await env.settle();
+    assert.deepEqual(env.adapter.sent.at(-1).segments, [{ type: "text", text: "本群对话已关闭。" }]);
+    assert.equal(kv.store.get("agent-command\u001fgroup-switch:qq-official:app1:g1"), "0");
+    kv.get = async () => {
+      throw new Error("kv get failed");
+    };
+    env.emit(groupMsg("blocked", "u1", { id: "m2" }));
+    await env.settle();
+    assert.equal(ai.calls.length, 0);
+    assert.equal(env.metrics.snapshot().ignoredByReason["group-disabled"], 1);
+  } finally {
+    await env.ctx.dispose();
+  }
+});
+
+test("kv read failure without last-known state fails closed for groups and warns once", async () => {
+  const kv = createFakeKv();
+  kv.get = async () => {
+    throw new Error("kv get failed");
+  };
+  const ai = createFakeAi(() => "ok");
+  const env = createAgentEnv({ ai, kv, config: { access: owner, groupDefaultEnabled: true } });
+  try {
+    env.emit(groupMsg("hello", "u1", { id: "m1" }));
+    await env.settle();
+    assert.equal(ai.calls.length, 0);
+    assert.equal(env.metrics.snapshot().ignoredByReason["group-disabled"], 1);
+    env.emit(groupMsg("hello again", "u1", { id: "m2" }));
+    await env.settle();
+    assert.equal(ai.calls.length, 0);
+    assert.equal(env.logs.filter((line) => line.includes("storage-fallback")).length, 1);
+  } finally {
+    await env.ctx.dispose();
+  }
+});
+
+test("another platform cannot spoof a qualified owner identity to run /off", async () => {
+  const kv = createFakeKv();
+  const ai = createFakeAi(() => "ok");
+  const env = createAgentEnv({
+    platform: "web",
+    ai,
+    kv,
+    config: { access: { owners: ["qq-official:admin"] } },
+  });
+  try {
+    env.emit(
+      textMessage("/off", {
+        id: "m1",
+        platform: "web",
+        channel: { id: "g1", type: "group" },
+        sender: { id: "qq-official:admin" },
+      }),
+    );
+    await env.settle();
+    const text = env.adapter.sent.at(-1).segments[0].text;
+    assert.ok(text.includes("无权限"));
+    assert.equal(text.includes("已关闭"), false);
+    assert.equal(kv.store.size, 0);
+    env.emit(
+      textMessage("!hello", {
+        id: "m2",
+        platform: "web",
+        channel: { id: "g1", type: "group" },
+        sender: { id: "u1" },
+      }),
+    );
+    await env.settle();
+    assert.equal(ai.calls.length, 1);
+  } finally {
+    await env.ctx.dispose();
+  }
+});
+
+test("plain-id owner keeps cross-platform /off behavior", async () => {
+  const kv = createFakeKv();
+  const env = createAgentEnv({ platform: "web", kv, config: { access: { owners: ["admin"] } } });
+  try {
+    env.emit(
+      textMessage("/off", {
+        id: "m1",
+        platform: "web",
+        channel: { id: "g1", type: "group" },
+        sender: { id: "admin" },
+      }),
+    );
+    await env.settle();
+    assert.deepEqual(env.adapter.sent.at(-1).segments, [{ type: "text", text: "本群对话已关闭。" }]);
+    assert.equal(kv.store.get("agent-command\u001fgroup-switch:web:app1:g1"), "0");
+  } finally {
+    await env.ctx.dispose();
+  }
+});
+
+test("/status shows unknown switch state when the switch store throws", async () => {
+  const result = await executeCommand("status", {
+    message: groupMsg("/status", "owner1"),
+    scopeId: "scp_test",
+    privileged: true,
+    isPrivate: false,
+    config: resolveConfig({ access: owner }),
+    session: undefined,
+    switchStore: {
+      async isEnabled() {
+        throw new Error("read boom");
+      },
+      async setEnabled() {},
+    },
+    metrics: createMetrics(),
+  });
+  assert.ok(result.reply.includes("群开关: 未知"));
+  assert.ok(result.reply.includes("历史 未知 条"));
 });
 
 test("blacklist/whitelist are evaluated before commands and triggers", async () => {

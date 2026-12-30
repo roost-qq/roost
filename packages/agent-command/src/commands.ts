@@ -137,7 +137,7 @@ async function switchReply(name: "on" | "off", ctx: CommandContext): Promise<str
     await ctx.switchStore.setEnabled(target, enabled);
   } catch (error) {
     ctx.logError?.("command-switch", error);
-    return enabled ? "开启群对话失败，请稍后再试。" : "关闭群对话失败，请稍后再试。";
+    return enabled ? "开启群对话失败，未生效，请稍后再试。" : "关闭群对话失败，未生效，请稍后再试。";
   }
   return enabled ? "本群对话已开启。" : "本群对话已关闭。";
 }

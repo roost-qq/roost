@@ -119,9 +119,9 @@ message.received
 | `/on`, `/off` | allowed | replies that private chats need no switch | denied with readable reply | Persists the current group switch |
 | Unknown `/xxx` | falls through to normal trigger rules | same | same | — |
 
-Permissions rely only on the current message's `sender.id` and configured lists (`platform:id` or plain `id`, both exact matches; `platform:id` is recommended for cross-platform disambiguation). `sender.role`, quoted messages and history never grant authority. Blacklist always rejects (including owners/admins). When a group is disabled all normal messages are ignored; only owners/admins can restore it with `/on`.
+Permissions rely only on the current message's `sender.id` and configured lists; `sender.role`, quoted messages and history never grant authority. Entries fall into two forms: entries containing `:` are platform-qualified `platform:id`, split at the first colon (later colons belong to the id), and match only when both platform and id equal the target exactly; entries with an empty platform or empty id never match, and qualified entries are never compared against the raw `sender.id`. Entries without `:` are platform-agnostic plain ids and match the same raw id on any platform (`platform:id` is recommended for cross-platform disambiguation). Matching is exact: no trimming and no case folding; the same rules apply to owners, admins, user/group whitelist and blacklist. Blacklist always rejects (including owners/admins). When a group is disabled all normal messages are ignored; only owners/admins can restore it with `/on`.
 
-The group switch key is `group-switch:<platform>:<botAccount>:<channelId>` stored in `storage.kv@1` as `"1"`/`"0"`. If `storage.kv@1` is missing or fails, the module falls back to an instance-local `Map` and logs one `storage-fallback` event; this fallback is not shared across instances.
+The group switch key is `group-switch:<platform>:<botAccount>:<channelId>` stored in `storage.kv@1` as `"1"`/`"0"`. `/on` and `/off` write to `storage.kv@1` first and only update in-memory state and report success after persistence succeeds; a write failure throws and the command replies `开启群对话失败，未生效，请稍后再试。` or `关闭群对话失败，未生效，请稍后再试。` without changing in-memory state. On reads, `"1"`/`"0"` updates the last-known value and any other value uses `groupDefaultEnabled`; if KV exists but reading fails, the last-known value is used when available, otherwise the switch fails closed as disabled and logs one `storage-fallback` event — it never falls back to `groupDefaultEnabled` to re-open a group. When `storage.kv@1` is missing the store degrades to an instance-local `Map` with one `storage-fallback` log; that fallback is not shared across instances, and production deployments should configure `storage.kv@1`.
 
 ## Logging, redaction and metrics
 
@@ -131,8 +131,8 @@ The `agent-command.metrics@1` service exposes `snapshot()` (defensive copy): `re
 
 ## Failure conditions and limitations
 
-- 0.1 does not include tool calls/MCP, persona/memory/mood, direct platform streaming or legacy migration; `ScopePolicy` only supports `per-chat` and the two `dmScope` modes enforced by `resolveScopeId`.
-- Without `storage.kv@1`, group switches are process-local only.
+- 0.1 does not include tool calls/MCP, persona/memory/mood, direct platform streaming or legacy migration; `ScopePolicy` supports only `per-chat`, the two `dmScope` modes and `group: "group-shared"`; other explicit values (`per-member`, `hybrid`, `memoryScope`, `threadInherit`) are rejected by `resolveScopeId`.
+- Without `storage.kv@1`, group switches are process-local only; write failures report an explicit error and read failures use the last-known value or fail closed as disabled.
 - With `maxMessages: 0`, the current user input is still appended to the model messages so the active question is never trimmed away.
 - Without an adapter all replies are ignored and counted as `no-adapter`.
 

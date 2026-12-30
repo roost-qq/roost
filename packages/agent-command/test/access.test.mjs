@@ -24,6 +24,53 @@ test("identity matching supports platform:id and plain ids", () => {
   assert.equal(matchesIdentity([], target("qq-official", "u1")), false);
 });
 
+test("qualified platform:id entries never match raw ids from another platform", () => {
+  assert.equal(matchesIdentity(["qq-official:u1"], target("web", "qq-official:u1")), false);
+  assert.equal(matchesIdentity(["qq-official:u1"], target("telegram", "qq-official:u1")), false);
+  assert.equal(matchesIdentity(["qq-official:u1"], target("qq-official", "u1")), true);
+  assert.equal(matchesIdentity(["u1"], target("web", "u1")), true);
+  assert.equal(matchesIdentity(["u1"], target("telegram", "u1")), true);
+});
+
+test("identity matching splits at the first colon and rejects malformed entries", () => {
+  assert.equal(matchesIdentity(["qq-official:a:b"], target("qq-official", "a:b")), true);
+  assert.equal(matchesIdentity(["qq-official:a:b"], target("qq-official", "a")), false);
+  assert.equal(matchesIdentity(["qq-official:a:b"], target("a", "b")), false);
+  assert.equal(matchesIdentity([":u1"], target("", "u1")), false);
+  assert.equal(matchesIdentity(["qq-official:"], target("qq-official", "")), false);
+  assert.equal(matchesIdentity([""], target("qq-official", "")), false);
+  assert.equal(matchesIdentity([" U1"], target("qq-official", "u1")), false);
+  assert.equal(matchesIdentity(["QQ-OFFICIAL:u1"], target("qq-official", "u1")), false);
+});
+
+test("owner/admin checks reject cross-platform raw id spoofing of qualified entries", () => {
+  const access = { owners: ["qq-official:admin"], admins: ["qq-official:mod"] };
+  assert.equal(isOwner({ id: "qq-official:admin", platform: "web" }, access), false);
+  assert.equal(isAdmin({ id: "qq-official:mod", platform: "telegram" }, access), false);
+  assert.equal(isPrivileged({ id: "qq-official:admin", platform: "web" }, access), false);
+  assert.equal(isOwner({ id: "admin", platform: "qq-official" }, access), true);
+  assert.equal(isAdmin({ id: "mod", platform: "qq-official" }, access), true);
+});
+
+test("access lists match qualified entries per platform for users and groups", () => {
+  const webUser = makeMessage({ platform: "web", sender: { id: "qq-official:u1" } });
+  assert.equal(checkAccess(webUser, { blacklist: { users: ["qq-official:u1"] } }).allowed, true);
+  assert.deepEqual(checkAccess(makeMessage({ sender: { id: "u1" } }), { blacklist: { users: ["qq-official:u1"] } }), {
+    allowed: false,
+    reason: "blacklist-user",
+  });
+  const webGroup = makeMessage({ platform: "web", channel: { id: "qq-official:g1", type: "group" } });
+  assert.equal(checkAccess(webGroup, { blacklist: { groups: ["qq-official:g1"] } }).allowed, true);
+  assert.deepEqual(
+    checkAccess(makeMessage({ channel: { id: "g1", type: "group" } }), { blacklist: { groups: ["qq-official:g1"] } }),
+    { allowed: false, reason: "blacklist-group" },
+  );
+  assert.deepEqual(checkAccess(webUser, { whitelist: { users: ["qq-official:u1"] } }), {
+    allowed: false,
+    reason: "whitelist-user",
+  });
+});
+
 test("owner/admin checks use configured lists, not sender.role", () => {
   const access = { owners: ["qq-official:owner1"], admins: ["admin1"] };
   assert.equal(isOwner(actor("owner1"), access), true);
@@ -99,7 +146,7 @@ test("group switch persists through storage.kv across store instances and respec
   assert.equal(await first.isEnabled(chat), false);
 });
 
-test("group switch falls back to memory when kv operations fail", async () => {
+test("group switch write failures throw without changing memory and reads fail closed", async () => {
   const warnings = [];
   const broken = {
     async get() {
@@ -124,7 +171,85 @@ test("group switch falls back to memory when kv operations fail", async () => {
     warn: (event) => warnings.push(event),
   });
   const chat = switchTarget("qq-official", "app1", "g1");
-  await store.setEnabled(chat, false);
+  await assert.rejects(() => store.setEnabled(chat, false), /group switch persistence failed: kv set failed/);
   assert.equal(await store.isEnabled(chat), false);
+  assert.deepEqual(warnings, ["storage-fallback"]);
+});
+
+test("setEnabled rejects on kv write failure and does not update in-memory state", async () => {
+  const stored = new Map();
+  let failSet = true;
+  const kv = {
+    async get(namespace, key) {
+      return stored.get(`${namespace}\u001f${key}`);
+    },
+    async set(namespace, key, value) {
+      if (failSet) throw new Error("disk full");
+      stored.set(`${namespace}\u001f${key}`, value);
+    },
+  };
+  const store = createGroupSwitchStore({ kv: () => kv, namespace: "agent-command", defaultEnabled: true });
+  const chat = switchTarget("qq-official", "app1", "g1");
+  await assert.rejects(() => store.setEnabled(chat, false), /group switch persistence failed: disk full/);
+  assert.equal(await store.isEnabled(chat), true);
+  failSet = false;
+  await store.setEnabled(chat, false);
+  assert.equal(stored.get("agent-command\u001fgroup-switch:qq-official:app1:g1"), "0");
+  assert.equal(await store.isEnabled(chat), false);
+});
+
+test("isEnabled keeps last-known disabled state when kv reads fail", async () => {
+  const kv = createFakeKv();
+  const store = createGroupSwitchStore({ kv: () => kv, namespace: "agent-command", defaultEnabled: true });
+  const chat = switchTarget("qq-official", "app1", "g1");
+  await store.setEnabled(chat, false);
+  kv.get = async () => {
+    throw new Error("kv get failed");
+  };
+  assert.equal(await store.isEnabled(chat), false);
+});
+
+test("isEnabled fails closed and warns once when kv reads fail without last-known state", async () => {
+  const warnings = [];
+  const broken = {
+    async get() {
+      throw new Error("read down");
+    },
+    async set() {},
+    async delete() {
+      return false;
+    },
+    async list() {
+      return [];
+    },
+    async clear() {},
+    async close() {},
+  };
+  const store = createGroupSwitchStore({
+    kv: () => broken,
+    namespace: "agent-command",
+    defaultEnabled: true,
+    warn: (event, fields) => warnings.push({ event, fields }),
+  });
+  const chat = switchTarget("qq-official", "app1", "g1");
+  assert.equal(await store.isEnabled(chat), false);
+  assert.equal(await store.isEnabled(chat), false);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].event, "storage-fallback");
+  assert.equal(warnings[0].fields.reason, "read down");
+});
+
+test("group switch without kv keeps in-memory fallback and defaultEnabled false stays closed", async () => {
+  const warnings = [];
+  const store = createGroupSwitchStore({
+    kv: () => undefined,
+    namespace: "agent-command",
+    defaultEnabled: false,
+    warn: (event) => warnings.push(event),
+  });
+  const chat = switchTarget("qq-official", "app1", "g2");
+  assert.equal(await store.isEnabled(chat), false);
+  await store.setEnabled(chat, true);
+  assert.equal(await store.isEnabled(chat), true);
   assert.deepEqual(warnings, ["storage-fallback"]);
 });
