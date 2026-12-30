@@ -152,6 +152,44 @@
       ],
       "path": "docs/GLOSSARY.en.md",
       "hash": "df6979868810dc5f381941f16ba6658855ccdb808453e87be02648a600b4b616"
+    },
+    {
+      "id": "PM-0001",
+      "title": "PM-0001 QQ 官方回显遗留缺口复盘",
+      "lang": "zh-CN",
+      "type": "postmortem",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "postmortem",
+        "qq-official",
+        "testing"
+      ],
+      "summary": "记录 001/002 交付与真机验收中遗留的 QQ 表情文本透传、群 @ 未补测与 gateway 故障注入覆盖不足三项问题及其闭环安排。",
+      "related": [
+        "PM-0001-EN"
+      ],
+      "path": "docs/postmortems/0001-qq-echo-legacy-gaps.md",
+      "hash": "0456eb960841c9715b524b1b0551eaa80b774c7a8f1a91a3c1b6040bf9953861"
+    },
+    {
+      "id": "PM-0001-EN",
+      "title": "PM-0001 QQ Official echo legacy gaps postmortem",
+      "lang": "en",
+      "type": "postmortem",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "postmortem",
+        "qq-official",
+        "testing"
+      ],
+      "summary": "Records three legacy gaps found in task 001/002 delivery and real-device validation—QQ face markup passthrough, unverified group @ echo, and missing gateway fault-injection coverage—and their closure plan.",
+      "related": [
+        "PM-0001"
+      ],
+      "path": "docs/postmortems/0001-qq-echo-legacy-gaps.en.md",
+      "hash": "6554481a6c6025dad6cd8c7f32a703cd38dd08e5eab23cd467c7533a2b378bee"
     }
   ]
 }
