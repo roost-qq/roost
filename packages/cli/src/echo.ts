@@ -26,7 +26,13 @@ export interface EchoOptions {
   logger?: (line: string) => void;
 }
 
-export function buildEchoReply(message: Message, appId: string): Message {
+export interface CreateEchoModuleOptions {
+  appId: string;
+  logger?: (line: string) => void;
+  now?: () => number;
+}
+
+export function buildEchoReply(message: Message, appId: string, now: () => number = Date.now): Message {
   const parts: string[] = [];
   for (const segment of message.segments) {
     if (segment.type === "text" || segment.type === "markdown") {
@@ -40,19 +46,30 @@ export function buildEchoReply(message: Message, appId: string): Message {
     channel: { ...message.channel },
     sender: { id: "bot", role: "owner" },
     segments: [{ type: "text", text: parts.join("") }],
-    timestamp: Date.now(),
+    timestamp: now(),
+  };
+}
+
+export function createEchoModule(options: CreateEchoModuleOptions): ModuleDefinition {
+  const logger = options.logger ?? (() => {});
+  const now = options.now ?? Date.now;
+  return {
+    name: "echo",
+    apply(ctx) {
+      ctx.on("message.received", (message) => {
+        const bot = ctx.get<EchoBot>(ADAPTER_SERVICE);
+        if (!bot) return;
+        const reply = buildEchoReply(message as Message, options.appId, now);
+        void Promise.resolve(bot.send(reply)).catch((error: unknown) => logger(String(error)));
+      });
+    },
   };
 }
 
 export async function startEcho(options: EchoOptions): Promise<{ dispose: () => Promise<void> }> {
   const ctx = createContext();
   const logger = options.logger ?? ((line: string) => console.log(line));
-  ctx.on("message.received", (message) => {
-    const bot = ctx.get<EchoBot>(ADAPTER_SERVICE);
-    if (!bot) return;
-    const reply = buildEchoReply(message as Message, options.appId);
-    void bot.send(reply).catch((error: unknown) => logger(String(error)));
-  });
+  ctx.plugin(createEchoModule({ appId: options.appId, logger }));
   ctx.plugin(options.module ?? qqOfficialModule, { appId: options.appId, clientSecret: options.clientSecret });
   logger(`roost echo: listening as ${options.appId}`);
   return {

@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { buildEchoReply, startEcho } from "../src/echo.ts";
+import { createContext } from "@roost/kernel";
+import { buildEchoReply, createEchoModule, startEcho } from "../src/echo.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, "..", "src", "cli.ts");
@@ -56,6 +57,35 @@ test("buildEchoReply copies channel instead of sharing the source object", () =>
   assert.deepEqual(reply.channel, message.channel);
   reply.channel.id = "changed";
   assert.equal(message.channel.id, "g1");
+});
+
+test("createEchoModule uses the injected clock and reports send failures through the logger", async () => {
+  const logs = [];
+  const sent = [];
+  const ctx = createContext();
+  ctx.provide("adapter.qq-official@1", {
+    send: async (message) => {
+      sent.push(message);
+      throw new Error("send boom");
+    },
+  });
+  ctx.plugin(createEchoModule({ appId: "app-x", now: () => 1234, logger: (line) => logs.push(line) }));
+  ctx.emit("message.received", makeMessage());
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].botId, "app-x");
+  assert.equal(sent[0].timestamp, 1234);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /send boom/);
+  await ctx.dispose();
+});
+
+test("createEchoModule ignores messages when the adapter service is absent", async () => {
+  const ctx = createContext();
+  ctx.plugin(createEchoModule({ appId: "app" }));
+  assert.doesNotThrow(() => ctx.emit("message.received", makeMessage()));
+  await new Promise((resolve) => setImmediate(resolve));
+  await ctx.dispose();
 });
 
 test("startEcho emits replies through the injected module and stops after dispose", async () => {

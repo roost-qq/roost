@@ -3,15 +3,15 @@
  * Scenario runner and structured reply diff.
  */
 import type { ModuleDefinition } from "@roost/kernel";
-import type { Message, Segment } from "@roost/sdk";
+import type { Message } from "@roost/sdk";
 import { createVirtualClock, type VirtualClock } from "./clock.js";
 import { createTestHost, type TestHost } from "./host.js";
 import { createSandboxAdapter, type SandboxAdapter } from "./sandbox.js";
 import type { ScenarioDocument, ScenarioExpectedReply } from "./scenario.js";
 
-const ADAPTER_SERVICE = "adapter.qq-official@1";
-const SUPPORTED_MODULES: ReadonlySet<string> = new Set(["echo", "adapter-sandbox"]);
 const SEND_ERROR_CODE = "ROOST-E-SANDBOX-001";
+
+export type ScenarioModuleFactory = (input: { appId: string; now: () => number }) => ModuleDefinition;
 
 type SendErrorMode = "once" | "always";
 
@@ -35,6 +35,7 @@ export interface RunScenarioOptions {
   appId?: string;
   platform?: string;
   startMs?: number;
+  modules?: Record<string, ScenarioModuleFactory>;
 }
 
 interface RecordInput {
@@ -55,13 +56,11 @@ interface ScenarioSetup {
   parts: ScenarioParts;
   appId: string;
   platform: string;
-  moduleNames: string[];
+  moduleFactories: ScenarioModuleFactory[];
   sendError: SendErrorMode | undefined;
 }
 
-interface SendBot {
-  send(message: Message): Promise<{ id: string }>;
-}
+
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object") return false;
@@ -148,52 +147,6 @@ function createSendError(mode: SendErrorMode | undefined): Error | (() => Error 
     if (failed) return undefined;
     failed = true;
     return new Error(`${SEND_ERROR_CODE}: scenario send failure (once)`);
-  };
-}
-
-function textOf(segment: Segment): string {
-  const text = (segment as { text?: unknown }).text;
-  if (typeof text === "string") return text;
-  return "";
-}
-
-function segmentText(segment: Segment): string {
-  if (segment.type === "text") return textOf(segment);
-  if (segment.type === "markdown") return textOf(segment);
-  return "";
-}
-
-function collectEchoText(message: Message): string {
-  let text = "";
-  for (const segment of message.segments) text += segmentText(segment);
-  return text;
-}
-
-function buildEchoReply(input: { message: Message; appId: string; now: () => number }): Message {
-  const message = input.message;
-  return {
-    id: globalThis.crypto.randomUUID(),
-    platform: message.platform,
-    botId: input.appId,
-    channel: { ...message.channel },
-    sender: { id: "bot", role: "owner" },
-    segments: [{ type: "text", text: collectEchoText(message) }],
-    timestamp: input.now(),
-  };
-}
-
-function createEchoModule(input: { appId: string; now: () => number }): ModuleDefinition {
-  return {
-    name: "echo",
-    apply(ctx) {
-      ctx.on("message.received", (raw) => {
-        const message = raw as Message;
-        const bot = ctx.get<SendBot>(ADAPTER_SERVICE);
-        if (!bot) return;
-        const reply = buildEchoReply({ message, appId: input.appId, now: input.now });
-        void Promise.resolve(bot.send(reply)).catch(() => {});
-      });
-    },
   };
 }
 
@@ -434,6 +387,21 @@ function splitScenario(scenario: ScenarioDocument): ScenarioParts {
   return parts;
 }
 
+function resolveModuleFactories(input: {
+  id: string;
+  names: string[];
+  modules: Record<string, ScenarioModuleFactory>;
+}): ScenarioModuleFactory[] {
+  const factories: ScenarioModuleFactory[] = [];
+  for (const name of input.names) {
+    if (name === "adapter-sandbox") continue;
+    const factory = Object.hasOwn(input.modules, name) ? input.modules[name] : undefined;
+    if (factory === undefined) throw new Error(`scenario ${input.id}: unknown module "${name}"`);
+    factories.push(factory);
+  }
+  return factories;
+}
+
 function prepareScenario(input: { scenario: ScenarioDocument; options: RunScenarioOptions }): ScenarioSetup {
   const parts = splitScenario(input.scenario);
   const appId = pickString({
@@ -447,18 +415,20 @@ function prepareScenario(input: { scenario: ScenarioDocument; options: RunScenar
     defaultValue: "qq-official",
   });
   const moduleNames = parseModuleNames({ value: parts.given.modules, id: parts.id });
-  for (const name of moduleNames) {
-    if (!SUPPORTED_MODULES.has(name)) throw new Error(`scenario ${parts.id}: unknown module "${name}"`);
-  }
+  const moduleFactories = resolveModuleFactories({
+    id: parts.id,
+    names: moduleNames,
+    modules: input.options.modules ?? {},
+  });
   const sendError = parseSendError(parts.given.sendError, parts.id);
-  return { parts, appId, platform, moduleNames, sendError };
+  return { parts, appId, platform, moduleFactories, sendError };
 }
 
 function createScenarioRuntime(input: {
   clock: VirtualClock;
   appId: string;
   platform: string;
-  moduleNames: string[];
+  moduleFactories: ScenarioModuleFactory[];
   sendError: SendErrorMode | undefined;
 }): { host: TestHost; adapter: SandboxAdapter } {
   const now = () => input.clock.now();
@@ -470,8 +440,8 @@ function createScenarioRuntime(input: {
   });
   const host = createTestHost({ clock: input.clock });
   host.load(adapter.module);
-  for (const name of input.moduleNames) {
-    if (name === "echo") host.load(createEchoModule({ appId: input.appId, now }));
+  for (const factory of input.moduleFactories) {
+    host.load(factory({ appId: input.appId, now }));
   }
   return { host, adapter };
 }
@@ -549,7 +519,7 @@ export async function runScenario(
     clock,
     appId: setup.appId,
     platform: setup.platform,
-    moduleNames: setup.moduleNames,
+    moduleFactories: setup.moduleFactories,
     sendError: setup.sendError,
   });
   try {

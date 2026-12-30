@@ -60,7 +60,11 @@ export class Kernel implements Context {
   private nextFiberId = 1;
   private disposed = false;
 
-  constructor(private readonly parent?: { fiber: FiberImpl }) {}
+  private readonly parent?: { fiber: FiberImpl };
+
+  constructor(parent?: { fiber: FiberImpl }) {
+    this.parent = parent;
+  }
 
   get fibers(): readonly Fiber[] {
     return [...this.fiberSet];

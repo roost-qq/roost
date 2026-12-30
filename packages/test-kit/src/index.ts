@@ -48,5 +48,6 @@ export {
   runScenario,
   type RunScenarioOptions,
   type ScenarioDiffEntry,
+  type ScenarioModuleFactory,
   type ScenarioResult,
 } from "./runner.js";
