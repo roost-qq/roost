@@ -9,8 +9,7 @@ import {
   extractErrorSummary,
   isRetryableStatus,
   parseRetryAfterMs,
-  redactText,
-  truncateSummary,
+  sanitizeCause,
 } from "./errors.js";
 import type { PreparedRequest } from "./request.js";
 
@@ -167,8 +166,8 @@ export async function readErrorBody(
 
 export function httpError(runtime: ProviderRuntime, response: Response, text: string): OpenAiCompatibleError {
   const status = response.status;
-  const suffix = response.statusText.length > 0 ? ` ${response.statusText}` : "";
-  const summary = truncateSummary(redactText(extractErrorSummary(text), runtime.secrets));
+  const suffix = response.statusText.length > 0 ? ` ${runtime.summarize(response.statusText)}` : "";
+  const summary = runtime.summarize(extractErrorSummary(text));
   const error = new OpenAiCompatibleError(`${ERROR_PREFIX}: HTTP ${status}${suffix}: ${summary}`, {
     code: "http",
     status,
@@ -192,6 +191,6 @@ export function mapAttemptError(
   return new OpenAiCompatibleError(`${ERROR_PREFIX}: network error: ${runtime.summarize(detail)}`, {
     code: "network",
     retryable: true,
-    cause: error,
+    cause: sanitizeCause(error, runtime.summarize),
   });
 }

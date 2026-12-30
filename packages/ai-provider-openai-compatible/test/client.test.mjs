@@ -20,6 +20,16 @@ function captureFetch(responder) {
   return { calls, fetchImpl };
 }
 
+function errorChainMessages(error) {
+  const messages = [];
+  for (let current = error; current; current = current.cause) {
+    if (typeof current.message !== "string") continue;
+    messages.push(current.message);
+    if (messages.length >= 10) break;
+  }
+  return messages;
+}
+
 test("non-streaming chat sends the expected request and parses the response", async () => {
   const { calls, fetchImpl } = captureFetch(() =>
     jsonResponse({
@@ -550,4 +560,196 @@ test("error summary extraction and retry-after parsing cover edge cases", () => 
   assert.equal(isRetryableStatus(404), false);
   assert.equal(redactText("key sk-abcdefgh1234 and Bearer abc.def", []), "key sk-*** and Bearer ***");
   assert.equal(redactText("secret a/b+c=", ["a/b+c="]), "secret ***");
+});
+
+test("redactText covers Basic, query and key-value credential shapes", () => {
+  assert.equal(redactText("Authorization: Basic dXNlcjpwYXNz", []), "Authorization: ***");
+  assert.equal(
+    redactText("https://api.example.test/v1?api_key=abc123&key=def456&token=tok789", []),
+    "https://api.example.test/v1?api_key=***&key=***&token=***",
+  );
+  assert.equal(
+    redactText("api_key=abc apikey=def token=ghi secret=jkl password=mno", []),
+    "api_key=*** apikey=*** token=*** secret=*** password=***",
+  );
+  assert.equal(redactText("custom hid-1 and Bearer hdr-tok", ["hdr-tok", "hid-1"]), "custom *** and Bearer ***");
+});
+
+test("HTTP errors redact statusText, nested body values and custom auth header values", async () => {
+  const statusText = `Bad ${API_KEY} hid-123 Basic abc`;
+  const body = JSON.stringify({ error: { details: { key: API_KEY, header: "hid-123", auth: "Basic abc" } } });
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      headers: { "x-api-key": "hid-123", Authorization: "Basic abc", "x-trace": "trace-visible" },
+      maxRetries: 0,
+      fetchImpl: async () => new Response(body, { status: 400, statusText }),
+    }),
+  );
+  await assert.rejects(
+    () => service.chat({ messages: [{ role: "user", content: "hi" }] }),
+    (error) => {
+      assert.equal(error.code, "http");
+      assert.match(error.message, /HTTP 400/);
+      for (const text of errorChainMessages(error)) {
+        assert.equal(text.includes(API_KEY), false, text);
+        assert.equal(text.includes("hid-123"), false, text);
+        assert.equal(text.includes("Basic abc"), false, text);
+      }
+      return true;
+    },
+  );
+});
+
+test("network errors sanitize nested cause chains and non-Error causes", async () => {
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      headers: { "x-api-key": "hid-123", Authorization: "Basic abc" },
+      maxRetries: 0,
+      fetchImpl: async () => {
+        const deep = new Error(`deep ${API_KEY}`);
+        const middle = new Error("middle hid-123", { cause: deep });
+        throw new Error("outer Basic abc", { cause: middle });
+      },
+    }),
+  );
+  await assert.rejects(
+    () => service.chat({ messages: [{ role: "user", content: "hi" }] }),
+    (error) => {
+      assert.equal(error.code, "network");
+      const messages = errorChainMessages(error);
+      assert.ok(messages.length >= 4, `chain length ${messages.length}`);
+      for (const text of messages) {
+        assert.equal(text.includes(API_KEY), false, text);
+        assert.equal(text.includes("hid-123"), false, text);
+        assert.equal(text.includes("Basic abc"), false, text);
+      }
+      return true;
+    },
+  );
+
+  const stringService = createOpenAiCompatibleService(
+    baseConfig({
+      headers: { "x-api-key": "hid-123" },
+      maxRetries: 0,
+      fetchImpl: async () => {
+        throw "plain hid-123 failure";
+      },
+    }),
+  );
+  await assert.rejects(
+    () => stringService.chat({ messages: [{ role: "user", content: "hi" }] }),
+    (error) => {
+      assert.equal(error.code, "network");
+      assert.match(error.cause.message, /plain \*\*\* failure/);
+      assert.equal(error.cause.message.includes("hid-123"), false);
+      return true;
+    },
+  );
+});
+
+test("caller abort during a non-resolving retry backoff rejects immediately without another fetch", async () => {
+  const controller = new AbortController();
+  let fetchCalls = 0;
+  let sleepStarted;
+  const sleepStartedPromise = new Promise((resolve) => {
+    sleepStarted = resolve;
+  });
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return textResponse("unavailable", 503);
+      },
+      maxRetries: 2,
+      retryBaseDelayMs: 10,
+      sleepImpl: () => {
+        sleepStarted();
+        return new Promise(() => {});
+      },
+    }),
+  );
+  const pending = service.chat({ messages: [{ role: "user", content: "hi" }], signal: controller.signal });
+  await sleepStartedPromise;
+  const started = Date.now();
+  controller.abort();
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.code, "aborted");
+    assert.equal(error.retryable, false);
+    assert.match(error.message, /request aborted by caller/);
+    return true;
+  });
+  assert.ok(Date.now() - started < 200);
+  assert.equal(fetchCalls, 1);
+});
+
+test("dispose during a non-resolving retry backoff rejects immediately", async () => {
+  let fetchCalls = 0;
+  let sleepStarted;
+  const sleepStartedPromise = new Promise((resolve) => {
+    sleepStarted = resolve;
+  });
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return textResponse("unavailable", 503);
+      },
+      maxRetries: 2,
+      retryBaseDelayMs: 10,
+      sleepImpl: () => {
+        sleepStarted();
+        return new Promise(() => {});
+      },
+    }),
+  );
+  const pending = service.chat({ messages: [{ role: "user", content: "hi" }] });
+  await sleepStartedPromise;
+  const started = Date.now();
+  service.dispose();
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.code, "aborted");
+    assert.equal(error.retryable, false);
+    assert.match(error.message, /provider disposed/);
+    return true;
+  });
+  assert.ok(Date.now() - started < 200);
+  assert.equal(fetchCalls, 1);
+});
+
+test("extra reserved fields are rejected before fetch for chat and chatStream", async () => {
+  let calls = 0;
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => {
+        calls += 1;
+        return jsonResponse({ choices: [] });
+      },
+    }),
+  );
+  const cases = [
+    { stream: false },
+    { model: "reserved-value-xyz" },
+    { messages: [] },
+    { temperature: 0.1 },
+    { max_tokens: 7 },
+  ];
+  for (const extra of cases) {
+    const field = Object.keys(extra)[0];
+    for (const invoke of [
+      (request) => service.chat(request),
+      (request) => service.chatStream(request, () => {}),
+    ]) {
+      await assert.rejects(
+        () => invoke({ messages: [{ role: "user", content: "hi" }], extra }),
+        (error) => {
+          assert.equal(error.code, "config");
+          assert.equal(error.retryable, false);
+          assert.ok(error.message.includes(field), error.message);
+          assert.equal(error.message.includes("reserved-value-xyz"), false);
+          return true;
+        },
+      );
+    }
+  }
+  assert.equal(calls, 0);
 });

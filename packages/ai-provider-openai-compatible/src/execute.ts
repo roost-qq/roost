@@ -4,7 +4,7 @@
  */
 import type { ChatResponse } from "@roost/sdk";
 import type { ResolvedOpenAiCompatibleConfig } from "./config.js";
-import { ERROR_PREFIX, OpenAiCompatibleError, redactText, truncateSummary } from "./errors.js";
+import { ERROR_PREFIX, OpenAiCompatibleError, redactText, sanitizeCause, truncateSummary } from "./errors.js";
 import type { PreparedRequest } from "./request.js";
 import { parseChatResponse } from "./response.js";
 import { consumeStream } from "./stream.js";
@@ -59,8 +59,35 @@ function abortAll(activeAborts: Set<(kind: AbortKind) => void>): void {
   activeAborts.clear();
 }
 
+const SENSITIVE_HEADER_NAMES = new Set([
+  "authorization",
+  "proxy-authorization",
+  "x-api-key",
+  "api-key",
+  "cookie",
+]);
+const SENSITIVE_HEADER_PATTERN = /token|secret|key|auth/i;
+const HEADER_SCHEME_PATTERN = /^(?:Bearer|Basic)\s+(.+)$/i;
+
+function isSensitiveHeaderName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return SENSITIVE_HEADER_NAMES.has(lower) || SENSITIVE_HEADER_PATTERN.test(lower);
+}
+
+function collectSecrets(config: ResolvedOpenAiCompatibleConfig): string[] {
+  const secrets = new Set<string>();
+  if (config.apiKey.length > 0) secrets.add(config.apiKey);
+  for (const [name, value] of Object.entries(config.headers)) {
+    if (!isSensitiveHeaderName(name) || value.length === 0) continue;
+    secrets.add(value);
+    const scheme = HEADER_SCHEME_PATTERN.exec(value.trim());
+    if (scheme?.[1]) secrets.add(scheme[1]);
+  }
+  return [...secrets].sort((a, b) => b.length - a.length);
+}
+
 export function createRuntime(config: ResolvedOpenAiCompatibleConfig): ProviderRuntime {
-  const secrets = [config.apiKey];
+  const secrets = collectSecrets(config);
   let disposed = false;
   const runtime: ProviderRuntime = {
     config,
@@ -90,14 +117,14 @@ function computeDelay(error: OpenAiCompatibleError, attempt: number, limits: Ret
   return Math.min(limits.max, limits.base * 2 ** attempt);
 }
 
-function finalizeError(error: OpenAiCompatibleError, attempts: number): OpenAiCompatibleError {
+function finalizeError(runtime: ProviderRuntime, error: OpenAiCompatibleError, attempts: number): OpenAiCompatibleError {
   const message = attempts > 1 ? `${error.message} (after ${attempts} attempts)` : error.message;
   return new OpenAiCompatibleError(message, {
     code: error.code,
     status: error.status,
     retryable: error.retryable,
     attempts,
-    cause: error,
+    cause: sanitizeCause(error, runtime.summarize),
   });
 }
 
@@ -108,13 +135,38 @@ function toError(runtime: ProviderRuntime, error: unknown): OpenAiCompatibleErro
   return new OpenAiCompatibleError(`${ERROR_PREFIX}: network error: ${runtime.summarize(detail)}`, {
     code: "network",
     retryable: false,
-    cause: error,
+    cause: sanitizeCause(error, runtime.summarize),
   });
+}
+
+async function sleepWithAbort(
+  runtime: ProviderRuntime,
+  delayMs: number,
+  callerSignal: AbortSignal | undefined,
+): Promise<void> {
+  const handle = createAbortHandle(runtime, callerSignal);
+  try {
+    if (handle.controller.signal.aborted) throw new AbortSentinel(handle.getKind() ?? "caller");
+    const sleep = Promise.resolve().then(() => runtime.config.sleepImpl(delayMs));
+    sleep.catch(() => {});
+    await raceWithAbort(sleep, handle.controller.signal, handle.getKind);
+  } catch (error) {
+    if (error instanceof AbortSentinel) throw abortError(runtime.config, error.kind, "request");
+    throw error;
+  } finally {
+    handle.cleanup();
+  }
+}
+
+function assertNotCancelledAfterWait(runtime: ProviderRuntime, callerSignal: AbortSignal | undefined): void {
+  if (runtime.isDisposed()) throw abortError(runtime.config, "dispose", "request");
+  if (callerSignal?.aborted) throw abortError(runtime.config, "caller", "request");
 }
 
 export async function runWithRetry<T>(
   runtime: ProviderRuntime,
   run: (state: AttemptState) => Promise<T>,
+  callerSignal?: AbortSignal,
 ): Promise<T> {
   const { maxRetries, retryBaseDelayMs, retryMaxDelayMs } = runtime.config;
   let attempt = 0;
@@ -125,15 +177,10 @@ export async function runWithRetry<T>(
     } catch (error) {
       const err = toError(runtime, error);
       const status: RetryStatus = { attempt, maxRetries, disposed: runtime.isDisposed() };
-      if (!shouldRetry(err, state, status)) throw finalizeError(err, attempt + 1);
+      if (!shouldRetry(err, state, status)) throw finalizeError(runtime, err, attempt + 1);
       const limits: RetryLimits = { base: retryBaseDelayMs, max: retryMaxDelayMs };
-      await runtime.config.sleepImpl(computeDelay(err, attempt, limits));
-      if (runtime.isDisposed()) {
-        throw new OpenAiCompatibleError(`${ERROR_PREFIX}: request aborted: provider disposed`, {
-          code: "aborted",
-          retryable: false,
-        });
-      }
+      await sleepWithAbort(runtime, computeDelay(err, attempt, limits), callerSignal);
+      assertNotCancelledAfterWait(runtime, callerSignal);
       attempt += 1;
     }
   }

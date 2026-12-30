@@ -3,10 +3,19 @@
  * Streaming SSE consumption and event handling for chat completions.
  */
 import type { ChatResponse, ChatUsage } from "@roost/sdk";
-import { ERROR_PREFIX, OpenAiCompatibleError, isRecord, parseError, summarizeErrorValueForStream } from "./errors.js";
+import {
+  ERROR_PREFIX,
+  OpenAiCompatibleError,
+  isRecord,
+  parseError,
+  sanitizeCause,
+  summarizeErrorValueForStream,
+} from "./errors.js";
 import { mapUsage } from "./response.js";
 import { SseParser } from "./sse.js";
-import { raceWithAbort, startText, type AbortHandle, type ProviderRuntime } from "./transport.js";
+import { AbortSentinel, raceWithAbort, startText, type AbortHandle, type ProviderRuntime } from "./transport.js";
+
+const CANCEL_TIMEOUT_MS = 20;
 
 export interface StreamState {
   content: string;
@@ -20,6 +29,7 @@ interface StreamEventContext {
   state: StreamState;
   onDelta: (delta: string) => void;
   summarize: (text: string) => string;
+  handle: AbortHandle;
 }
 
 export interface ConsumeStreamOptions {
@@ -76,26 +86,33 @@ function errorDetail(error: unknown): string {
   return String(error);
 }
 
-function invokeDelta(onDelta: (delta: string) => void, content: string, summarize: (text: string) => string): void {
+function throwIfStreamAborted(ctx: StreamEventContext): void {
+  const kind = ctx.handle.getKind();
+  if (kind !== undefined) throw new AbortSentinel(kind);
+}
+
+function invokeDelta(ctx: StreamEventContext, content: string): void {
   try {
-    onDelta(content);
+    ctx.onDelta(content);
   } catch (error) {
-    const detail = summarize(errorDetail(error));
+    const detail = ctx.summarize(errorDetail(error));
     throw new OpenAiCompatibleError(`${ERROR_PREFIX}: onDelta callback failed: ${detail}`, {
       code: "aborted",
       retryable: false,
-      cause: error,
+      cause: sanitizeCause(error, ctx.summarize),
     });
   }
 }
 
 function applyDelta(choice: Record<string, unknown>, ctx: StreamEventContext): void {
+  throwIfStreamAborted(ctx);
   if (!isRecord(choice.delta)) return;
   const content = choice.delta.content;
   if (typeof content !== "string") return;
   if (content.length === 0) return;
   ctx.state.content += content;
-  invokeDelta(ctx.onDelta, content, ctx.summarize);
+  invokeDelta(ctx, content);
+  throwIfStreamAborted(ctx);
 }
 
 function applyChoice(parsed: Record<string, unknown>, ctx: StreamEventContext): void {
@@ -107,6 +124,7 @@ function applyChoice(parsed: Record<string, unknown>, ctx: StreamEventContext): 
 }
 
 function handleStreamEvent(data: string, ctx: StreamEventContext): void {
+  throwIfStreamAborted(ctx);
   if (ctx.state.done) return;
   const trimmed = data.trim();
   if (trimmed.length === 0) return;
@@ -151,21 +169,37 @@ function finishParser(decoder: TextDecoder, parser: SseParser): void {
   parser.end();
 }
 
+async function cancelReaderBounded(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  let pending: Promise<void>;
+  try {
+    pending = Promise.resolve(reader.cancel()).catch(() => {});
+  } catch {
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, CANCEL_TIMEOUT_MS);
+    (timer as unknown as { unref?: () => void }).unref?.();
+  });
+  try {
+    await Promise.race([pending, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function readStream(loop: ReadLoop): Promise<void> {
   const signal = loop.options.handle.controller.signal;
   const getKind = loop.options.handle.getKind;
   let finished = false;
   while (!finished && !loop.ctx.state.done) {
+    throwIfStreamAborted(loop.ctx);
     const read = await raceWithAbort(loop.reader.read(), signal, getKind);
     finished = read.done;
     if (!finished) handleChunk(read.value, loop.decoder, loop.parser, loop.options.resetTimer);
   }
   if (loop.ctx.state.done) {
-    try {
-      await loop.reader.cancel();
-    } catch {
-      /* stream already closed */
-    }
+    await cancelReaderBounded(loop.reader);
     return;
   }
   if (finished) finishParser(loop.decoder, loop.parser);
@@ -173,11 +207,7 @@ async function readStream(loop: ReadLoop): Promise<void> {
 
 async function cleanupStream(error: unknown, reader: ReadableStreamDefaultReader<Uint8Array>, abort: () => void): Promise<void> {
   if (error instanceof OpenAiCompatibleError) abort();
-  try {
-    await reader.cancel();
-  } catch {
-    /* stream already closed */
-  }
+  await cancelReaderBounded(reader);
 }
 
 async function consumeTextBody(
@@ -197,6 +227,7 @@ export async function consumeStream(options: ConsumeStreamOptions): Promise<Chat
     state: { content: "", done: false },
     onDelta: options.onDelta,
     summarize: options.runtime.summarize,
+    handle: options.handle,
   };
   const parser = new SseParser((data) => handleStreamEvent(data, ctx));
   const body = options.response.body;
