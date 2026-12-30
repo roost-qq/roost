@@ -1,0 +1,14 @@
+{
+  "name": "@roost/host-android",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Roost Host API and minimal Android shell (host-android): runs @roost/kernel in QuickJS-ng",
+  "license": "MPL-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/prepare-kernel.mjs",
+    "typecheck": "node --check scripts/prepare-kernel.mjs && node --check test/wrap-kernel.test.mjs && node --check test/assets.test.mjs"
+  },
+  "dependencies": {},
+  "engines": { "node": ">=24" }
+}

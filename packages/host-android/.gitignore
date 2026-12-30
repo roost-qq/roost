@@ -1,0 +1,12 @@
+# Android / Gradle generated artifacts (never committed)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/captures/
+android/*.iml
+android/app/*.iml
+
+# Generated from packages/kernel/dist/index.js by `pnpm --filter @roost/host-android build`
+android/app/src/main/assets/roost/kernel.bundle.js

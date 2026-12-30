@@ -1,0 +1,49 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'io.github.roostqq.hostandroid'
+    compileSdk {
+        version = release(36)
+    }
+
+    defaultConfig {
+        applicationId = 'io.github.roostqq.hostandroid'
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled = false
+        }
+        release {
+            minifyEnabled = false
+            vcsInfo { include = false }
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    packaging.jniLibs.keepDebugSymbols += ['**/libquickjs.so']
+    lint { abortOnError = true }
+}
+
+dependencies {
+    implementation 'io.github.dokar3:quickjs-kt:1.1.4'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}
+
+// Desktop unit tests use the matching JVM native binary instead of Android's .so.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module('io.github.dokar3:quickjs-kt-android'))
+            .using(module('io.github.dokar3:quickjs-kt-jvm:1.1.4'))
+    }
+}
