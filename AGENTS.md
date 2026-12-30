@@ -8,9 +8,12 @@
 |---|---|
 | `pnpm install` | 安装工作区依赖 |
 | `pnpm build` | 按依赖顺序编译全部包到 `dist/` |
-| `pnpm test` | 对发布产物运行 `node --test` 测试 |
+| `pnpm test` | 对 TypeScript 源码（Node 原生类型剥离）运行 `node --test` 测试 |
+| `pnpm test:coverage` | 运行测试并同时产出 `test-report.junit.xml` 与 `coverage/lcov.info`（按 `src/*.ts` 统计） |
 | `pnpm typecheck` | 仅类型检查，不产出 |
 | `pnpm check:gen` | 校验生成物（`docs/CODEMAP.md`、`docs/index.json`）与重跑一致 |
+| `pnpm test:scenario` | 运行 `scenarios/` 场景测试（需先 `pnpm build`） |
+| `pnpm check:gates` | 运行质量门禁（L1 依赖与导入、SPDX 与许可、单文件行数、文档配对与 front-matter、生成物一致性） |
 | `node packages/cli/dist/cli.js doctor --json` | 环境自检（机器可读） |
 
 ## 修改路由表
@@ -27,7 +30,7 @@
 
 ## 硬约束
 
-- 源码以 TypeScript 为准；发布产物由 `tsc` 生成到 `dist/`，测试针对发布产物运行。
+- 源码以 TypeScript 为准；测试直接运行 TypeScript 源码（Node 原生类型剥离 + 测试加载器）；发布产物由 `tsc` 生成到 `dist/` 并做 CLI 冒烟。
 - 运行时零外部依赖：内核与基础包只使用 Node 内置与 Web 标准，`dependencies` 保持为空（工作区引用除外）。
 - 仅 `host-node` 直接导入 `node:fs`、`node:crypto`、`node:os`；其他包通过 Host API 访问。
 - 单文件 ≤ 800 行；具名导出；无全局单例；跨模块只经公开契约。

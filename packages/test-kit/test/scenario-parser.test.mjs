@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ScenarioParseError, parseScenarioYaml } from "../dist/index.js";
+import { ScenarioParseError, parseScenarioYaml } from "../src/index.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const examplePath = join(here, "..", "..", "..", "scenarios", "adapter-qq-official", "echo-private.scenario.yaml");

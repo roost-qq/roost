@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { buildEchoReply, startEcho } from "../dist/echo.js";
+import { buildEchoReply, startEcho } from "../src/echo.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const cli = join(here, "..", "dist", "cli.js");
+const cli = join(here, "..", "src", "cli.ts");
+const loader = new URL("../../kernel/test/ts-loader.mjs", import.meta.url).href;
 
 function makeMessage(overrides = {}) {
   return {
@@ -23,7 +24,7 @@ function makeMessage(overrides = {}) {
 }
 
 function runEchoCli(args, envOverrides = {}) {
-  return spawnSync(process.execPath, [cli, ...args], {
+  return spawnSync(process.execPath, ["--import", loader, cli, ...args], {
     encoding: "utf8",
     env: { ...process.env, ROOST_QQ_APP_ID: "", ROOST_QQ_CLIENT_SECRET: "", ...envOverrides },
   });
@@ -119,7 +120,7 @@ test("roost echo reports plain error when env vars are missing", () => {
 });
 
 test("roost help lists the echo subcommand", () => {
-  const res = spawnSync(process.execPath, [cli, "help"], { encoding: "utf8" });
+  const res = spawnSync(process.execPath, ["--import", loader, cli, "help"], { encoding: "utf8" });
   assert.equal(res.status, 0);
   assert.match(res.stdout, /echo\s+Start QQ official echo bot/);
 });

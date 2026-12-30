@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSandboxAdapter, createTestHost, makeMessage } from "../dist/index.js";
+import { createSandboxAdapter, createTestHost, makeMessage } from "../src/index.ts";
 
 const runtime = {
   log() {},

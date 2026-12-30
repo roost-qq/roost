@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { QQ_OFFICIAL_CAPABILITIES, toQQPayload } from "../dist/index.js";
+import { QQ_OFFICIAL_CAPABILITIES, toQQPayload } from "../src/index.ts";
 
 function message(segments) {
   return {

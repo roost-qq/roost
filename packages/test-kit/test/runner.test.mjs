@@ -12,7 +12,7 @@ import {
   makeMessage,
   parseScenarioYaml,
   runScenario,
-} from "../dist/index.js";
+} from "../src/index.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const examplePath = join(here, "..", "..", "..", "scenarios", "adapter-qq-official", "echo-private.scenario.yaml");

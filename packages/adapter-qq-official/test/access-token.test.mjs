@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AccessTokenProvider } from "../dist/index.js";
+import { AccessTokenProvider } from "../src/index.ts";
 
 const APP_ID = "100000001";
 const SECRET = "test-client-secret-value";
