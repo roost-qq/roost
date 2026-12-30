@@ -2,12 +2,19 @@
 /**
  * Path containment for the Node host: every host-visible path stays inside dataDir.
  */
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+
+function escapesBase(base: string, abs: string): boolean {
+  const rel = relative(base, abs);
+  if (isAbsolute(rel)) return true;
+  if (rel === "..") return true;
+  return rel.startsWith(`..${sep}`);
+}
 
 export function resolveDataPath(base: string, target: string): string {
-  const abs = isAbsolute(target) ? resolve(target) : resolve(base, target);
-  const rel = relative(resolve(base), abs);
-  if (rel.startsWith("..") || isAbsolute(rel)) {
+  const root = resolve(base);
+  const abs = isAbsolute(target) ? resolve(target) : resolve(root, target);
+  if (escapesBase(root, abs)) {
     throw new Error(`host: path escapes data directory: ${target}`);
   }
   return abs;

@@ -41,7 +41,7 @@ The database uses `PRAGMA user_version` (currently `1`); migrations are an order
 
 ## Writes and concurrency
 
-`append` runs inside a `BEGIN IMMEDIATE` transaction, allocates `seq = MAX(seq) + 1`, inserts messages and updates `sessions.updated_at`. Array input receives consecutive `seq` values in order, and any single failure rolls back the whole batch. An in-process Promise queue per `scopeId` serializes concurrent appends for the same scope while different scopes proceed independently. `reset` deletes only the target scope's messages and increments `reset_count`; repeated resets keep incrementing, and resetting an unknown scope creates its `sessions` row.
+`append` runs inside a `BEGIN IMMEDIATE` transaction, allocates `seq = MAX(seq) + 1`, inserts messages and updates `sessions.updated_at`. Array input receives consecutive `seq` values in order, and any single failure rolls back the whole batch. An in-process Promise queue per `scopeId` serializes `append` and `reset` in call order for the same scope while different scopes proceed independently; `history` and `stats` wait for that scope's queue to drain before reading, and `scopes` waits for all queues, so reads immediately following writes observe the latest state. `reset` deletes only the target scope's messages and increments `reset_count`; repeated resets keep incrementing, and resetting an unknown scope creates its `sessions` row.
 
 ## Window rules (`trimWindow`)
 

@@ -42,33 +42,45 @@ export function readSessionUserVersion(db: HostDatabase): number {
   return typeof row?.user_version === "number" ? row.user_version : 0;
 }
 
+function newerVersionError(version: number, targetVersion: number): Error {
+  return new Error(
+    `session-builtin: database schema version ${version} is newer than supported version ${targetVersion}; refusing to open and preserving the original file`,
+  );
+}
+
+function runSessionMigrations(db: HostDatabase, fromVersion: number, targetVersion: number): void {
+  for (const migration of SESSION_MIGRATIONS) {
+    if (migration.version > fromVersion && migration.version <= targetVersion) {
+      db.exec(migration.sql);
+    }
+  }
+  db.exec(`PRAGMA user_version = ${targetVersion}`);
+}
+
+function rollbackQuietly(db: HostDatabase): void {
+  try {
+    db.exec("ROLLBACK");
+  } catch {
+    /* keep the original migration error */
+  }
+}
+
 function applySessionMigrations(db: HostDatabase, fromVersion: number, targetVersion: number): void {
   db.exec("BEGIN IMMEDIATE");
   try {
-    for (const migration of SESSION_MIGRATIONS) {
-      if (migration.version <= fromVersion) continue;
-      if (migration.version > targetVersion) continue;
-      db.exec(migration.sql);
-    }
-    db.exec(`PRAGMA user_version = ${targetVersion}`);
+    const current = Math.max(fromVersion, readSessionUserVersion(db));
+    if (current > targetVersion) throw newerVersionError(current, targetVersion);
+    if (current < targetVersion) runSessionMigrations(db, current, targetVersion);
     db.exec("COMMIT");
   } catch (error) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      /* keep the original migration error */
-    }
+    rollbackQuietly(db);
     throw error;
   }
 }
 
 export function ensureSessionSchema(db: HostDatabase, targetVersion = SESSION_SCHEMA_VERSION): void {
   const version = readSessionUserVersion(db);
-  if (version > targetVersion) {
-    throw new Error(
-      `session-builtin: database schema version ${version} is newer than supported version ${targetVersion}; refusing to open and preserving the original file`,
-    );
-  }
+  if (version > targetVersion) throw newerVersionError(version, targetVersion);
   if (version === targetVersion) return;
   applySessionMigrations(db, version, targetVersion);
 }

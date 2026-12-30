@@ -160,7 +160,15 @@ async function readStream(loop: ReadLoop): Promise<void> {
     finished = read.done;
     if (!finished) handleChunk(read.value, loop.decoder, loop.parser, loop.options.resetTimer);
   }
-  if (finished && !loop.ctx.state.done) finishParser(loop.decoder, loop.parser);
+  if (loop.ctx.state.done) {
+    try {
+      await loop.reader.cancel();
+    } catch {
+      /* stream already closed */
+    }
+    return;
+  }
+  if (finished) finishParser(loop.decoder, loop.parser);
 }
 
 async function cleanupStream(error: unknown, reader: ReadableStreamDefaultReader<Uint8Array>, abort: () => void): Promise<void> {

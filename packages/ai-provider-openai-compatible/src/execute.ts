@@ -128,6 +128,12 @@ export async function runWithRetry<T>(
       if (!shouldRetry(err, state, status)) throw finalizeError(err, attempt + 1);
       const limits: RetryLimits = { base: retryBaseDelayMs, max: retryMaxDelayMs };
       await runtime.config.sleepImpl(computeDelay(err, attempt, limits));
+      if (runtime.isDisposed()) {
+        throw new OpenAiCompatibleError(`${ERROR_PREFIX}: request aborted: provider disposed`, {
+          code: "aborted",
+          retryable: false,
+        });
+      }
       attempt += 1;
     }
   }

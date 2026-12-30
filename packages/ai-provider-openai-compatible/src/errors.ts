@@ -115,6 +115,9 @@ export function isRetryableStatus(status: number): boolean {
 }
 
 const SECONDS_PATTERN = /^\d+(?:\.\d+)?$/;
+const IMF_FIXDATE_PATTERN = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+const RFC850_DATE_PATTERN = /^[A-Z][a-z]+, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT$/;
+const ASCTIME_DATE_PATTERN = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/;
 
 function parseDelaySeconds(value: string): number | undefined {
   if (!SECONDS_PATTERN.test(value)) return undefined;
@@ -124,6 +127,9 @@ function parseDelaySeconds(value: string): number | undefined {
 }
 
 function parseHttpDate(value: string, now: () => number): number | undefined {
+  const shaped =
+    IMF_FIXDATE_PATTERN.test(value) || RFC850_DATE_PATTERN.test(value) || ASCTIME_DATE_PATTERN.test(value);
+  if (!shaped) return undefined;
   const timestamp = Date.parse(value);
   if (Number.isNaN(timestamp)) return undefined;
   return Math.max(0, timestamp - now());
