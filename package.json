@@ -13,6 +13,7 @@
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "node --test packages/*/test/*.test.mjs",
+    "test:scenario": "node packages/cli/dist/scenario.js",
     "test:junit": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-report.junit.xml packages/*/test/*.test.mjs",
     "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info packages/*/test/*.test.mjs",
     "gen:codemap": "node scripts/gen-codemap.mjs",
