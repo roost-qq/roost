@@ -93,3 +93,47 @@ test("checkPackModules reports unsatisfied version ranges", () => {
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((error) => error.includes("do not satisfy range")));
 });
+
+test("validatePack rejects non-object roots and malformed sourceUrl", () => {
+  assert.deepEqual(validatePack(null), { ok: false, errors: ["pack manifest must be a JSON object"] });
+  const badUrl = validatePack(validPack({ sourceUrl: "not a uri" }));
+  assert.equal(badUrl.ok, false);
+  assert.ok(badUrl.errors.some((error) => error.includes("pack.sourceUrl must be a valid URI")));
+});
+
+test("validatePack rejects missing or non-array modules", () => {
+  const missing = validPack();
+  delete missing.modules;
+  assert.ok(validatePack(missing).errors.some((error) => error === "pack.modules is required"));
+  assert.ok(
+    validatePack(validPack({ modules: "echo" })).errors.some((error) => error === "pack.modules must be an array"),
+  );
+});
+
+test("validatePack rejects malformed optional fields", () => {
+  const result = validatePack(
+    validPack({
+      description: 42,
+      defaults: [],
+      scenarios: "not-array",
+      provides: [123],
+    }),
+  );
+  assert.equal(result.ok, false);
+  for (const expected of [
+    "pack.description must be a string",
+    "pack.defaults must be an object",
+    "pack.scenarios must be an array of strings",
+    "pack.provides must be an array of strings",
+  ]) {
+    assert.ok(result.errors.includes(expected), `expected ${expected} in ${result.errors.join("; ")}`);
+  }
+});
+
+test("checkPackModules reports invalid range strings", () => {
+  const result = checkPackModules(validPack({ modules: [{ name: "adapter-qq-official", range: "^bad" }] }), [
+    { name: "adapter-qq-official", version: "0.1.0" },
+  ]);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((error) => error.includes('has an invalid range "^bad"')));
+});
