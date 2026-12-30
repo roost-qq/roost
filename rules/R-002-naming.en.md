@@ -8,7 +8,7 @@ R-002
 
 ## Source
 
-Task 001 adapter contract audit (`docs/conventions/naming.md`) and task 002 CLI and error-code audit (`handoff-roost/002-roost-echo/verdict.md`).
+Task 001 adapter contract audit (`docs/conventions/naming.md`) and task 002 CLI and error-code audit (PR #8).
 
 ## Rule
 

@@ -8,7 +8,7 @@ R-001
 
 ## Source
 
-Task 001 acceptance audit (`handoff-roost/001-adapter-qq-official/verdict.md`), task 003 quality gates (`handoff-roost/003-quality-gates/task.md`), and the Roost product plan §2.26.
+Task 001 acceptance audit (PR #7), task 003 quality gates (PR #9), and the Roost product plan §2.26.
 
 ## Rule
 

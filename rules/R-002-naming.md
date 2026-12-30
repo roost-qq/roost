@@ -8,7 +8,7 @@ R-002
 
 ## 来源
 
-001 适配器服务契约审计（`docs/conventions/naming.md`）、002 CLI 与错误码审计（`handoff-roost/002-roost-echo/verdict.md`）。
+001 适配器服务契约审计（`docs/conventions/naming.md`）、002 CLI 与错误码审计（PR #8）。
 
 ## 规则描述
 

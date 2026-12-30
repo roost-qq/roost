@@ -8,7 +8,7 @@ R-001
 
 ## 来源
 
-001 验收审计（`handoff-roost/001-adapter-qq-official/verdict.md`）、003 质量门禁任务（`handoff-roost/003-quality-gates/task.md`）与规划文档 §2.26。
+001 验收审计（PR #7）、003 质量门禁任务（PR #9）与规划文档 §2.26。
 
 ## 规则描述
 

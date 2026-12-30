@@ -8,7 +8,7 @@ R-005
 
 ## Source
 
-Coverage accounting audit in task 003 (`handoff-roost/003-quality-gates/task.md`) and the measurement requirements of the Roost product plan §2.26.
+Coverage accounting audit in task 003 (PR #9) and the measurement requirements of the Roost product plan §2.26.
 
 ## Rule
 
