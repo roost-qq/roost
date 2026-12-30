@@ -9,6 +9,26 @@ interface CliInfo {
   version: string;
 }
 
+interface CliOptions {
+  json: boolean;
+  dir?: string;
+  filter?: string;
+}
+
+const HELP_LINES = [
+  "roost — modular, multi-platform bot runtime",
+  "",
+  "Usage: roost <command> [options]",
+  "",
+  "Commands:",
+  "  version            Print version (--json for machine-readable output)",
+  "  doctor             Check runtime environment (--json)",
+  "  echo               Start QQ official echo bot (env: ROOST_QQ_APP_ID, ROOST_QQ_CLIENT_SECRET)",
+  "  module list        List installed modules (--json)",
+  "  test:scenario      Run scenario tests (--dir <dir>, --filter <id>, --json)",
+  "  help               Show this help",
+];
+
 function readInfo(): CliInfo {
   const url = new URL("../package.json", import.meta.url);
   const pkg = JSON.parse(readFileSync(url, "utf8")) as { name?: string; version?: string };
@@ -74,6 +94,56 @@ function runModuleList(json: boolean): number {
   return 0;
 }
 
+async function runTestScenario(options: CliOptions): Promise<void> {
+  const { runScenarioCli } = await import("./scenario.js");
+  process.exitCode = await runScenarioCli({ dir: options.dir, filter: options.filter, json: options.json });
+}
+
+function printVersion(info: CliInfo, json: boolean): number {
+  print(json ? { name: info.name, version: info.version } : `${info.name} ${info.version}`, json);
+  return 0;
+}
+
+function printHelp(): number {
+  print(HELP_LINES.join("\n"), false);
+  return 0;
+}
+
+function isVersionRequest(values: { version?: boolean }, command: string | undefined): boolean {
+  if (values.version === true) return true;
+  return command === "version";
+}
+
+function isHelpRequest(values: { help?: boolean }, command: string | undefined): boolean {
+  if (values.help === true) return true;
+  if (command === undefined) return true;
+  return command === "help";
+}
+
+function unknownCommand(command: string | undefined, sub: string | undefined, json: boolean): number {
+  const message = `unknown command: ${[command, sub].filter(Boolean).join(" ")}`;
+  process.stderr.write(json ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-001", message } })}\n` : `${message}\n`);
+  return 2;
+}
+
+function dispatchModule(sub: string | undefined, options: CliOptions): number | Promise<void> {
+  if (sub === "list") return runModuleList(options.json);
+  return unknownCommand("module", sub, options.json);
+}
+
+function dispatch(
+  command: string | undefined,
+  sub: string | undefined,
+  info: CliInfo,
+  options: CliOptions,
+): number | Promise<void> {
+  if (command === "doctor") return runDoctor(info, options.json);
+  if (command === "echo") return runEcho(options.json);
+  if (command === "module") return dispatchModule(sub, options);
+  if (command === "test:scenario") return runTestScenario(options);
+  return unknownCommand(command, sub, options.json);
+}
+
 function main(): number | Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -81,40 +151,16 @@ function main(): number | Promise<void> {
       json: { type: "boolean", default: false },
       version: { type: "boolean", short: "v", default: false },
       help: { type: "boolean", short: "h", default: false },
+      dir: { type: "string" },
+      filter: { type: "string" },
     },
   });
   const info = readInfo();
   const json = values.json === true;
   const [command, sub] = positionals;
-
-  if (values.version === true || command === "version") {
-    print(json ? { name: info.name, version: info.version } : `${info.name} ${info.version}`, json);
-    return 0;
-  }
-  if (values.help === true || command === undefined || command === "help") {
-    print(
-      [
-        "roost — modular, multi-platform bot runtime",
-        "",
-        "Usage: roost <command> [options]",
-        "",
-        "Commands:",
-        "  version            Print version (--json for machine-readable output)",
-        "  doctor             Check runtime environment (--json)",
-        "  echo               Start QQ official echo bot (env: ROOST_QQ_APP_ID, ROOST_QQ_CLIENT_SECRET)",
-        "  module list        List installed modules (--json)",
-        "  help               Show this help",
-      ].join("\n"),
-      false,
-    );
-    return 0;
-  }
-  if (command === "doctor") return runDoctor(info, json);
-  if (command === "echo") return runEcho(json);
-  if (command === "module" && sub === "list") return runModuleList(json);
-  const message = `unknown command: ${[command, sub].filter(Boolean).join(" ")}`;
-  process.stderr.write(json ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-001", message } })}\n` : `${message}\n`);
-  return 2;
+  if (isVersionRequest(values, command)) return printVersion(info, json);
+  if (isHelpRequest(values, command)) return printHelp();
+  return dispatch(command, sub, info, { json, dir: values.dir, filter: values.filter });
 }
 
 const result = main();

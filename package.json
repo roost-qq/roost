@@ -12,12 +12,13 @@
   "scripts": {
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "typecheck": "pnpm -r run typecheck",
-    "test": "node --test packages/*/test/*.test.mjs",
-    "test:junit": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-report.junit.xml packages/*/test/*.test.mjs",
-    "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info packages/*/test/*.test.mjs",
+    "test": "node --import ./packages/kernel/test/ts-loader.mjs --test packages/*/test/*.test.mjs",
+    "test:scenario": "node packages/cli/dist/scenario.js",
+    "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --import ./packages/kernel/test/ts-loader.mjs --test --experimental-test-coverage --test-coverage-include=\"packages/*/src/**/*.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-report.junit.xml --test-reporter=lcov --test-reporter-destination=coverage/lcov.info packages/*/test/*.test.mjs",
     "gen:codemap": "node scripts/gen-codemap.mjs",
     "gen:docs-index": "node scripts/gen-docs-index.mjs",
     "check:gen": "node scripts/gen-codemap.mjs --check && node scripts/gen-docs-index.mjs --check",
+    "check:gates": "node scripts/check-gates.mjs",
     "cli": "node packages/cli/dist/cli.js"
   },
   "devDependencies": {

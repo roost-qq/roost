@@ -19,12 +19,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - run: pnpm test:scenario
       - run: pnpm typecheck
       - run: pnpm check:gen
-      - name: Test (spec + JUnit XML)
-        run: pnpm test:junit
-      - name: Coverage (lcov)
-        if: ${{ !cancelled() }}
+      - run: pnpm check:gates
+      - name: Test and coverage (JUnit XML + lcov)
         run: pnpm test:coverage
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}

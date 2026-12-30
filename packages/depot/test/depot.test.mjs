@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { satisfies, resolveVersion, contentHash, storePath } from "../dist/index.js";
+import { satisfies, resolveVersion, contentHash, storePath } from "../src/index.ts";
 
 test("caret and tilde ranges", () => {
   assert.equal(satisfies("1.5.1", "^1.1.0"), true);

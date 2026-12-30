@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import * as adapter from "../dist/index.js";
+import * as adapter from "../src/index.ts";
 import { validateManifest } from "@roost/sdk";
 
 const manifestUrl = new URL("../manifest.json", import.meta.url);
