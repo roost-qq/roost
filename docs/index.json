@@ -190,6 +190,46 @@
       ],
       "path": "docs/postmortems/0001-qq-echo-legacy-gaps.en.md",
       "hash": "6554481a6c6025dad6cd8c7f32a703cd38dd08e5eab23cd467c7533a2b378bee"
+    },
+    {
+      "id": "ROOST-PLAN-001",
+      "title": "Roost 产品线规划",
+      "lang": "zh-CN",
+      "type": "plan",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "roost",
+        "plan",
+        "architecture",
+        "governance"
+      ],
+      "summary": "Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.3 增补模块粒度、功能包与依赖清理）。",
+      "related": [
+        "ROOST-PLAN-001-EN"
+      ],
+      "path": "docs/plan/product-plan-v1.3.md",
+      "hash": "3b952683032227a1c5213b03795eb5134391f8f5298fc06b942a743042aa32fe"
+    },
+    {
+      "id": "ROOST-PLAN-001-EN",
+      "title": "Roost Product Line Plan (English Summary)",
+      "lang": "en",
+      "type": "plan-summary",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "roost",
+        "plan",
+        "architecture",
+        "governance"
+      ],
+      "summary": "English summary of the Roost product line plan (v1.3; adds module granularity, packs and dependency cleanup); the Chinese main text prevails on differences.",
+      "related": [
+        "ROOST-PLAN-001"
+      ],
+      "path": "docs/plan/product-plan-v1.3.en.md",
+      "hash": "81a911b4990788732964e96322da090ca6a3ae03f0e8bb94e932fed1c5d9fde7"
     }
   ]
 }
