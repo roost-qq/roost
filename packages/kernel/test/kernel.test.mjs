@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createContext } from "../dist/index.js";
+import { createContext } from "../src/index.ts";
 
 test("effects run in LIFO order on dispose", async () => {
   const ctx = createContext();

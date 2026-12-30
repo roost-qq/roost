@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createNodeHost } from "../dist/index.js";
+import { createNodeHost } from "../src/index.ts";
 
 test("host fs is confined to the data directory", async () => {
   const dir = await mkdtemp(join(tmpdir(), "roost-host-"));

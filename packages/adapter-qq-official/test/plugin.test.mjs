@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createContext } from "../../kernel/dist/index.js";
-import { createQQOfficialSpec, qqOfficialModule } from "../dist/index.js";
+import { createContext } from "../../kernel/src/index.ts";
+import { createQQOfficialSpec, qqOfficialModule } from "../src/index.ts";
 
 const APP_ID = "app-test";
 const SECRET = "secret-test-value";

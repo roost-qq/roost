@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeDispatch } from "../dist/index.js";
+import { normalizeDispatch } from "../src/index.ts";
 
 const CTX = { appId: "app-1", now: () => 1_700_000_000_000 };
 

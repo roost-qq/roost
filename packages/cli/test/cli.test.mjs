@@ -6,10 +6,11 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const cli = join(here, "..", "dist", "cli.js");
+const cli = join(here, "..", "src", "cli.ts");
+const loader = new URL("../../kernel/test/ts-loader.mjs", import.meta.url).href;
 
 function run(args) {
-  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+  return spawnSync(process.execPath, ["--import", loader, cli, ...args], { encoding: "utf8" });
 }
 
 test("roost version --json prints name and version", () => {
