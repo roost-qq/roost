@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MPL-2.0
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createNodeHost } from "@roost/host-node";
+import { runDepsCli, runModulePinCli } from "./deps.js";
 import { runPackCli } from "./pack.js";
 
 interface CliInfo {
@@ -14,6 +17,9 @@ interface CliOptions {
   json: boolean;
   dir?: string;
   filter?: string;
+  dryRun?: boolean;
+  force?: boolean;
+  retentionDays?: number;
 }
 
 const HELP_LINES = [
@@ -26,6 +32,11 @@ const HELP_LINES = [
   "  doctor             Check runtime environment (--json)",
   "  echo               Start QQ official echo bot (env: ROOST_QQ_APP_ID, ROOST_QQ_CLIENT_SECRET)",
   "  module list        List installed modules (--json)",
+  "  module pin <name>  Pin a module so cleanup keeps it (--json)",
+  "  module unpin <name> Remove a module pin (--json)",
+  "  deps why <name>    Show the reference chain for a module (--json)",
+  "  deps autoremove    Plan or remove orphaned modules (--dry-run, --force, --json)",
+  "  deps cleanup       Plan or remove expired installed entries (--dry-run, --force, --retention-days N, --json)",
   "  pack list          List feature packs (--dir <dir>, --json)",
   "  pack inspect <id>  Inspect a feature pack and check module refs (--dir <dir>, --json)",
   "  test:scenario      Run scenario tests (--dir <dir>, --filter <id>, --json)",
@@ -129,9 +140,23 @@ function unknownCommand(command: string | undefined, sub: string | undefined, js
   return 2;
 }
 
-function dispatchModule(sub: string | undefined, options: CliOptions): number | Promise<void> {
+function dispatchModule(sub: string | undefined, arg: string | undefined, options: CliOptions): number | Promise<void> {
   if (sub === "list") return runModuleList(options.json);
+  if (sub === "pin" || sub === "unpin") {
+    return runModulePinCli({ action: sub, name: arg, json: options.json });
+  }
   return unknownCommand("module", sub, options.json);
+}
+
+function dispatchDeps(sub: string | undefined, arg: string | undefined, options: CliOptions): number {
+  return runDepsCli({
+    sub,
+    arg,
+    json: options.json,
+    dryRun: options.dryRun,
+    force: options.force,
+    retentionDays: options.retentionDays,
+  });
 }
 
 function dispatchPack(sub: string | undefined, arg: string | undefined, options: CliOptions): number {
@@ -148,14 +173,16 @@ function dispatch(
   const { sub, arg } = rest;
   if (command === "doctor") return runDoctor(info, options.json);
   if (command === "echo") return runEcho(options.json);
-  if (command === "module") return dispatchModule(sub, options);
+  if (command === "module") return dispatchModule(sub, arg, options);
+  if (command === "deps") return dispatchDeps(sub, arg, options);
   if (command === "pack") return dispatchPack(sub, arg, options);
   if (command === "test:scenario") return runTestScenario(options);
   return unknownCommand(command, sub, options.json);
 }
 
-function main(): number | Promise<void> {
+export function runCli(argv: string[]): number | Promise<void> {
   const { values, positionals } = parseArgs({
+    args: argv,
     allowPositionals: true,
     options: {
       json: { type: "boolean", default: false },
@@ -163,6 +190,9 @@ function main(): number | Promise<void> {
       help: { type: "boolean", short: "h", default: false },
       dir: { type: "string" },
       filter: { type: "string" },
+      "dry-run": { type: "boolean", default: false },
+      force: { type: "boolean", default: false },
+      "retention-days": { type: "string" },
     },
   });
   const info = readInfo();
@@ -170,15 +200,27 @@ function main(): number | Promise<void> {
   const [command, sub, arg] = positionals;
   if (isVersionRequest(values, command)) return printVersion(info, json);
   if (isHelpRequest(values, command)) return printHelp();
-  return dispatch(command, { sub, arg }, info, { json, dir: values.dir, filter: values.filter });
+  const retentionRaw = values["retention-days"];
+  const options: CliOptions = {
+    json,
+    dir: values.dir,
+    filter: values.filter,
+    dryRun: values["dry-run"] === true,
+    force: values.force === true,
+    retentionDays: retentionRaw === undefined ? undefined : Number(retentionRaw),
+  };
+  return dispatch(command, { sub, arg }, info, options);
 }
 
-const result = main();
-if (typeof result === "number") {
-  process.exitCode = result;
-} else {
-  void result.catch((error) => {
-    process.stderr.write(`${String(error)}\n`);
-    process.exitCode = 2;
-  });
+const entry = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
+if (entry === import.meta.url) {
+  const result = runCli(process.argv.slice(2));
+  if (typeof result === "number") {
+    process.exitCode = result;
+  } else {
+    void result.catch((error) => {
+      process.stderr.write(`${String(error)}\n`);
+      process.exitCode = 2;
+    });
+  }
 }
