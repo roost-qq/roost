@@ -10,5 +10,6 @@
 | `packages/host-node` | `@roost/host-node` | Roost Host API implementation for the Node shell (host-node) | `./dist/index.js` |
 | `packages/kernel` | `@roost/kernel` | Roost headless kernel: reversible effects, service injection, fiber lifecycle | `./dist/index.js` |
 | `packages/sdk` | `@roost/sdk` | Roost public contracts: module manifest, message model, service contracts | `./dist/index.js` |
+| `packages/test-kit` | `@roost/test-kit` | Roost test kit: virtual clock, in-memory host, sandbox adapter, scenario parser and runner | `./dist/index.js` |
 
 Generated from packages.
