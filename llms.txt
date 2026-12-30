@@ -10,6 +10,7 @@
 - [docs/CODEMAP.md](docs/CODEMAP.md) — generated package map
 - [docs/GLOSSARY.md](docs/GLOSSARY.md) · [docs/GLOSSARY.en.md](docs/GLOSSARY.en.md)
 - [docs/adr/0001-monorepo-and-kernel-contract.md](docs/adr/0001-monorepo-and-kernel-contract.md)
+- [docs/plan/product-plan-v1.3.md](docs/plan/product-plan-v1.3.md) · [product plan (en)](docs/plan/product-plan-v1.3.en.md) — product line plan (v1.3)
 
 ## By task
 
@@ -23,6 +24,6 @@
 
 ## Hard constraints
 
-- TypeScript source, `tsc`-emitted JS in `dist/`, tests run on artifacts.
-- Zero runtime dependencies for kernel and base packages; only `host-node` imports `node:fs`/`node:crypto`/`node:os`.
+- TypeScript source, `tsc`-emitted JS in `dist/`; tests run on TS sources (Node native type stripping) and `dist` is smoke-tested via CLI.
+- Zero runtime dependencies for kernel and base packages (`dependencies` empty or `workspace:*`); `node:*` imports only in `host-node` and `cli`, `node:crypto` only in `depot`, none in kernel / sdk / adapters / test-kit.
 - Generated files (`docs/CODEMAP.md`, `docs/index.json`) are never hand-edited; run `pnpm check:gen`.
