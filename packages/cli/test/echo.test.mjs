@@ -70,7 +70,7 @@ test("createEchoModule uses the injected clock and reports send failures through
     },
   });
   ctx.plugin(createEchoModule({ appId: "app-x", now: () => 1234, logger: (line) => logs.push(line) }));
-  ctx.emit("message.received", makeMessage());
+  ctx.emit("message.received", makeMessage({ botId: "app-x" }));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(sent.length, 1);
   assert.equal(sent[0].botId, "app-x");
@@ -86,6 +86,58 @@ test("createEchoModule ignores messages when the adapter service is absent", asy
   assert.doesNotThrow(() => ctx.emit("message.received", makeMessage()));
   await new Promise((resolve) => setImmediate(resolve));
   await ctx.dispose();
+});
+
+function createEchoHarness(appId = "app") {
+  const sent = [];
+  const ctx = createContext();
+  ctx.provide("adapter.qq-official@1", {
+    send: async (message) => {
+      sent.push(message);
+      return { id: "x" };
+    },
+  });
+  ctx.plugin(createEchoModule({ appId }));
+  return {
+    ctx,
+    sent,
+    async flush() {
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+  };
+}
+
+test("createEchoModule ignores inbound messages from other platforms", async () => {
+  const harness = createEchoHarness();
+  harness.ctx.emit("message.received", makeMessage({ platform: "sandbox", botId: "app" }));
+  harness.ctx.emit("message.received", makeMessage({ platform: "telegram", botId: "app" }));
+  await harness.flush();
+  assert.equal(harness.sent.length, 0);
+  await harness.ctx.dispose();
+});
+
+test("createEchoModule ignores same-platform messages from another bot account", async () => {
+  const harness = createEchoHarness();
+  harness.ctx.emit("message.received", makeMessage({ platform: "qq-official", botId: "other-app" }));
+  await harness.flush();
+  assert.equal(harness.sent.length, 0);
+  await harness.ctx.dispose();
+});
+
+test("createEchoModule echoes matching platform and botId and ignores empty appId", async () => {
+  const harness = createEchoHarness();
+  harness.ctx.emit("message.received", makeMessage({ platform: "qq-official", botId: "app" }));
+  await harness.flush();
+  assert.equal(harness.sent.length, 1);
+  assert.equal(harness.sent[0].botId, "app");
+  assert.equal(harness.sent[0].platform, "qq-official");
+  await harness.ctx.dispose();
+
+  const empty = createEchoHarness("");
+  empty.ctx.emit("message.received", makeMessage({ platform: "qq-official", botId: "" }));
+  await empty.flush();
+  assert.equal(empty.sent.length, 0);
+  await empty.ctx.dispose();
 });
 
 test("startEcho emits replies through the injected module and stops after dispose", async () => {

@@ -542,6 +542,59 @@ test("session reset and append propagate original errors when rollback also fail
   );
 });
 
+test("resolveScopeId rejects unsupported group isolation policies before generating ids", () => {
+  const group = { platform: "qq", botAccount: "bot-1", container: { kind: "group", id: "g1" } };
+  assert.throws(
+    () => resolveScopeId(group, { group: "per-member" }),
+    /scope: group mode "per-member" is not supported in 0\.1/,
+  );
+  assert.throws(
+    () => resolveScopeId(group, { group: "hybrid" }),
+    /scope: group mode "hybrid" is not supported in 0\.1/,
+  );
+  assert.throws(
+    () => resolveScopeId(group, { memoryScope: "member" }),
+    /scope: memoryScope "member" is not supported in 0\.1/,
+  );
+  assert.throws(
+    () => resolveScopeId(group, { threadInherit: "full" }),
+    /scope: threadInherit "full" is not supported in 0\.1/,
+  );
+  assert.throws(
+    () => resolveScopeId(group, { threadInherit: "none" }),
+    /scope: threadInherit "none" is not supported in 0\.1/,
+  );
+});
+
+test("resolveScopeId validates unsupported policy fields for private chats too", () => {
+  const dm = { platform: "qq", botAccount: "bot-1", container: { kind: "dm", id: "c1" }, peerId: "peer-a" };
+  assert.throws(
+    () => resolveScopeId(dm, { group: "per-member" }),
+    /scope: group mode "per-member" is not supported in 0\.1/,
+  );
+  assert.throws(
+    () => resolveScopeId(dm, { memoryScope: "session" }),
+    /scope: memoryScope "session" is not supported in 0\.1/,
+  );
+  assert.throws(
+    () => resolveScopeId(dm, { threadInherit: "summary" }),
+    /scope: threadInherit "summary" is not supported in 0\.1/,
+  );
+  assert.throws(() => resolveScopeId(dm, null), /scope: policy must be an object/);
+});
+
+test("resolveScopeId accepts explicit supported defaults with stable ids", () => {
+  const group = { platform: "qq", botAccount: "bot-1", container: { kind: "group", id: "g1" } };
+  const dm = { platform: "qq", botAccount: "bot-1", container: { kind: "dm", id: "c1" }, peerId: "peer-a" };
+  const groupDefault = resolveScopeId(group);
+  assert.equal(resolveScopeId(group, { container: "per-chat", dmScope: "per-channel-peer", group: "group-shared" }), groupDefault);
+  assert.equal(resolveScopeId(group, { group: undefined, memoryScope: undefined, threadInherit: undefined }), groupDefault);
+  const dmDefault = resolveScopeId(dm);
+  assert.equal(resolveScopeId(dm, { container: "per-chat", dmScope: "per-channel-peer" }), dmDefault);
+  assert.throws(() => resolveScopeId(group, { container: "per-thread" }), /scope: container mode "per-thread" is not supported in 0\.1/);
+  assert.throws(() => resolveScopeId(group, { dmScope: "main" }), /scope: dmScope "main" is not supported in 0\.1/);
+});
+
 test("resolveScopeId distinguishes threads and includes parentId", () => {
   const base = { platform: "qq", botAccount: "bot-1", container: { kind: "thread", id: "t1", parentId: "g1" } };
   const withParent = resolveScopeId(base);

@@ -3,6 +3,7 @@ import { createContext, type ModuleDefinition } from "@roost/kernel";
 import { qqOfficialModule, type QQOfficialOptions } from "@roost/adapter-qq-official";
 
 const ADAPTER_SERVICE = "adapter.qq-official@1";
+const ECHO_PLATFORM = "qq-official";
 
 /** Structural mirror of `@roost/sdk` Message so the CLI needs no extra workspace dependency. */
 export interface Message {
@@ -41,13 +42,19 @@ export function buildEchoReply(message: Message, appId: string, now: () => numbe
   }
   return {
     id: globalThis.crypto.randomUUID(),
-    platform: "qq-official",
+    platform: ECHO_PLATFORM,
     botId: appId,
     channel: { ...message.channel },
     sender: { id: "bot", role: "owner" },
     segments: [{ type: "text", text: parts.join("") }],
     timestamp: now(),
   };
+}
+
+function isEchoSource(message: Message, appId: string): boolean {
+  if (appId.length === 0) return false;
+  if (message.platform !== ECHO_PLATFORM) return false;
+  return message.botId === appId;
 }
 
 export function createEchoModule(options: CreateEchoModuleOptions): ModuleDefinition {
@@ -57,9 +64,11 @@ export function createEchoModule(options: CreateEchoModuleOptions): ModuleDefini
     name: "echo",
     apply(ctx) {
       ctx.on("message.received", (message) => {
+        const inbound = message as Message;
+        if (!isEchoSource(inbound, options.appId)) return;
         const bot = ctx.get<EchoBot>(ADAPTER_SERVICE);
         if (!bot) return;
-        const reply = buildEchoReply(message as Message, options.appId, now);
+        const reply = buildEchoReply(inbound, options.appId, now);
         void Promise.resolve(bot.send(reply)).catch((error: unknown) => logger(String(error)));
       });
     },

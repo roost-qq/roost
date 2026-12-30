@@ -139,8 +139,8 @@ class AgentCommandRuntime {
       warn: (event, fields) => this.log(event, fields),
     });
   }
+  /** Install atomically: provide services, then subscribe; failures roll back in reverse. */
   start(): () => void {
-    const off = this.ctx.on("message.received", (raw) => this.onMessage(raw));
     const agentService: AgentCommandService = {
       name: SERVICE_NAME,
       version: "0.1.0",
@@ -148,8 +148,16 @@ class AgentCommandRuntime {
       resolveScope: (message) => resolveMessageScope(message, this.config.scopePolicy),
       whenIdle: () => this.whenIdle(),
     };
-    const removeMetrics = this.ctx.provide(METRICS_SERVICE, this.metrics);
-    const removeAgent = this.ctx.provide(AGENT_SERVICE, agentService);
+    const rollback: Array<() => void> = [];
+    try {
+      rollback.push(this.ctx.provide(METRICS_SERVICE, this.metrics));
+      rollback.push(this.ctx.provide(AGENT_SERVICE, agentService));
+      rollback.push(this.ctx.on("message.received", (raw) => this.onMessage(raw)));
+    } catch (error) {
+      for (const dispose of rollback.reverse()) dispose();
+      throw error;
+    }
+    const [removeMetrics, removeAgent, off] = rollback as [() => void, () => void, () => void];
     return () => this.cleanup({ off, removeMetrics, removeAgent });
   }
   private cleanup(disposers: CleanupDisposers): void {

@@ -119,9 +119,9 @@ message.received
 | `/on`、`/off` | 允许 | 回复“私聊会话无需切换群开关” | 拒绝并回复无权限 | 持久化当前群开关 |
 | 未知 `/xxx` | 按普通消息触发规则处理 | 同左 | 同左 | — |
 
-权限只依据本次消息的 `sender.id` 与配置列表（支持 `platform:id` 与纯 `id`，两者均做精确比较；`platform:id` 推荐用于跨平台区分），不读取 `sender.role`，不继承引用或历史消息身份。黑名单始终拒绝（包括所有者/管理员）；群关闭后所有普通消息不触发，仅所有者/管理员可用 `/on` 恢复。
+权限只依据本次消息的 `sender.id` 与配置列表，不读取 `sender.role`，不继承引用或历史消息身份。身份条目分两类：含 `:` 的条目为限定平台身份 `platform:id`，按第一个 `:` 切分为平台与原始 id（后续冒号属于 id），仅当条目平台与 id 均与目标完全相等时匹配，空平台或空 id 不匹配，且绝不与原始 `sender.id` 直接比较；不含 `:` 的条目为平台无关纯 id，对任意平台的同名原始 id 生效（跨平台场景推荐使用 `platform:id`）。匹配为精确比较，不裁剪空白、不忽略大小写；上述规则统一用于所有者、管理员、用户/群白名单与黑名单。黑名单始终拒绝（包括所有者/管理员）；群关闭后所有普通消息不触发，仅所有者/管理员可用 `/on` 恢复。
 
-群开关键为 `group-switch:<platform>:<botAccount>:<channelId>`，存储在 `storage.kv@1`（值 `"1"`/`"0"`）。`storage.kv@1` 缺失或读写失败时降级为模块实例内存 `Map`，并输出一次 `storage-fallback` 日志；该降级不跨实例持久化。
+群开关键为 `group-switch:<platform>:<botAccount>:<channelId>`，存储在 `storage.kv@1`（值 `"1"`/`"0"`）。`/on` 与 `/off` 先写入 `storage.kv@1`，写入成功后才更新内存状态并回复成功；写入失败时抛出错误，指令回复「开启群对话失败，未生效，请稍后再试。」或「关闭群对话失败，未生效，请稍后再试。」且内存状态不变。读取时 `"1"`/`"0"` 会更新最近已知状态，其他值按 `groupDefaultEnabled`；KV 存在但读取失败时优先使用最近已知状态，没有最近已知状态则按关闭处理（fail-closed）并输出一次 `storage-fallback` 日志，不会回退 `groupDefaultEnabled` 放行。`storage.kv@1` 缺失时降级为模块实例内存 `Map` 并输出一次 `storage-fallback` 日志，该降级不跨实例持久化，生产部署需配置 `storage.kv@1`。
 
 ## 日志脱敏与指标
 
@@ -131,8 +131,8 @@ message.received
 
 ## 失败条件与限制
 
-- 0.1 不支持工具调用/MCP、人格/记忆/情绪、流式直发平台、旧数据迁移；`ScopePolicy` 仅支持 `per-chat` 与两种 `dmScope`（由 `resolveScopeId` 约束）。
-- `storage.kv@1` 缺失时群开关仅进程内有效。
+- 0.1 不支持工具调用/MCP、人格/记忆/情绪、流式直发平台、旧数据迁移；`ScopePolicy` 仅支持 `per-chat`、两种 `dmScope` 与 `group: "group-shared"`，其他显式取值（如 `per-member`、`hybrid`、`memoryScope`、`threadInherit`）会被 `resolveScopeId` 拒绝。
+- `storage.kv@1` 缺失时群开关仅进程内有效；写入失败会明确报错，读取失败按最近已知状态或关闭（fail-closed）处理。
 - `maxMessages` 为 0 时仍会把当前用户输入补入模型消息，确保当前问题不被窗口裁掉。
 - 未提供适配器时所有回复均被忽略并计入 `no-adapter`。
 

@@ -72,8 +72,11 @@ export interface ChatRef {
 
 /**
  * Scope policy. 0.1 implements `container: "per-chat"` with `dmScope`
- * `per-channel-peer` (default) or `per-channel`; the remaining fields are
- * reserved extension points for 0.2+.
+ * `per-channel-peer` (default) or `per-channel` and group mode
+ * `"group-shared"` (default, explicit value accepted). The remaining fields
+ * and values are reserved extension points for 0.2+: any explicit unsupported
+ * value (`group` other than `"group-shared"`, `memoryScope`, `threadInherit`,
+ * unsupported `container`/`dmScope`) is rejected by `resolveScopeId`.
  */
 export interface ScopePolicy {
   container?: "per-chat" | "per-thread" | "per-guild" | "linked-channels";
@@ -131,13 +134,14 @@ function readScopeParts(chat: ChatRef): ScopeParts {
   };
 }
 
-function dmScopeFields(chat: ChatRef, parts: ScopeParts, dmScope: string): string[] {
+type SupportedDmScope = "per-channel-peer" | "per-channel";
+
+function dmScopeFields(chat: ChatRef, parts: ScopeParts, dmScope: SupportedDmScope): string[] {
   if (dmScope === "per-channel-peer") {
     const peer = chat.peerId ?? chat.senderId ?? parts.containerId;
     return ["peer", requireNonEmpty("peerId", peer)];
   }
-  if (dmScope === "per-channel") return ["channel", parts.containerId];
-  throw new Error(`scope: dmScope "${dmScope}" is not supported in 0.1`);
+  return ["channel", parts.containerId];
 }
 
 function containerScopeFields(chat: ChatRef, parts: ScopeParts): string[] {
@@ -149,17 +153,50 @@ function containerScopeFields(chat: ChatRef, parts: ScopeParts): string[] {
   return fields;
 }
 
+const SUPPORTED_DM_SCOPES = new Set<string>(["per-channel-peer", "per-channel"]);
+
+function isPolicyObject(policy: unknown): policy is ScopePolicy {
+  if (typeof policy !== "object") return false;
+  if (policy === null) return false;
+  if (Array.isArray(policy)) return false;
+  return true;
+}
+
+function throwUnsupportedPolicy(name: string, value: unknown): never {
+  throw new Error(`scope: ${name} "${String(value)}" is not supported in 0.1`);
+}
+
+function assertSupportedPolicy(name: string, value: unknown, allowed?: string): void {
+  if (value === undefined) return;
+  if (allowed === undefined) throwUnsupportedPolicy(name, value);
+  if (value === allowed) return;
+  throwUnsupportedPolicy(name, value);
+}
+
+function resolveDmScope(policy: ScopePolicy): SupportedDmScope {
+  const dmScope = policy.dmScope ?? DEFAULT_SCOPE_POLICY.dmScope;
+  if (SUPPORTED_DM_SCOPES.has(dmScope)) return dmScope as SupportedDmScope;
+  throwUnsupportedPolicy("dmScope", dmScope);
+}
+
+function validatePolicy(policy: ScopePolicy): SupportedDmScope {
+  if (!isPolicyObject(policy)) throw new Error("scope: policy must be an object");
+  const containerMode = policy.container ?? DEFAULT_SCOPE_POLICY.container;
+  if (containerMode !== "per-chat") throwUnsupportedPolicy("container mode", containerMode);
+  assertSupportedPolicy("group mode", policy.group, "group-shared");
+  assertSupportedPolicy("memoryScope", policy.memoryScope);
+  assertSupportedPolicy("threadInherit", policy.threadInherit);
+  return resolveDmScope(policy);
+}
+
 /**
  * Deterministically derive an opaque scope id from a chat reference.
- * Defaults: group/channel/thread `per-chat`; dm `per-channel-peer`.
+ * Defaults: group/channel/thread `per-chat` (group-shared); dm `per-channel-peer`.
+ * Unsupported explicit policies are rejected before any id is generated.
  */
 export function resolveScopeId(chat: ChatRef, policy: ScopePolicy = {}): string {
-  const containerMode = policy.container ?? DEFAULT_SCOPE_POLICY.container;
-  if (containerMode !== "per-chat") {
-    throw new Error(`scope: container mode "${containerMode}" is not supported in 0.1`);
-  }
+  const dmScope = validatePolicy(policy);
   const parts = readScopeParts(chat);
-  const dmScope = policy.dmScope ?? DEFAULT_SCOPE_POLICY.dmScope;
   const tail =
     parts.kind === "dm" ? dmScopeFields(chat, parts, dmScope) : containerScopeFields(chat, parts);
   const fields = ["scp1", parts.platform, parts.botAccount, parts.kind, ...tail];

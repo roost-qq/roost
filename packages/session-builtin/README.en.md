@@ -59,7 +59,7 @@ The pure function `trimWindow(entries, { maxMessages?, maxChars?, includeSystem?
 - Groups, channels and threads default to `per-chat`: isolated by `platform + botAccount + container.kind + container.id` (threads also include `parentId`).
 - Private chats default to `per-channel-peer`: isolated by `platform + botAccount + peerId`, where `peerId` falls back to `senderId` and then `container.id`.
 - Private chat `per-channel`: isolated by `platform + botAccount + container.id`, ignoring `peerId`.
-- 0.1 supports only the two `dmScope` values above and the `per-chat` container mode. `per-thread`, `per-guild`, `linked-channels`, `per-member`, `hybrid`, `per-peer`, `main` and similar modes arrive in 0.2+; passing them now raises a clear error.
+- 0.1 supports only the two `dmScope` values above, the `per-chat` container mode and `group: "group-shared"` (the default, accepted explicitly). `per-thread`, `per-guild`, `linked-channels`, `per-member`, `hybrid`, `per-peer`, `main` and similar modes, as well as any explicit `memoryScope` or `threadInherit` value (including `"none"`), arrive in 0.2+; passing them now raises a clear `scope:`-prefixed error before any identifier is generated.
 
 ## Failure conditions
 

@@ -38,11 +38,17 @@ export interface GroupSwitchStoreOptions {
 export function groupSwitchKey(target: GroupSwitchTarget): string {
   return `group-switch:${target.platform}:${target.botAccount}:${target.channelId}`;
 }
-/** Match `platform:id` entries exactly or plain ids on any platform. */
+/** `platform:id` splits at the first colon and must match platform+id; plain ids match on any platform. */
 export function matchesIdentity(entries: readonly string[], target: IdentityTarget): boolean {
   if (!Array.isArray(entries) || entries.length === 0) return false;
-  const qualified = `${target.platform}:${target.id}`;
-  return entries.some((entry) => entry === qualified || entry === target.id);
+  return entries.some((entry) => matchesIdentityEntry(entry, target));
+}
+function matchesIdentityEntry(entry: string, target: IdentityTarget): boolean {
+  if (typeof entry !== "string" || entry.length === 0) return false;
+  const separator = entry.indexOf(":");
+  if (separator < 0) return entry === target.id;
+  const platform = entry.slice(0, separator), id = entry.slice(separator + 1);
+  return platform.length > 0 && id.length > 0 && platform === target.platform && id === target.id;
 }
 function normalizeAccess(access: Partial<AccessConfig> = {}): ResolvedAccessConfig {
   return {
@@ -104,6 +110,11 @@ export function checkAccess(message: Message, accessConfig: Partial<AccessConfig
   if (white !== undefined) return { allowed: false, reason: white };
   return { allowed: true };
 }
+/**
+ * Group switch store: persist to KV before updating last-known memory (write
+ * failures throw); KV read errors use last-known or fail closed (`false`);
+ * missing KV degrades to memory with `defaultEnabled`.
+ */
 class KvGroupSwitchStore implements GroupSwitchStore {
   private readonly memory = new Map<string, boolean>();
   private warned = false;
@@ -116,45 +127,38 @@ class KvGroupSwitchStore implements GroupSwitchStore {
     this.warned = true;
     this.options.warn?.("storage-fallback", { reason });
   }
-  private describeError(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-  }
-  private fallbackValue(key: string): boolean {
-    return this.memory.get(key) ?? this.options.defaultEnabled;
-  }
-  private async read(target: GroupSwitchTarget): Promise<boolean> {
+  private describeError(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+  private remember(key: string, value: boolean): boolean { this.memory.set(key, value); return value; }
+  private parseStored(raw: string | undefined): boolean | undefined { return raw === "1" ? true : raw === "0" ? false : undefined; }
+  async isEnabled(target: GroupSwitchTarget): Promise<boolean> {
     const key = groupSwitchKey(target);
     const kv = this.options.kv();
     if (!kv) {
       this.warnFallback("storage.kv@1 unavailable");
-      return this.fallbackValue(key);
+      return this.memory.get(key) ?? this.options.defaultEnabled;
     }
     try {
-      const raw = await kv.get(this.options.namespace, key);
-      if (raw === "1") return true;
-      if (raw === "0") return false;
-      return this.options.defaultEnabled;
+      const stored = this.parseStored(await kv.get(this.options.namespace, key));
+      return stored !== undefined ? this.remember(key, stored) : this.options.defaultEnabled;
     } catch (error) {
       this.warnFallback(this.describeError(error));
-      return this.fallbackValue(key);
+      return this.memory.get(key) ?? false;
     }
-  }
-  async isEnabled(target: GroupSwitchTarget): Promise<boolean> {
-    return this.read(target);
   }
   async setEnabled(target: GroupSwitchTarget, enabled: boolean): Promise<void> {
     const key = groupSwitchKey(target);
-    this.memory.set(key, enabled);
     const kv = this.options.kv();
     if (!kv) {
       this.warnFallback("storage.kv@1 unavailable");
+      this.remember(key, enabled);
       return;
     }
     try {
       await kv.set(this.options.namespace, key, enabled ? "1" : "0");
     } catch (error) {
-      this.warnFallback(this.describeError(error));
+      throw new Error(`group switch persistence failed: ${this.describeError(error)}`);
     }
+    this.remember(key, enabled);
   }
 }
 export function createGroupSwitchStore(options: GroupSwitchStoreOptions): GroupSwitchStore {
