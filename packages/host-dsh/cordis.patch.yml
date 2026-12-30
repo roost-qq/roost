@@ -1,0 +1,4 @@
+# @roost/host-dsh — DSH bundle patch (inserts the Roost host plugin into the profile tree)
+- insert:
+    - id: roost-host
+      name: '@roost/host-dsh'

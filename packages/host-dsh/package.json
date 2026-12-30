@@ -1,0 +1,32 @@
+{
+  "name": "@roost/host-dsh",
+  "version": "0.1.0",
+  "description": "Roost Host API shell plugin for the DeepSeek Harness (DSH) host (host-dsh)",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": ["dist", "cordis.patch.yml", "manifest.json", "README.md", "README.en.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@roost/host-node": "workspace:*",
+    "@roost/kernel": "workspace:*"
+  },
+  "engines": { "node": ">=24" }
+}
