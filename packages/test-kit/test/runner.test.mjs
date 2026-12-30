@@ -17,9 +17,44 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const examplePath = join(here, "..", "..", "..", "scenarios", "adapter-qq-official", "echo-private.scenario.yaml");
 
+function isTextSegment(segment) {
+  if (segment.type === "text") return true;
+  return segment.type === "markdown";
+}
+
+function segmentText(segment) {
+  if (!isTextSegment(segment)) return "";
+  if (typeof segment.text !== "string") return "";
+  return segment.text;
+}
+
+const echoModules = {
+  echo: ({ appId, now }) => ({
+    name: "echo",
+    apply(ctx) {
+      ctx.on("message.received", (raw) => {
+        const message = raw;
+        const bot = ctx.get("adapter.qq-official@1");
+        if (!bot) return;
+        const text = message.segments.map(segmentText).join("");
+        const reply = {
+          id: globalThis.crypto.randomUUID(),
+          platform: message.platform,
+          botId: appId,
+          channel: { ...message.channel },
+          sender: { id: "bot", role: "owner" },
+          segments: [{ type: "text", text }],
+          timestamp: now(),
+        };
+        void Promise.resolve(bot.send(reply)).catch(() => {});
+      });
+    },
+  }),
+};
+
 test("runScenario passes the example private echo scenario", async () => {
   const scenario = parseScenarioYaml(readFileSync(examplePath, "utf8"), "echo-private.scenario.yaml");
-  const result = await runScenario(scenario);
+  const result = await runScenario(scenario, { modules: echoModules });
   assert.equal(result.id, "SC-ADAPTER-QQ-001");
   assert.equal(result.title, "私聊消息回显");
   assert.equal(result.ok, true);
@@ -32,17 +67,20 @@ test("runScenario passes the example private echo scenario", async () => {
 });
 
 test("runScenario reports changed and missing replies in the diff", async () => {
-  const result = await runScenario({
-    id: "SC-FAIL-001",
-    given: { appId: "test-app", modules: ["echo"] },
-    when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1", channel: "g1" }],
-    expect: {
-      replies: [
-        { segments: [{ type: "text", text: "wrong" }], channel: "g1" },
-        { segments: [{ type: "text", text: "second" }], channel: "g1" },
-      ],
+  const result = await runScenario(
+    {
+      id: "SC-FAIL-001",
+      given: { appId: "test-app", modules: ["echo"] },
+      when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1", channel: "g1" }],
+      expect: {
+        replies: [
+          { segments: [{ type: "text", text: "wrong" }], channel: "g1" },
+          { segments: [{ type: "text", text: "second" }], channel: "g1" },
+        ],
+      },
     },
-  });
+    { modules: echoModules },
+  );
   assert.equal(result.ok, false);
   assert.ok(
     result.diff.some(
@@ -58,40 +96,58 @@ test("runScenario reports changed and missing replies in the diff", async () => 
 });
 
 test("runScenario supports silent expectations and groupAt echo", async () => {
-  const silent = await runScenario({
-    id: "SC-SILENT-001",
-    given: { modules: [] },
-    when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1" }],
-    expect: { silent: true },
-  });
+  const silent = await runScenario(
+    {
+      id: "SC-SILENT-001",
+      given: { modules: [] },
+      when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1" }],
+      expect: { silent: true },
+    },
+    { modules: echoModules },
+  );
   assert.equal(silent.ok, true);
   assert.deepEqual(silent.diff, []);
   assert.equal(silent.actual.length, 0);
 
-  const noisy = await runScenario({
-    id: "SC-SILENT-002",
-    given: { modules: ["echo"] },
+  const sandboxOnly = await runScenario({
+    id: "SC-SILENT-003",
+    given: { modules: ["adapter-sandbox"] },
     when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1" }],
     expect: { silent: true },
   });
+  assert.equal(sandboxOnly.ok, true);
+  assert.equal(sandboxOnly.actual.length, 0);
+
+  const noisy = await runScenario(
+    {
+      id: "SC-SILENT-002",
+      given: { modules: ["echo"] },
+      when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1" }],
+      expect: { silent: true },
+    },
+    { modules: echoModules },
+  );
   assert.equal(noisy.ok, false);
   assert.equal(noisy.diff[0].kind, "extra");
   assert.equal(noisy.diff[0].path, "replies[0]");
 
-  const group = await runScenario({
-    id: "SC-GROUP-001",
-    given: { appId: "app-g", modules: ["echo"] },
-    when: [{ event: "message", type: "groupAt", id: "m9", content: "ping", sender: "u9", groupId: "grp-9" }],
-    expect: {
-      replies: [
-        {
-          segments: [{ type: "text", text: "ping" }],
-          channel: { id: "grp-9", type: "group" },
-          sender: { id: "bot" },
-        },
-      ],
+  const group = await runScenario(
+    {
+      id: "SC-GROUP-001",
+      given: { appId: "app-g", modules: ["echo"] },
+      when: [{ event: "message", type: "groupAt", id: "m9", content: "ping", sender: "u9", groupId: "grp-9" }],
+      expect: {
+        replies: [
+          {
+            segments: [{ type: "text", text: "ping" }],
+            channel: { id: "grp-9", type: "group" },
+            sender: { id: "bot" },
+          },
+        ],
+      },
     },
-  });
+    { modules: echoModules },
+  );
   assert.equal(group.ok, true);
   assert.equal(group.actual[0].channel.type, "group");
 });
@@ -100,6 +156,10 @@ test("runScenario rejects unknown modules, events and message types", async () =
   await assert.rejects(
     () => runScenario({ id: "SC-ERR-1", given: { modules: ["nope"] }, when: [], expect: {} }),
     /unknown module "nope"/,
+  );
+  await assert.rejects(
+    () => runScenario({ id: "SC-ERR-4", given: { modules: ["echo"] }, when: [], expect: {} }),
+    /scenario SC-ERR-4: unknown module "echo"/,
   );
   await assert.rejects(
     () => runScenario({ id: "SC-ERR-2", when: [{ event: "timer", type: "c2c", id: "m", sender: "u" }] }),
@@ -124,22 +184,29 @@ test("runScenario applies given.sendError once, always and rejects invalid value
     },
   };
 
-  const once = await runScenario(base);
+  const once = await runScenario(base, { modules: echoModules });
   assert.equal(once.ok, true);
   assert.equal(once.actual.length, 1);
   assert.equal(once.actual[0].segments[0].text, "second");
 
-  const always = await runScenario({
-    ...base,
-    id: "SC-SENDERR-002",
-    given: { ...base.given, sendError: "always" },
-    expect: { silent: true },
-  });
+  const always = await runScenario(
+    {
+      ...base,
+      id: "SC-SENDERR-002",
+      given: { ...base.given, sendError: "always" },
+      expect: { silent: true },
+    },
+    { modules: echoModules },
+  );
   assert.equal(always.ok, true);
   assert.equal(always.actual.length, 0);
 
   await assert.rejects(
-    () => runScenario({ ...base, id: "SC-SENDERR-003", given: { ...base.given, sendError: "sometimes" } }),
+    () =>
+      runScenario(
+        { ...base, id: "SC-SENDERR-003", given: { ...base.given, sendError: "sometimes" } },
+        { modules: echoModules },
+      ),
     /given\.sendError must be "once" or "always"/,
   );
 });

@@ -13,6 +13,7 @@ import {
   type ScenarioDiffEntry,
   type ScenarioDocument,
 } from "@roost/test-kit";
+import { createEchoModule } from "./echo.js";
 
 export interface ScenarioCliOptions {
   dir?: string;
@@ -80,7 +81,7 @@ async function runFile(input: {
   if (input.filter) {
     if (!String(scenario.id ?? "").includes(input.filter)) return undefined;
   }
-  const result = await runScenario(scenario);
+  const result = await runScenario(scenario, { modules: { echo: createEchoModule } });
   return { id: result.id, ok: result.ok, diff: result.diff };
 }
 
