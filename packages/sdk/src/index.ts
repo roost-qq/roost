@@ -150,6 +150,8 @@ export const CONTRACTS = {
   session: "session@1",
 } as const;
 
+export * from "./ai.js";
+
 export interface MemoryService {
   recall(query: string, scope: { botId: string; channelId: string; userId?: string }): Promise<unknown[]>;
   remember(entry: { text: string; scope: { botId: string; channelId: string; userId?: string } }): Promise<void>;

@@ -1,0 +1,25 @@
+{
+  "name": "@roost/ai-provider-openai-compatible",
+  "version": "0.1.0",
+  "description": "Roost AI provider for OpenAI-compatible /chat/completions endpoints (ai-provider-openai-compatible)",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "manifest.json"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@roost/kernel": "workspace:*",
+    "@roost/sdk": "workspace:*"
+  },
+  "engines": { "node": ">=24" }
+}
