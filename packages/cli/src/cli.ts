@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createNodeHost } from "@roost/host-node";
+import { runPackCli } from "./pack.js";
 
 interface CliInfo {
   name: string;
@@ -25,6 +26,8 @@ const HELP_LINES = [
   "  doctor             Check runtime environment (--json)",
   "  echo               Start QQ official echo bot (env: ROOST_QQ_APP_ID, ROOST_QQ_CLIENT_SECRET)",
   "  module list        List installed modules (--json)",
+  "  pack list          List feature packs (--dir <dir>, --json)",
+  "  pack inspect <id>  Inspect a feature pack and check module refs (--dir <dir>, --json)",
   "  test:scenario      Run scenario tests (--dir <dir>, --filter <id>, --json)",
   "  help               Show this help",
 ];
@@ -131,15 +134,22 @@ function dispatchModule(sub: string | undefined, options: CliOptions): number | 
   return unknownCommand("module", sub, options.json);
 }
 
+function dispatchPack(sub: string | undefined, arg: string | undefined, options: CliOptions): number {
+  if (sub !== "list" && sub !== "inspect") return unknownCommand("pack", sub, options.json);
+  return runPackCli({ sub, arg, dir: options.dir, json: options.json });
+}
+
 function dispatch(
   command: string | undefined,
-  sub: string | undefined,
+  rest: { sub?: string; arg?: string },
   info: CliInfo,
   options: CliOptions,
 ): number | Promise<void> {
+  const { sub, arg } = rest;
   if (command === "doctor") return runDoctor(info, options.json);
   if (command === "echo") return runEcho(options.json);
   if (command === "module") return dispatchModule(sub, options);
+  if (command === "pack") return dispatchPack(sub, arg, options);
   if (command === "test:scenario") return runTestScenario(options);
   return unknownCommand(command, sub, options.json);
 }
@@ -157,10 +167,10 @@ function main(): number | Promise<void> {
   });
   const info = readInfo();
   const json = values.json === true;
-  const [command, sub] = positionals;
+  const [command, sub, arg] = positionals;
   if (isVersionRequest(values, command)) return printVersion(info, json);
   if (isHelpRequest(values, command)) return printHelp();
-  return dispatch(command, sub, info, { json, dir: values.dir, filter: values.filter });
+  return dispatch(command, { sub, arg }, info, { json, dir: values.dir, filter: values.filter });
 }
 
 const result = main();

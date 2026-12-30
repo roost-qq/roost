@@ -1,0 +1,12 @@
+{
+  "id": "pack-echo",
+  "version": "0.1.0",
+  "title": "Echo pack",
+  "description": "Minimal echo feature pack referencing the official QQ adapter",
+  "modules": [{ "name": "adapter-qq-official", "range": "^0.1.0" }],
+  "defaults": { "appId": "test-app" },
+  "scenarios": ["SC-ADAPTER-QQ-001"],
+  "license": "MPL-2.0",
+  "maintainer": "Roost maintainers",
+  "sourceUrl": "https://github.com/roost-qq/roost"
+}
