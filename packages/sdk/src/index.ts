@@ -3,6 +3,10 @@
  * @roost/sdk — public contracts for Roost modules.
  * Types are the source of truth; JSON Schemas live in ./schemas.
  */
+export * from "./host.js";
+export * from "./storage.js";
+export * from "./session.js";
+
 export const MANIFEST_API_VERSION = 1 as const;
 
 export type ModuleKind =
@@ -135,6 +139,7 @@ export function validateManifest(value: unknown): ValidationResult {
 
 /** Versioned service contract identifiers (major version in the name). */
 export const CONTRACTS = {
+  host: "host@1",
   memory: "memory@1",
   tts: "tts@1",
   asr: "asr@1",

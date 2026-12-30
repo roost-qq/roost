@@ -17,6 +17,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@roost/kernel": "workspace:*",
+    "@roost/sdk": "workspace:*"
+  },
   "engines": { "node": ">=24" }
 }

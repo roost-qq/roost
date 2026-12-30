@@ -13,6 +13,8 @@
 | `packages/kernel` | `@roost/kernel` | Roost headless kernel: reversible effects, service injection, fiber lifecycle | `./dist/index.js` |
 | `packages/pack` | `@roost/pack` | Roost feature pack manifest validation and module reference checks | `./dist/index.js` |
 | `packages/sdk` | `@roost/sdk` | Roost public contracts: module manifest, message model, service contracts | `./dist/index.js` |
+| `packages/session-builtin` | `@roost/session-builtin` | Roost built-in SQLite session store implementing session@1 (session-builtin) | `./dist/index.js` |
+| `packages/storage-sqlite` | `@roost/storage-sqlite` | Roost SQLite-backed key/value storage module implementing storage.kv@1 (storage-sqlite) | `./dist/index.js` |
 | `packages/test-kit` | `@roost/test-kit` | Roost test kit: virtual clock, in-memory host, sandbox adapter, scenario parser and runner | `./dist/index.js` |
 
 Generated from packages.

@@ -1,0 +1,15 @@
+{
+  "name": "session-builtin",
+  "version": "0.1.0",
+  "kind": "feature",
+  "description": "Built-in SQLite session store implementing session@1 with 0.1 scope resolution",
+  "license": "MPL-2.0",
+  "api": 1,
+  "engines": { "kernel": "^0.1.0" },
+  "platforms": ["node", "dsh", "android"],
+  "permissions": ["storage"],
+  "isolation": "in-process",
+  "provides": ["session@1"],
+  "maintainers": ["tdcq9594"],
+  "budget": { "maxSrcLines": 1500, "maxFiles": 10, "maxExports": 30 }
+}
