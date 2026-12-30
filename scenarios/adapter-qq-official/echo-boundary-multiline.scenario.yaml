@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-ADAPTER-QQ-004
+module: adapter-qq-official
+title: 多行文本与消息顺序边界
+given:
+  platform: qq-official
+  sessionType: private
+  appId: test-app
+  modules:
+    - echo
+when:
+  - event: message
+    type: c2c
+    id: m1
+    content: "line1\nline2"
+    sender: u1
+    channel: g1
+  - event: message
+    type: c2c
+    id: m2
+    content: "second"
+    sender: u1
+    channel: g1
+expect:
+  replies:
+    - segments:
+        - type: text
+          text: "line1\nline2"
+      channel: g1
+    - segments:
+        - type: text
+          text: "second"
+      channel: g1
+  silent: false

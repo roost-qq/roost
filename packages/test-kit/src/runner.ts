@@ -11,6 +11,9 @@ import type { ScenarioDocument, ScenarioExpectedReply } from "./scenario.js";
 
 const ADAPTER_SERVICE = "adapter.qq-official@1";
 const SUPPORTED_MODULES: ReadonlySet<string> = new Set(["echo", "adapter-sandbox"]);
+const SEND_ERROR_CODE = "ROOST-E-SANDBOX-001";
+
+type SendErrorMode = "once" | "always";
 
 export interface ScenarioDiffEntry {
   path: string;
@@ -53,6 +56,7 @@ interface ScenarioSetup {
   appId: string;
   platform: string;
   moduleNames: string[];
+  sendError: SendErrorMode | undefined;
 }
 
 interface SendBot {
@@ -128,6 +132,23 @@ function parseModuleNames(input: { value: unknown; id: string }): string[] {
     names.push(name);
   }
   return names;
+}
+
+function parseSendError(value: unknown, id: string): SendErrorMode | undefined {
+  if (value === undefined) return undefined;
+  if (value === "once" || value === "always") return value;
+  throw new Error(`scenario ${id}: given.sendError must be "once" or "always"`);
+}
+
+function createSendError(mode: SendErrorMode | undefined): Error | (() => Error | undefined) | undefined {
+  if (mode === undefined) return undefined;
+  if (mode === "always") return new Error(`${SEND_ERROR_CODE}: scenario send failure (always)`);
+  let failed = false;
+  return () => {
+    if (failed) return undefined;
+    failed = true;
+    return new Error(`${SEND_ERROR_CODE}: scenario send failure (once)`);
+  };
 }
 
 function textOf(segment: Segment): string {
@@ -429,7 +450,8 @@ function prepareScenario(input: { scenario: ScenarioDocument; options: RunScenar
   for (const name of moduleNames) {
     if (!SUPPORTED_MODULES.has(name)) throw new Error(`scenario ${parts.id}: unknown module "${name}"`);
   }
-  return { parts, appId, platform, moduleNames };
+  const sendError = parseSendError(parts.given.sendError, parts.id);
+  return { parts, appId, platform, moduleNames, sendError };
 }
 
 function createScenarioRuntime(input: {
@@ -437,9 +459,15 @@ function createScenarioRuntime(input: {
   appId: string;
   platform: string;
   moduleNames: string[];
+  sendError: SendErrorMode | undefined;
 }): { host: TestHost; adapter: SandboxAdapter } {
   const now = () => input.clock.now();
-  const adapter = createSandboxAdapter({ appId: input.appId, platform: input.platform, now });
+  const adapter = createSandboxAdapter({
+    appId: input.appId,
+    platform: input.platform,
+    sendError: createSendError(input.sendError),
+    now,
+  });
   const host = createTestHost({ clock: input.clock });
   host.load(adapter.module);
   for (const name of input.moduleNames) {
@@ -522,6 +550,7 @@ export async function runScenario(
     appId: setup.appId,
     platform: setup.platform,
     moduleNames: setup.moduleNames,
+    sendError: setup.sendError,
   });
   try {
     await executeWhenEvents({

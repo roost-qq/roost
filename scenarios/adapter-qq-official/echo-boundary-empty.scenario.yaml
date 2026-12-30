@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-ADAPTER-QQ-003
+module: adapter-qq-official
+title: 空内容边界回显
+given:
+  platform: qq-official
+  sessionType: private
+  appId: test-app
+  modules:
+    - echo
+when:
+  - event: message
+    type: c2c
+    id: m1
+    content: ""
+    sender: u1
+    channel: g1
+expect:
+  replies:
+    - segments:
+        - type: text
+          text: ""
+      channel: g1
+  silent: false

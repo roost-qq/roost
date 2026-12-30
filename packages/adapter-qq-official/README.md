@@ -47,6 +47,22 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 
 首期仅支持文本消息收发，覆盖私聊与群 @ 两种场景；不支持图片、语音、视频、文件等媒体上传，不支持频道（guild）全量事件、按钮与键盘、消息撤回 API。真实联调需要有效的 QQ 开放平台凭据，单元测试全部使用 mock，不访问真实网络。
 
+## 场景覆盖
+
+场景测试在沙箱适配器中验证私聊与群 @ 回显行为，覆盖正常、边界、权限拒绝/静默、故障降级、模块交互五类场景：
+
+| 场景 id | 类别 | 文件 | 说明 |
+|---|---|---|---|
+| `SC-ADAPTER-QQ-001` | 正常 | `scenarios/adapter-qq-official/echo-private.scenario.yaml` | 私聊文本回显 |
+| `SC-ADAPTER-QQ-002` | 正常 | `scenarios/adapter-qq-official/echo-group-at.scenario.yaml` | 群 @ 文本回显，校验 `channel.type: group` 与 `sender` |
+| `SC-ADAPTER-QQ-003` | 边界 | `scenarios/adapter-qq-official/echo-boundary-empty.scenario.yaml` | 空内容回显 |
+| `SC-ADAPTER-QQ-004` | 边界 | `scenarios/adapter-qq-official/echo-boundary-multiline.scenario.yaml` | 多行文本与两条回复顺序 |
+| `SC-ADAPTER-QQ-005` | 权限拒绝/静默 | `scenarios/adapter-qq-official/echo-silent-no-handler.scenario.yaml` | 无处理模块时静默（占位；当前无权限模型，0.1 权限模型落地后替换为真实拒绝场景，R-003） |
+| `SC-ADAPTER-QQ-006` | 故障降级 | `scenarios/adapter-qq-official/echo-degrade-send-error.scenario.yaml` | `given.sendError: once` 首次发送失败被吞掉，第二条正常回显 |
+| `SC-ADAPTER-QQ-007` | 模块交互 | `scenarios/adapter-qq-official/echo-interaction-routing.scenario.yaml` | c2c 与 groupAt 交替的会话路由 |
+
+`SC-ADAPTER-QQ-005` 为权限拒绝类别的占位场景：当前尚无权限模型，仅验证无处理模块时静默；R-003 对应的表情文本修复与 0.1 权限模型落地后再补充真实场景。
+
 ## 测试
 
 ```sh

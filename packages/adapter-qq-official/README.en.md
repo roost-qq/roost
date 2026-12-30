@@ -47,6 +47,22 @@ A later CLI task reads these variables and injects them into the module configur
 
 The first stage supports text messages only, covering C2C and group @ conversations. Media upload (images, voice, video, files), full guild events, buttons and keyboards, and message recall APIs are not supported. Live integration requires valid QQ Open Platform credentials; unit tests use mocks exclusively and never touch the network.
 
+## Scenario coverage
+
+Scenario tests exercise C2C and group @ echo behavior in the sandbox adapter, covering all five scenario categories: normal, boundary, permission denial/silence, failure degradation, and module interaction.
+
+| Scenario id | Category | File | Description |
+|---|---|---|---|
+| `SC-ADAPTER-QQ-001` | Normal | `scenarios/adapter-qq-official/echo-private.scenario.yaml` | C2C text echo |
+| `SC-ADAPTER-QQ-002` | Normal | `scenarios/adapter-qq-official/echo-group-at.scenario.yaml` | Group @ text echo, asserting `channel.type: group` and `sender` |
+| `SC-ADAPTER-QQ-003` | Boundary | `scenarios/adapter-qq-official/echo-boundary-empty.scenario.yaml` | Empty content echo |
+| `SC-ADAPTER-QQ-004` | Boundary | `scenarios/adapter-qq-official/echo-boundary-multiline.scenario.yaml` | Multiline text and ordered replies |
+| `SC-ADAPTER-QQ-005` | Permission denial/silence | `scenarios/adapter-qq-official/echo-silent-no-handler.scenario.yaml` | Silence with no handler module (placeholder; no permission model yet, to be replaced with a real denial scenario once the 0.1 permission model lands, R-003) |
+| `SC-ADAPTER-QQ-006` | Failure degradation | `scenarios/adapter-qq-official/echo-degrade-send-error.scenario.yaml` | `given.sendError: once` swallows the first send failure; the second reply succeeds |
+| `SC-ADAPTER-QQ-007` | Module interaction | `scenarios/adapter-qq-official/echo-interaction-routing.scenario.yaml` | Session routing across alternating C2C and group @ events |
+
+`SC-ADAPTER-QQ-005` is a placeholder for the permission-denial category: no permission model exists yet, so it only verifies silence when no handler module is loaded. Real denial scenarios will be added with the 0.1 permission model; R-003 covers the deferred emoji-text fix.
+
 ## Tests
 
 ```sh

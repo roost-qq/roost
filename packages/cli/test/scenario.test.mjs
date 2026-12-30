@@ -86,10 +86,12 @@ test("roost test:scenario --json runs the example scenario and exits 0", () => {
   assert.equal(res.status, 0);
   const out = JSON.parse(res.stdout);
   assert.equal(out.ok, true);
-  assert.equal(out.total, 1);
-  assert.equal(out.scenarios[0].id, "SC-ADAPTER-QQ-001");
-  assert.equal(out.scenarios[0].ok, true);
-  assert.deepEqual(out.scenarios[0].diff, []);
+  assert.equal(out.total, 7);
+  assert.equal(out.passed, 7);
+  const example = out.scenarios.find((entry) => entry.id === "SC-ADAPTER-QQ-001");
+  assert.ok(example);
+  assert.equal(example.ok, true);
+  assert.deepEqual(example.diff, []);
 });
 
 test("standalone scenario entry supports --json and --filter", () => {
@@ -142,9 +144,9 @@ test("runScenarioCli writes JSON report and passes the example scenario", async 
     assert.equal(code, 0);
     const out = JSON.parse(io.out.join(""));
     assert.equal(out.ok, true);
-    assert.equal(out.total, 1);
-    assert.equal(out.passed, 1);
-    assert.equal(out.scenarios[0].id, "SC-ADAPTER-QQ-001");
+    assert.equal(out.total, 7);
+    assert.equal(out.passed, 7);
+    assert.ok(out.scenarios.some((entry) => entry.id === "SC-ADAPTER-QQ-001"));
   } finally {
     io.restore();
   }
