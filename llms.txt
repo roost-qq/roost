@@ -10,7 +10,7 @@
 - [docs/CODEMAP.md](docs/CODEMAP.md) — generated package map
 - [docs/GLOSSARY.md](docs/GLOSSARY.md) · [docs/GLOSSARY.en.md](docs/GLOSSARY.en.md)
 - [docs/adr/0001-monorepo-and-kernel-contract.md](docs/adr/0001-monorepo-and-kernel-contract.md)
-- [docs/plan/product-plan-v1.3.md](docs/plan/product-plan-v1.3.md) · [product plan (en)](docs/plan/product-plan-v1.3.en.md) — product line plan (v1.3)
+- [docs/plan/product-plan-v1.3.md](docs/plan/product-plan-v1.3.md) · [product plan (en)](docs/plan/product-plan-v1.3.en.md) — product line plan (v1.5)
 
 ## By task
 

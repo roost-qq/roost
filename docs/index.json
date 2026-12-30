@@ -204,12 +204,12 @@
         "architecture",
         "governance"
       ],
-      "summary": "Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.3 增补模块粒度、功能包与依赖清理）。",
+      "summary": "Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.5 增补模块粒度、功能包与依赖清理、跨平台身份与统一会话、会话作用域与兼容模块）。",
       "related": [
         "ROOST-PLAN-001-EN"
       ],
       "path": "docs/plan/product-plan-v1.3.md",
-      "hash": "3b952683032227a1c5213b03795eb5134391f8f5298fc06b942a743042aa32fe"
+      "hash": "8e4f704801dfa4bd3f074237084da4b2e1620d8328218851f589400414cbcd0c"
     },
     {
       "id": "ROOST-PLAN-001-EN",
@@ -224,12 +224,12 @@
         "architecture",
         "governance"
       ],
-      "summary": "English summary of the Roost product line plan (v1.3; adds module granularity, packs and dependency cleanup); the Chinese main text prevails on differences.",
+      "summary": "English summary of the Roost product line plan (v1.5; adds module granularity, packs and dependency cleanup, cross-platform identity and unified sessions, session scopes and compatibility modules); the Chinese main text prevails on differences.",
       "related": [
         "ROOST-PLAN-001"
       ],
       "path": "docs/plan/product-plan-v1.3.en.md",
-      "hash": "81a911b4990788732964e96322da090ca6a3ae03f0e8bb94e932fed1c5d9fde7"
+      "hash": "262f57f9b9c2f72e99fac3768eebd42f3f551ac153801797353e3d8144e128d7"
     }
   ]
 }

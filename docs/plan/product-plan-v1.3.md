@@ -6,7 +6,7 @@ type: plan
 status: active
 updated: 2026-12-30
 tags: [roost, plan, architecture, governance]
-summary: Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.3 增补模块粒度、功能包与依赖清理）。
+summary: Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.5 增补模块粒度、功能包与依赖清理、跨平台身份与统一会话、会话作用域与兼容模块）。
 related: [ROOST-PLAN-001-EN]
 ---
 
@@ -15,8 +15,8 @@ related: [ROOST-PLAN-001-EN]
 | 文档信息 | 内容 |
 |---|---|
 | 文档编号 | ROOST-PLAN-001 |
-| 版本 | v1.3（增补模块粒度、功能包与依赖清理制度） |
-| 发布日期 | 2026-12-29 |
+| 版本 | v1.5（增补模块粒度、功能包与依赖清理、跨平台身份与统一会话、会话作用域与兼容模块） |
+| 发布日期 | 2026-12-30 |
 | 适用范围 | Roost 新线内核、模块体系、市场与发行 |
 | 文档语言 | 中文主文（英文版 `Roost-Product-Plan-v1.0.en.md` 为摘要与关键表对照，差异以中文主文为准） |
 | 文档性质 | 独立主文（`type: plan`），不适用普通文档 400 行上限；索引按 `(id, lang)` 唯一 |
@@ -262,12 +262,13 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 
 ### 2.15 同接口多实现
 
-- **能力接口**：每类能力有版本化接口——`memory@1`、`tts@1`、`asr@1`、`ai.chat@1`、`adapter@1`、`ui@1`、`storage.kv@1`；接口定义在 `@roost/sdk`，附契约测试。
+- **能力接口**：每类能力有版本化接口——`memory@1`、`tts@1`、`asr@1`、`ai.chat@1`、`adapter@1`、`ui@1`、`storage.kv@1`、`identity@1`；接口定义在 `@roost/sdk`，附契约测试。
 - **多实现并存**：同一接口可有多个实现模块，例如 `memory-sqlite` / `memory-vector` / `memory-json` / `memory-cloud`；`tts-edge` / `tts-piper` / `tts-gpt-sovits`；`asr-whisper` / `asr-sherpa`；`ai-openai` / `ai-anthropic` / `ai-ollama`。市场按能力分组展示同类实现，组合包仅指定默认实现。
 - **选择与切换**：实例配置 `services: { memory: "memory-vector", tts: ["tts-piper", "tts-edge"] }`，首个为主实现，其余为回退链；`roost service list/set`；切换走热重载，数据迁移由实现提供 `migrate(from, to)` 或经 `roost data export/import` 完成。
 - **冲突规则**：实例默认每接口激活一个实现，会话或群配置可覆盖（优先级：会话覆盖 > 群配置 > 实例默认）；按路由只选一个执行者；多实现同时提供同一接口且未配置时，报错并列出候选，不静默选择；路由型实现（如 `ai-router`）本身也是模块。热更新先校验新实例再切换，进行中的回合由原执行者收尾，失败保持旧实例运行。
 - **版本演进**：`memory@1` 与 `memory@2` 允许并存过渡，实现声明所提供版本，内核按消费者 `requires` 匹配。
 - **会话服务同样多实现**：`session-builtin`（独立运行：按群 / 私聊建会话，SQLite 持久化）与 `session-dsh`（DSH 插件形态：一个群对应一个 DSH 会话，与原插件语义一致），由 `services.session` 选择（§5.12）。
+- **身份与记忆关联服务**：`identity@1` 默认 `identity-registry`（显式身份绑定，权限/审计口径）；`person@1`（或记忆服务的关联能力）默认 `memory-link`（AI 可参与的可逆记忆关联，支持 propose/confirm/revoke），另有 `identity-federated`、`person-graph`、`identity-none` 可选实现；接口与语义见 §5.13。
 - **服务多实例与按范围覆盖**：同一能力允许多个实例并存（同名服务多实例）；模块或会话可按需覆盖配置（如不同群使用不同 `memory` 实例、不同 `tts` 后端），优先级沿用「会话覆盖 > 群配置 > 实例默认」；实例间状态隔离，切换不影响其他实例；场景测试须含同服务多实例并存的交互场景。
 
 ### 2.16 开源复用优先
@@ -785,6 +786,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 ### 5.6 数据迁移设计（v1 → v2 式）
 
 - **迁移器**：`roost migrate --from dsh-roost | qq-bot-roost | aurabot --data <目录> [--dry-run] [--backup] [--verify]`；按 schema 版本拆分迁移步骤，逐步脚本化、可重复执行（幂等）；默认先备份后执行；输出迁移报告（迁移数、跳过数、失败数、差异项）；失败可回滚。
+- **兼容模块与迁移转换**：旧来源与旧格式兼容由独立兼容模块（`compat@1`）与版本化迁移步骤承担（§5.14）；内核与官方模块不保留旧格式运行时兼容分支，旧键解析、别名兜底与双格式读取不在运行时出现。
 - **流程**：发现数据目录 → 校验版本 → 干跑输出映射与冲突 → 备份 → 事务迁移 → 校验（计数、抽样、引用完整性）→ 报告；`--verify` 可单独执行校验。
 - **DSH 数据导出**：DSH 会话与配置由运行在 DSH 内的导出模块（`host-dsh` 侧 `roost migrate-export`）导出为迁移中间格式，不解析 DSH 内部存储结构。
 - **映射**：
@@ -861,7 +863,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 
 ### 5.12 会话模型与 DSH 形态适配
 
-- **默认会话模型**：以 `platform + botAccount + 会话对象（群 / 频道 / 私聊）` 为键，一个群对应一个会话；会话内保存上下文、人格覆盖、记忆引用、冷却与忙闲状态。
+- **默认会话模型**：以 `platform + botAccount + 会话对象（群 / 频道 / 私聊）` 为键，一个群对应一个会话；会话内保存上下文、人格覆盖、记忆引用、冷却与忙闲状态。具体分割策略（群/线程/成员/私聊作用域）见 §5.14，默认按渠道隔离。
 - **会话服务多实现**（§2.15）：
   - `session-builtin`：独立运行（`host-node` / `host-desktop` / `host-android`）时使用，SQLite 持久化，支持会话重建、上下文压缩、归档与导入导出。
   - `session-dsh`：DSH 插件形态（`host-dsh`）下使用，将会话委托给 DSH 原生会话——**一个群对应一个 DSH 会话**，会话重建、turn-request 等语义与原插件（dsh-roost / aurabot）保持一致；`agent-dsh` 直接使用 DSH 会话执行对话。
@@ -873,6 +875,90 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
   - 记忆可见范围：按归属检索，跨成员引用须显式共享；导入时保留来源端语义，归属不确定的记录先隔离不参与提示词。
   - 操作权限：工具调用按本次发言者与执行时授权重新判断，不沿用会话级缓存权限。
   - 验收：同群甲乙分别预置不同个人上下文标记，经会话重建、换端、备份恢复后，乙的模型输入（含实际提示词、工具检索结果、最终回复）不含甲的标记，甲不含乙的标记，群共享事实仍可用。
+- **跨平台身份与统一会话**：渠道会话按 `platform + botAccount + 会话对象` 隔离的默认语义不变；不同平台记忆默认按平台身份独立记录，AI/用户可在确认同一人后关联并随时解除；跨平台身份主体（显式绑定）与可选统一会话见 §5.13。渠道会话仍是统一会话的基础，群 / 频道会话永不跨平台合并。
+
+### 5.13 跨平台身份与统一会话（v1.4）
+
+**目标**：同一实例可作为多平台 AI 中心运行。不同平台的记忆**默认按平台身份独立记录、互不检索**；当有可靠依据确认两个平台身份属于同一人时，身份可经显式证明绑定，记忆可经 AI 或用户关联（关联后跨平台互通，且可随时解除/拆分）。权限与审计只认显式身份绑定，记忆关联不改变权限；渠道会话、群内成员隔离与最小权限不被破坏。
+
+- **两层分离**：
+  - **可追责身份层（`identity@1`）**：`PlatformIdentity = (platform, botAccount, senderId)` 为原始事实；`Principal（principalId）` 由平台身份经显式绑定（link）组成；**禁止按昵称、头像、同号、语气等启发式自动合并**。绑定/解绑须本人或所有者显式确认（一次性绑定码、面板确认或外部稳定标识验证），写入审计账本。一个平台身份同一时刻只属于一个主体；冲突时返回错误并列出候选主体，不静默合并。权限、所有者、封禁、审计、导出/删除以本层为准。
+  - **记忆关联层（`person@1` / 记忆服务关联能力）**：记忆按来源平台身份独立记录（`origin = {platform, botAccount, senderId, channelId, messageId?}`），不因关联复制、迁移或改写原始条目（追加式、保留来源）。关联是独立于身份绑定的可逆边：未做身份绑定也可把两个平台身份的个人记忆作用域关联或解除（例如用户在两平台给出同一口令、明确声明并经核对、或平台外稳定标识一致）；关联只影响记忆检索与共享范围，不传递任何权限。
+- **记忆关联模型（AI 可参与）**：
+  - `MemoryLink { id, fromScope, toScope, status: proposed|confirmed|revoked, createdBy: ai|user|owner|system, evidence[], confidence, scopePolicy, createdAt, confirmedAt?, revokedAt? }`；作用域为个人记忆作用域（平台身份或已绑定主体）。边可设共享范围：默认仅共享长期事实/偏好等个人记忆，短期对话、日记与敏感类别默认不共享，可按类别开关。
+  - **AI 得知“确实是同一个”的途径**：① 两个平台给出相同一次性口令/确认流程（最可靠）；② 用户在会话中明确声明，且与已有事实一致或提交可核验证据；③ 平台外稳定标识（OIDC `sub`、同邮箱/手机哈希、同平台 `alt` 稳定 ID 等）一致；④ 用户或主人在面板确认。AI 仅在 ①–④ 之一成立且用户未反对时可直接建立 `confirmed` 关联；仅凭昵称、说话风格、时间巧合等推断只能创建 `proposed` 候选（进入隔离区，不参与检索合并），需用户确认后才转为 `confirmed`。实例配置 `memory.autoLink`：`ai-confirm`（默认，AI 可按上述依据确认个人非敏感关联并通知本人）、`propose-only`（只提议）、`off`（完全手动）。
+  - **AI 工具与审计**：提供 `list_memory_links` / `link_memories` / `unlink_memories`（含 `evidence`、`scopePolicy`、`linkId`）等工具；每次创建/确认/解除/拆分记录执行者（`ai`/`user`/`owner`）、证据、时间与旧值快照；AI 不得关联他人与主人、不得将自身作为人类主体；普通成员无权对他人执行关联。
+  - **关联效果**：检索默认只查当前入口平台身份的个人记忆；存在 `confirmed` 关联时按 `scopePolicy` 合并关联作用域检索，命中项标注来源平台、证据与置信度；冲突内容并存交模型判断，不静默覆盖。群公共记忆不随个人关联跨平台合并。
+- **解除与拆分（必须可逆）**：
+  - `unlink_memories(linkId)` 立即停止关联检索与共享；两边原始记忆保持完整、归属不变；未消费的 `proposed` 候选作废；保留“曾关联”的审计记录但不进入提示词与检索。
+  - 误合并可拆分/回滚：原始条目从未被合并改写，只需撤销关联边并按快照恢复关联状态；解除/拆分可由 AI（经工具，记审计）或用户/主人发起。解除不改变身份绑定本身；身份解绑时按策略提示是否同时解除相关记忆关联（默认保留记忆关联，除非用户选择解除）。
+- **身份与统一会话**：
+  - 渠道会话（§5.12：`platform + botAccount + 会话对象`）保持一等公民与默认行为；`services.session.unified` 默认关闭，启用后以已确认身份绑定与已确认记忆关联为基础提供统一会话视图（映射/聚合层，不改写渠道会话 ID）；**群 / 频道会话永不跨平台合并**；群内个人上下文仍按「机器人 + 群 + 成员」三元组经主体映射，保持 §5.12 同群成员隔离。
+  - 每段上下文记录来源 `(platform, botAccount, channel, senderId)` 与回合顺序；回复默认只发回发起入口，**不跨平台广播**；主动消息、定时任务与转述必须显式指定目标平台账号与会话；同一主体多入口并发按主体/会话串行排队，来源平台不可用时回合失败可重试，不改投其他平台。
+- **记忆归属与可见性**：
+  - 记忆条目标注归属：个人（`principalId` 或独立平台身份 `scopeId`，保留 `origin`）、群公共（`botAccount + channel`）、隔离/未知；未绑定、未确认关联或归属不确定的记录只参与当前渠道会话，不进入统一上下文；导入/迁移保留来源语义，不确定记录继续隔离。
+  - 跨平台检索须存在 `confirmed` 关联且 `scopePolicy` 允许；个人敏感类别默认隔离；群公共事实按群范围检索；导出与删除可按平台身份或主体执行，覆盖关联索引。
+- **权限与安全**：
+  - 身份绑定与记忆关联均不传递权限：操作权限按当前发言平台身份与执行时授权逐次判定（§5.12）；黑名单、封禁、限流可作用于平台身份或主体，作用域显式标注；关联/解除不影响身份绑定与权限。
+  - 绑定、解绑、关联、解除、共享范围变更与跨平台记忆授权均记审计并可在面板查看/撤销。
+- **接口与配置（多实现，§2.15）**：
+  - `@roost/sdk`：`identity@1`（可追责身份：`resolve` / `link` / `unlink` / `listLinks`，`alt` 稳定别名找回）与 `person@1`（记忆关联：`listLinks` / `proposeLink` / `confirmLink` / `revokeLink` / `retrieve`）；`Message`、会话元数据与记忆条目增可选字段 `principalId`、`origin`、`scopeId`（缺省时行为与当前渠道会话/单平台独立记忆完全一致，向后兼容）。
+  - 可选实现：`identity-registry`（默认，确定性绑定；语义沿用旧线 Aurabot I1/I4：不透明 PersonId、`(platform, account, alt)` 表、一次性口令、冲突保留上报、merge/split 成组备份回滚）；`identity-federated`（OIDC/Matrix 等外部稳定 ID 自动识别）；`memory-link`（默认 `person@1` 实现：AI 可关联/解除的记忆关联模型，证据+置信+有效期，解除不删原始记忆）；`person-graph`（可选时序记忆图，借鉴 Graphiti/Honcho：实体解析、事实有效时间、episode 来源）；`identity-none`（仅渠道会话、禁跨平台，默认隐私档）。
+  - 配置：`services.identity`、`services.person`、`services.session.unified`（默认 `false`）、`services.session.crossPlatformMemory`（默认 `false`）、`memory.autoLink`（默认 `ai-confirm`）；命令目录（`docs/commands.json`）收录 `roost identity link|unlink|list`、`roost memory link|unlink|list` 与面板动作，`roost audit --tests` 要求对应沙箱场景覆盖。
+- **生效阶段**：
+  - 0.1：不启用；仅渠道会话与单平台独立记忆（schema 预留 `origin`/`scopeId`）。
+  - 0.2：`memory` 按平台独立记录并带 `origin`；`person@1` 关联边模型（`proposed/confirmed/revoked`）、AI 工具与来源/置信标注到位；`identity@1` 契约与测试先行。
+  - 0.3–0.6：多平台适配器、`identity-federated`、`person-graph` 与统一会话；1.0 前稳定契约。
+- **验收**：
+  - 默认：平台 A 说的个人记忆在平台 B 默认检索不到（独立记录）。
+  - AI 关联：A/B 给出相同口令或用户明确声明并经核验后，AI 通过工具建立 `confirmed` 关联，B 能检索到 A 的记忆且标注来源；仅凭昵称/风格推断只生成 `proposed` 候选，不参与检索。
+  - 解除/拆分：`unlink_memories` 后立即不再互通，两边记忆与来源完整保留、审计可查；误合并可拆分回原状。
+  - 权限与隔离：关联/绑定不提升工具/所有者权限；同群甲乙（含换端、备份恢复、导入）互不泄漏；群/频道会话不跨平台合并；回复只回来源入口。
+- **失败条件**：无可靠依据不建立 `confirmed` 关联（仅 `proposed`）；无法确认归属按未绑定处理并降级为当前渠道会话；关联/解除/拆分失败保持旧状态、可重试并保留快照；AI 关联工具越权或证据不足时拒绝并记审计；关联数据缺失时退回平台独立记忆，不报错丢失。
+
+### 5.14 会话作用域与分割策略（v1.5）
+
+**目标**：不同聊天之间（群与群、群与私聊、同群成员、线程/话题、不同平台私聊、多机器人账户）如何隔离或共享，做成可配置的会话作用域策略；运行时使用干净的新作用域模型，不为旧格式保留兼容分支；多平台、多来源与多数据格式的兼容由独立兼容模块与迁移转换程序承担。
+
+- **分割维度（主流做法均支持，可组合）**：
+  - 容器：`per-chat`（默认；群、频道、私聊各自独立，群之间默认永不合并）／`per-thread`（线程、话题、论坛主题独立；`threadInherit` 为 `none|summary|full`，默认 `none` 或 `summary`，不默认全量继承父历史）／`per-guild`（同频道按工作区聚合，可再按子频道细化）／`linked-channels`（管理员显式把多个频道/群关联到同一作用域，默认关闭）。
+  - 群内成员：`group-shared`（全群一条上下文）／`per-member`（群内成员各自独立上下文）／`hybrid`（推荐默认：群公共时间线共享，成员个人上下文与记忆私有，按「机器人 + 群 + 成员」隔离）。
+  - 私聊 `dmScope`：`per-channel-peer`（默认，多用户安全）／`per-account-channel-peer`（多机器人账户）／`per-peer`（按人合并，跨平台需已确认身份关联或绑定）／`main`（所有私聊汇入主人主会话，仅单人实例可用；多用户开放时禁止或强警告）。
+  - 跨聊天按人共享（`per-user-cross-chat`）：同一人的不同群/私聊共享上下文或记忆，必须显式开启；群公共会话不因个人关联跨群合并。
+  - 记忆作用域与会话作用域分离：`memoryScope` 可选 `session`／`member`／`member-platform`／`group`／`global`（`global` 仅主人或单人）；例如群对话共享而个人记忆隔离。
+  - 配置优先级沿用 §2.15「会话覆盖 > 群配置 > 实例/主体默认」；`services.session.scope` 声明策略，`services.session.*` 与 `memory.scopeMode` 分开配置。
+  - 安全默认：多用户私聊 `per-channel-peer`；群默认 `per-chat + hybrid`；`main`、`global`、`linked-channels`、`full` 历史继承必须显式开启并提示风险。
+- **干净模型**：
+  - 入站规范化为 `ChatRef { platform, botAccount, container: { kind: dm|group|channel|thread, id, parentId? }, threadId? }` 与 `ActorRef { platform, botAccount, senderId }`（经 `identity@1` 可选解析 `principalId`）。
+  - `ScopePolicy` 纯函数由 `ChatRef`、`ActorRef` 与策略生成不透明 `scopeId`（新命名空间，不解析、不复用旧 `chatId`/`sessionKey` 字符串模板）；会话存储只存 `scopeId → { conversationId, backendRef }`；`memoryScope` 独立计算。
+  - 每轮记录来源 `(platform, botAccount, channel, thread, senderId)`；回复只回到来源入口/线程；同一 `scopeId` 串行，不同作用域可并行；主动消息与定时任务必须显式指定目标作用域。
+  - 生命周期：`resetByType`（direct／group／thread：`daily`／`idle`／手动／`/new`）；`/new` 只清当前作用域；`scopeId` 稳定、`conversationId` 可轮换；策略切换只对新作用域或显式「开新会话」生效，不改写既有历史；延续旧话题用摘要桥（`summary`），不默认 fork 全量父历史。
+- **DSH 形态适配（`session-dsh`）**：
+  - `session-dsh` 作为会话后端消费 `scopeId`：`scopeId → DSH 会话` 映射（不透明 ID，新格式）；DSH 负责上下文压缩、重建与 turn-request，Roost 负责作用域解析与记忆归属。
+  - `dsh-edition` 默认策略对齐 dsh-roost 的用户可见行为（群、频道、频道私信、私聊的隔离与按人设/按人切换），由迁移转换程序一次性生成新 `scopeId` 映射，运行时不再解析旧键；可选 `hybrid` 以「群公共 DSH 会话 + 成员私有记忆层」保持一个群一个 DSH 会话；`per-member` 群内独立会话、`dmScope per-peer` 跨平台私聊共享、`linked-channels` 等按策略映射到独立或共享 DSH 会话，均显式开启。
+  - 切换作用域模式不 fork 或改写既有 DSH 会话历史；旧 DSH 会话只读保留至用户确认清理。
+- **不为旧格式保留运行时兼容**：
+  - 内核与官方模块不内置旧 `sessionKey`/`chatId` 解析、旧别名兜底、双格式读取或启动时隐式迁移；旧键只出现在迁移工具输入与迁移元数据（`legacyKey → scopeId` 映射供审计与回滚），不进入运行时模型。
+  - dsh-roost 兼容以行为回归用例保证（会话映射规则、按人设切换、按发言者判权、记忆归属、会话重建与 turn-request 等），不以旧存储格式兼容。
+- **迁移转换程序**：
+  - `roost migrate <source> --from <导出/数据目录> [--dry-run] [--apply] [--verify]`：离线、只读源数据、按来源与格式版本拆分迁移步骤、可断点续跑、幂等、执行前快照、失败回滚；`--dry-run` 输出映射、冲突与隔离清单；报告含转换数、跳过数、隔离数、失败数与 `legacyKey → scopeId` 映射文件。
+  - 转换内容：旧会话键 → `ChatRef` + 策略 → 新 `scopeId`；旧身份/账号/别名 → 平台身份 `(platform, botAccount, senderId)` 与可确定的稳定别名（`alt`）；无法确认归属的记录进入隔离区，不猜测；人格、`overrides`、按人配置与旧记忆转为新配置与带 `origin` 的记忆；DSH 会话经 DSH 导出接口导入新会话后端（继续 DSH 则新建新 DSH 会话，转独立形态则导入 `session-builtin`）；旧端数据只读保留并设回退期。
+- **多平台、多来源、多数据格式兼容（通过模块单独兼容）**：
+  - 兼容能力做成可独立安装的兼容模块与迁移步骤插件，核心不含来源特例。兼容模块声明 `compat@1` 元数据（来源产品、数据格式版本、适用平台、迁移步骤、只读导出与校验接口），可独立版本化、测试、授权与卸载。
+  - 覆盖范围：平台协议（`adapter-*`，含 QQ 官方、Satori 及其他平台适配器）、旧线产品数据（`compat-dsh-roost`、`compat-qq-bot-roost`、`compat-aura复制`、`compat-roost-desktop`、`compat-roost-android` 等）、导入导出格式（`import-*`/`export-*`，会话、记忆、配置与账本）；第三方可按同一接口提供兼容模块。
+  - 数据格式兼容承诺：迁移中间格式与导入导出 schema 带版本号，读取保持向前兼容，通过迁移步骤串联升级；不支持的或有损字段列入迁移报告并隔离，不静默丢弃；兼容层不得把旧字段语义泄漏进内核模型。
+  - 多来源兼容矩阵：每个产品/格式至少一条迁移用例与一条行为对照用例；兼容模块安装或卸载不改变内核与官方模块行为。
+- **生效阶段**：
+  - 0.1：`per-chat` 群/私聊 + `session-builtin` + `dmScope per-channel-peer`；策略字段与 `scopeId` 模型一次定型。
+  - 0.2：`per-member`／`hybrid`、记忆作用域、`resetByType`、摘要桥；`compat@1` 兼容模块接口与迁移器骨架。
+  - 0.3–0.5：`session-dsh` 全策略映射、`compat-dsh-roost` 迁移转换程序、dsh-roost 1.5.2/1.5.3 行为对照用例。
+  - 0.6–1.0：桌面/移动多端；旧线数据（qq-bot-roost、aurabot、Roost-Desktop、Roost-apk 等）与导入导出格式的兼容模块；1.0 前稳定 `scopeId`、迁移与 `compat@1` 接口。
+- **验收**：
+  - 模式样例：群 A 与群 B 不串；同群甲乙在 `group-shared`/`per-member`/`hybrid` 下行为符合策略且 `hybrid` 下群公共事实可见、个人标记不泄露；私聊多用户互不泄漏；`dmScope per-peer` 仅在身份确认后让同一人跨平台私聊共享；线程继承 `none`/`summary`/`full` 正确；`linked-channels` 默认关闭；`main` 在多用户实例被拒绝或强警告。
+  - 会话与记忆解耦：群对话共享但个人记忆隔离；解除关联/绑定后不再共享；§5.12 隔离验收仍成立。
+  - 迁移：dsh-roost 样例数据经迁移后行为对照通过，旧键只存在于迁移元数据，运行时代码不含旧键解析；迁移失败可回滚且目标未被改写。
+  - 兼容模块：安装或卸载 `compat-*` 不改变核心行为；多来源、多格式各有一条迁移与校验用例。
+- **失败条件**：无法解析的旧数据进入隔离清单而非猜测；迁移校验失败不修改目标；策略切换失败保持旧作用域与旧历史；`scopeId` 冲突或策略缺失时报错并列出候选，不静默落到全局会话；兼容模块缺失时旧来源数据仅只读可见、不可写。
 
 ## 6. 工程治理
 
@@ -989,3 +1075,5 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | D-13 | 市场与 MCP | 市场为模块（`market`，多源 feed、安装更新回滚、发布），MCP 管理服务为模块（`mcp-server`，工具分级与策略、stdio 优先、审计），均不内建于内核 |
 | D-14 | 评审修订（v1.1） | 三端分别验收；0.x 只跑受信任代码；MCP 默认仅脱敏状态 / 版本 / 模块清单；TS 以发布 JS 产物验收；Depot 按消费方约束解析、同内容去重；群路由、个人上下文与操作权限分离；跨端接管与迁移失败规则 |
 | D-15 | 模块粒度与功能包（v1.3） | 模块三级规模预算（单文件 300 / 内核核心 400 / 硬顶 800，单函数 50 行与复杂度上限，单模块总行数与导出数预算）与 `check:module-size` 门禁；功能包（pack）为纯清单（只引用已发布模块与版本范围，不内嵌代码），与 Flavor 正交；Depot 区分显式安装与依赖引入，提供 `why` / `autoremove` / `pin` / `cleanup`；服务支持多实例与按范围覆盖；manifest 增 `budget` / `quality` / `configFlow` / `connectivity` 元数据 |
+| D-16 | 跨平台身份与统一会话（v1.4） | 两层分离：可追责身份（`identity@1`，平台身份经显式证明绑定为 `principalId`，禁昵称/头像/同号/风格启发式合并，权限/审计只认此层）与记忆关联层（`person@1`，记忆按平台来源独立记录并保留 `origin`，AI 或用户确认同一人（同口令/明确声明核验/外部稳定标识/面板确认）后可建立 `confirmed` 关联，证据不足仅 `proposed` 隔离；`unlink` 立即停止互通、两边原始记忆保留、误合并可拆分回滚）；群/频道会话永不跨平台合并，统一会话默认关闭；回复只回来源入口、主动消息必须指定目标；关联/绑定均不传递权限；0.1 不启用，0.2 上 `person@1` 与 AI 工具，0.3–0.6 多平台/联邦/时序图实现 |
+| D-17 | 会话作用域与兼容模块（v1.5） | 会话按可配置作用域策略分割：容器（`per-chat` 默认/`per-thread`/`per-guild`/`linked-channels`）、群内成员（`group-shared`/`per-member`/`hybrid` 推荐默认）、私聊 `dmScope`（`per-channel-peer` 默认/`per-account-channel-peer`/`per-peer`/`main` 仅单人）及独立记忆作用域；`scopeId` 为不透明新命名空间，不复用旧 `chatId`/`sessionKey`，安全默认防多用户泄漏；DSH 形态由 `session-dsh` 消费 `scopeId`，`dsh-edition` 默认对齐用户可见行为；运行时不保留旧格式兼容分支，旧数据经 `roost migrate` 离线转换（干跑/幂等/快照/回滚/报告），兼容性由行为回归用例保证；多平台、多来源、多数据格式兼容以独立 `compat@1`/`adapter-*`/`import-*`/`export-*` 模块实现，核心不含来源特例 |
