@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * @roost/agent-command — AstrBot-style command and conversation agent module.
+ */
+export { agentCommandModule, SERVICE_NAME, METRICS_SERVICE, AGENT_SERVICE } from "./plugin.js";
+export type { AgentCommandService } from "./plugin.js";
+export { resolveConfig, DEFAULT_SYSTEM_PROMPT, DEFAULT_ERROR_REPLY } from "./config.js";
+export type {
+  AgentCommandConfig,
+  TriggerConfig,
+  AccessConfig,
+  OutputConfig,
+  ResolvedConfig,
+  ResolvedTriggerConfig,
+  ResolvedAccessConfig,
+  ResolvedOutputConfig,
+  GroupPassthrough,
+  OutputFormat,
+} from "./config.js";
+export { decideTrigger, extractMessageText, KNOWN_COMMANDS } from "./trigger.js";
+export type { TriggerResult, TriggerReason, BotIdentity } from "./trigger.js";
+export {
+  matchesIdentity,
+  isOwner,
+  isAdmin,
+  isPrivileged,
+  checkAccess,
+  groupSwitchKey,
+  createGroupSwitchStore,
+} from "./access.js";
+export type { AccessResult, GroupSwitchStore, GroupSwitchStoreOptions } from "./access.js";
+export { toChatRef, resolveMessageScope, buildChatMessages } from "./context.js";
+export { toPlainText, splitReply, truncateReply, redactSecrets, buildReplyMessage } from "./output.js";
+export type { ReplyMessageInput } from "./output.js";
+export { parseCommand, executeCommand, buildHelpText, describeTrigger } from "./commands.js";
+export type { CommandName, CommandContext, CommandResult, ParsedCommand } from "./commands.js";
+export { createMetrics, createLogSink, summarizeError } from "./metrics.js";
+export type { AgentCommandMetrics, MetricsSnapshot, MetricCounter, LogSink } from "./metrics.js";

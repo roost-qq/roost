@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * Access control (owner/admin, whitelist/blacklist) and persistent group
+ * switches backed by `storage.kv@1` with an in-memory fallback.
+ *
+ * Permissions are evaluated strictly from the current sender's platform
+ * identity; quoted or historical messages never grant authority.
+ */
+import type { Message, StorageKvService } from "@roost/sdk";
+import type { AccessConfig, ResolvedAccessConfig } from "./config.js";
+export interface AccessResult {
+  allowed: boolean;
+  reason?: string;
+}
+export interface IdentityTarget {
+  platform: string;
+  id: string;
+}
+export interface ActorIdentity {
+  id: string;
+  platform: string;
+}
+export interface GroupSwitchTarget {
+  platform: string;
+  botAccount: string;
+  channelId: string;
+}
+export interface GroupSwitchStore {
+  isEnabled(target: GroupSwitchTarget): Promise<boolean>;
+  setEnabled(target: GroupSwitchTarget, enabled: boolean): Promise<void>;
+}
+export interface GroupSwitchStoreOptions {
+  kv: () => StorageKvService | undefined;
+  namespace: string;
+  defaultEnabled: boolean;
+  warn?: (event: string, fields: Record<string, unknown>) => void;
+}
+export function groupSwitchKey(target: GroupSwitchTarget): string {
+  return `group-switch:${target.platform}:${target.botAccount}:${target.channelId}`;
+}
+/** Match `platform:id` entries exactly or plain ids on any platform. */
+export function matchesIdentity(entries: readonly string[], target: IdentityTarget): boolean {
+  if (!Array.isArray(entries) || entries.length === 0) return false;
+  const qualified = `${target.platform}:${target.id}`;
+  return entries.some((entry) => entry === qualified || entry === target.id);
+}
+function normalizeAccess(access: Partial<AccessConfig> = {}): ResolvedAccessConfig {
+  return {
+    owners: access.owners ?? [],
+    admins: access.admins ?? [],
+    whitelist: { users: access.whitelist?.users ?? [], groups: access.whitelist?.groups ?? [] },
+    blacklist: { users: access.blacklist?.users ?? [], groups: access.blacklist?.groups ?? [] },
+  };
+}
+function actorTarget(actor: ActorIdentity): IdentityTarget {
+  return { platform: actor.platform, id: actor.id };
+}
+export function isOwner(actor: ActorIdentity, access: Partial<AccessConfig> = {}): boolean {
+  return matchesIdentity(normalizeAccess(access).owners, actorTarget(actor));
+}
+export function isAdmin(actor: ActorIdentity, access: Partial<AccessConfig> = {}): boolean {
+  return matchesIdentity(normalizeAccess(access).admins, actorTarget(actor));
+}
+export function isPrivileged(actor: ActorIdentity, access: Partial<AccessConfig> = {}): boolean {
+  const resolved = normalizeAccess(access);
+  const target = actorTarget(actor);
+  if (matchesIdentity(resolved.owners, target)) return true;
+  return matchesIdentity(resolved.admins, target);
+}
+function senderTarget(message: Message): IdentityTarget {
+  return { platform: message.platform, id: message.sender?.id ?? "" };
+}
+function channelTarget(message: Message): IdentityTarget {
+  return { platform: message.platform, id: message.channel?.id ?? "" };
+}
+function isGroupLike(message: Message): boolean {
+  return message.channel?.type !== "private";
+}
+function blacklistReason(message: Message, access: ResolvedAccessConfig): string | undefined {
+  if (matchesIdentity(access.blacklist.users, senderTarget(message))) return "blacklist-user";
+  if (!isGroupLike(message)) return undefined;
+  if (matchesIdentity(access.blacklist.groups, channelTarget(message))) return "blacklist-group";
+  return undefined;
+}
+function whitelistReason(message: Message, access: ResolvedAccessConfig): string | undefined {
+  const users = access.whitelist.users;
+  if (users.length > 0 && !matchesIdentity(users, senderTarget(message))) return "whitelist-user";
+  if (!isGroupLike(message)) return undefined;
+  const groups = access.whitelist.groups;
+  if (groups.length === 0) return undefined;
+  if (matchesIdentity(groups, channelTarget(message))) return undefined;
+  return "whitelist-group";
+}
+/**
+ * Blacklist always rejects (including owners/admins). A non-empty whitelist
+ * requires a match: `users` checks the sender, `groups` checks the channel for
+ * group-like containers only (private chats are governed by `users`).
+ */
+export function checkAccess(message: Message, accessConfig: Partial<AccessConfig> = {}): AccessResult {
+  const access = normalizeAccess(accessConfig);
+  const black = blacklistReason(message, access);
+  if (black !== undefined) return { allowed: false, reason: black };
+  const white = whitelistReason(message, access);
+  if (white !== undefined) return { allowed: false, reason: white };
+  return { allowed: true };
+}
+class KvGroupSwitchStore implements GroupSwitchStore {
+  private readonly memory = new Map<string, boolean>();
+  private warned = false;
+  private readonly options: GroupSwitchStoreOptions;
+  constructor(options: GroupSwitchStoreOptions) {
+    this.options = options;
+  }
+  private warnFallback(reason: string): void {
+    if (this.warned) return;
+    this.warned = true;
+    this.options.warn?.("storage-fallback", { reason });
+  }
+  private describeError(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+  }
+  private fallbackValue(key: string): boolean {
+    return this.memory.get(key) ?? this.options.defaultEnabled;
+  }
+  private async read(target: GroupSwitchTarget): Promise<boolean> {
+    const key = groupSwitchKey(target);
+    const kv = this.options.kv();
+    if (!kv) {
+      this.warnFallback("storage.kv@1 unavailable");
+      return this.fallbackValue(key);
+    }
+    try {
+      const raw = await kv.get(this.options.namespace, key);
+      if (raw === "1") return true;
+      if (raw === "0") return false;
+      return this.options.defaultEnabled;
+    } catch (error) {
+      this.warnFallback(this.describeError(error));
+      return this.fallbackValue(key);
+    }
+  }
+  async isEnabled(target: GroupSwitchTarget): Promise<boolean> {
+    return this.read(target);
+  }
+  async setEnabled(target: GroupSwitchTarget, enabled: boolean): Promise<void> {
+    const key = groupSwitchKey(target);
+    this.memory.set(key, enabled);
+    const kv = this.options.kv();
+    if (!kv) {
+      this.warnFallback("storage.kv@1 unavailable");
+      return;
+    }
+    try {
+      await kv.set(this.options.namespace, key, enabled ? "1" : "0");
+    } catch (error) {
+      this.warnFallback(this.describeError(error));
+    }
+  }
+}
+export function createGroupSwitchStore(options: GroupSwitchStoreOptions): GroupSwitchStore {
+  return new KvGroupSwitchStore(options);
+}

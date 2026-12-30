@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * Kernel module definition for `@roost/agent-command`.
+ * Pipeline: inbound event -> access lists -> command / group switch / trigger
+ * -> per-scope serial queue -> user append -> history read -> prompt assembly
+ * -> ai.chat (optional internal stream collection) -> assistant append ->
+ * Markdown downgrade -> length split -> paced adapter.send.
+ */
+import type { Context, ModuleDefinition } from "@roost/kernel";
+import {
+  CONTRACTS,
+  type AdapterBot,
+  type AdapterCapabilities,
+  type AiChatService,
+  type ChatMessage,
+  type ChatRequest,
+  type ChatResponse,
+  type Message,
+  type SessionEntry,
+  type SessionOrigin,
+  type SessionService,
+  type StorageKvService,
+} from "@roost/sdk";
+import { resolveConfig, type AgentCommandConfig, type ResolvedConfig } from "./config.js";
+import { decideTrigger, type TriggerResult } from "./trigger.js";
+import { checkAccess, createGroupSwitchStore, isPrivileged, type ActorIdentity, type GroupSwitchStore, type GroupSwitchTarget } from "./access.js";
+import { buildChatMessages, resolveMessageScope } from "./context.js";
+import { buildReplyMessage, splitReply, toPlainText, truncateReply } from "./output.js";
+import { executeCommand, parseCommand, type CommandContext, type CommandName } from "./commands.js";
+import { createLogSink, createMetrics, summarizeError, type AgentCommandMetrics, type LogSink } from "./metrics.js";
+export const SERVICE_NAME = "agent-command";
+export const METRICS_SERVICE = "agent-command.metrics@1";
+export const AGENT_SERVICE = "agent@1";
+export interface AgentCommandService {
+  readonly name: string;
+  readonly version: string;
+  readonly metrics: AgentCommandMetrics;
+  resolveScope(message: Message): string;
+  whenIdle(): Promise<void>;
+}
+interface ReplyEndpoint {
+  message: Message;
+  adapter: AdapterBot;
+  capabilities: AdapterCapabilities | undefined;
+  scopeId: string;
+}
+interface TurnContext extends ReplyEndpoint {
+  trigger: TriggerResult;
+  session: SessionService;
+  ai: AiChatService;
+}
+interface DeliveryRequest {
+  text: string;
+  source: Message;
+  adapter: AdapterBot;
+  capabilities: AdapterCapabilities | undefined;
+  scopeId: string;
+  quote: boolean;
+}
+interface CommandInvocation {
+  message: Message;
+  scopeId: string;
+  commandText: string;
+  privileged: boolean;
+}
+interface CleanupDisposers {
+  off: () => void;
+  removeMetrics: () => void;
+  removeAgent: () => void;
+}
+interface ChunkContext {
+  request: DeliveryRequest;
+  chunk: string;
+  index: number;
+  total: number;
+}
+interface DropContext {
+  request: DeliveryRequest;
+  index: number;
+  total: number;
+  event: string;
+  error?: unknown;
+}
+function substitutePlatform(input: { template: string; platform: string }): string {
+  if (!input.template.includes("{platform}")) return input.template;
+  return input.template.split("{platform}").join(input.platform);
+}
+function adapterServiceName(input: { config: ResolvedConfig; platform: string }): string {
+  if (input.config.adapterService) return substitutePlatform({ template: input.config.adapterService, platform: input.platform });
+  return `adapter.${input.platform}@1`;
+}
+function capabilitiesServiceName(input: { config: ResolvedConfig; platform: string }): string {
+  if (input.config.capabilitiesService) return substitutePlatform({ template: input.config.capabilitiesService, platform: input.platform });
+  return `adapter.${input.platform}.capabilities@1`;
+}
+function effectiveMaxTextLen(config: ResolvedConfig, capabilities: AdapterCapabilities | undefined): number {
+  const capValue = capabilities?.maxTextLen;
+  const capMax = typeof capValue === "number" && capValue > 0 ? Math.floor(capValue) : 2000;
+  const configured = config.output.maxTextLen;
+  if (typeof configured === "number" && configured > 0) return Math.min(configured, capMax);
+  return capMax;
+}
+function actorOf(message: Message): ActorIdentity {
+  return { id: message.sender?.id ?? "", platform: message.platform };
+}
+function switchTargetOf(message: Message): GroupSwitchTarget {
+  return { platform: message.platform, botAccount: message.botId, channelId: message.channel.id };
+}
+function isPrivateMessage(message: Message): boolean {
+  return message.channel?.type === "private";
+}
+function originOf(message: Message): SessionOrigin {
+  return { platform: message.platform, botAccount: message.botId, channelId: message.channel.id, senderId: message.sender?.id };
+}
+function pickModel(input: { result: ChatResponse; configured: string | undefined }): string | null {
+  if (input.result.model !== undefined) return input.result.model;
+  return input.configured ?? null;
+}
+class AgentCommandRuntime {
+  private readonly ctx: Context;
+  private readonly config: ResolvedConfig;
+  private readonly metrics: AgentCommandMetrics;
+  private readonly log: LogSink;
+  private readonly switchStore: GroupSwitchStore;
+  private readonly queues = new Map<string, Promise<void>>();
+  private readonly tails = new Set<Promise<void>>();
+  private readonly lastSendAt = new Map<string, number>();
+  private disposed = false;
+  private cleaned = false;
+  constructor(ctx: Context, config: ResolvedConfig) {
+    this.ctx = ctx;
+    this.config = config;
+    this.metrics = createMetrics();
+    this.log = createLogSink(config.logger, config.secrets);
+    this.switchStore = createGroupSwitchStore({
+      kv: () => ctx.get<StorageKvService>(CONTRACTS.storageKv),
+      namespace: config.namespace,
+      defaultEnabled: config.groupDefaultEnabled,
+      warn: (event, fields) => this.log(event, fields),
+    });
+  }
+  start(): () => void {
+    const off = this.ctx.on("message.received", (raw) => this.onMessage(raw));
+    const agentService: AgentCommandService = {
+      name: SERVICE_NAME,
+      version: "0.1.0",
+      metrics: this.metrics,
+      resolveScope: (message) => resolveMessageScope(message, this.config.scopePolicy),
+      whenIdle: () => this.whenIdle(),
+    };
+    const removeMetrics = this.ctx.provide(METRICS_SERVICE, this.metrics);
+    const removeAgent = this.ctx.provide(AGENT_SERVICE, agentService);
+    return () => this.cleanup({ off, removeMetrics, removeAgent });
+  }
+  private cleanup(disposers: CleanupDisposers): void {
+    if (this.cleaned) return;
+    this.cleaned = true;
+    this.disposed = true;
+    disposers.off();
+    disposers.removeMetrics();
+    disposers.removeAgent();
+    this.queues.clear();
+    this.tails.clear();
+    this.lastSendAt.clear();
+  }
+  private async whenIdle(): Promise<void> {
+    while (this.tails.size > 0) await Promise.allSettled([...this.tails]);
+  }
+  private onMessage(raw: unknown): void {
+    if (this.disposed) return;
+    this.metrics.inc("received");
+    const message = raw as Message;
+    if (!message || typeof message !== "object") {
+      this.metrics.incIgnored("invalid");
+      return;
+    }
+    let scopeId: string;
+    try {
+      scopeId = resolveMessageScope(message, this.config.scopePolicy);
+    } catch (error) {
+      this.metrics.incIgnored("invalid");
+      this.log("error", { op: "scope", error: summarizeError(error, this.config.secrets) });
+      return;
+    }
+    this.enqueue(scopeId, () => this.handleMessage(message, scopeId));
+  }
+  private enqueue(scopeId: string, task: () => Promise<void>): void {
+    const previous = this.queues.get(scopeId) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    const tail = run.then(
+      () => undefined,
+      (error) => {
+        this.log("task-error", { scopeId, error: summarizeError(error, this.config.secrets) });
+      },
+    );
+    this.queues.set(scopeId, tail);
+    this.tails.add(tail);
+    void tail.finally(() => {
+      this.tails.delete(tail);
+      if (this.queues.get(scopeId) === tail) this.queues.delete(scopeId);
+    });
+  }
+  private ignore(input: { reason: string; message: Message }): void {
+    this.metrics.incIgnored(input.reason);
+    this.log("ignored", { messageId: input.message.id, reason: input.reason });
+  }
+  private async handleMessage(message: Message, scopeId: string): Promise<void> {
+    if (this.disposed) {
+      this.ignore({ reason: "disposed", message });
+      return;
+    }
+    const access = checkAccess(message, this.config.access);
+    if (!access.allowed) {
+      this.ignore({ reason: access.reason ?? "access", message });
+      return;
+    }
+    const trigger = decideTrigger(message, this.config.trigger, { id: message.botId });
+    if (trigger.reason === "command") {
+      const privileged = isPrivileged(actorOf(message), this.config.access);
+      await this.handleCommand({ message, scopeId, commandText: trigger.content, privileged });
+      return;
+    }
+    if (!(await this.groupAllowed(message))) {
+      this.ignore({ reason: "group-disabled", message });
+      return;
+    }
+    if (!trigger.triggered) {
+      this.ignore({ reason: trigger.reason === "none" ? "not-triggered" : trigger.reason, message });
+      return;
+    }
+    await this.triggerConversation(message, scopeId, trigger);
+  }
+  private async groupAllowed(message: Message): Promise<boolean> {
+    if (isPrivateMessage(message)) return true;
+    return this.switchStore.isEnabled(switchTargetOf(message));
+  }
+  private async triggerConversation(message: Message, scopeId: string, trigger: TriggerResult): Promise<void> {
+    this.metrics.inc("triggered");
+    this.log("triggered", { messageId: message.id, scopeId, reason: trigger.reason, contentLength: trigger.content.length });
+    const adapter = this.ctx.get<AdapterBot>(adapterServiceName({ config: this.config, platform: message.platform }));
+    if (!adapter) {
+      this.ignore({ reason: "no-adapter", message });
+      this.log("no-adapter", { messageId: message.id, platform: message.platform });
+      return;
+    }
+    const capabilities = this.ctx.get<AdapterCapabilities>(capabilitiesServiceName({ config: this.config, platform: message.platform }));
+    const endpoint: ReplyEndpoint = { message, adapter, capabilities, scopeId };
+    if (trigger.content.length === 0) {
+      await this.handleEmptyTrigger(endpoint);
+      return;
+    }
+    const session = this.ctx.get<SessionService>(this.config.sessionService);
+    if (!session) {
+      await this.sendServiceError({ kind: "session", endpoint });
+      return;
+    }
+    const ai = this.ctx.get<AiChatService>(this.config.aiService);
+    if (!ai) {
+      await this.sendServiceError({ kind: "ai", endpoint });
+      return;
+    }
+    await this.runTurn({ ...endpoint, trigger, session, ai });
+  }
+  private async handleEmptyTrigger(endpoint: ReplyEndpoint): Promise<void> {
+    if (this.config.emptyReply.length > 0) {
+      await this.deliver({ text: this.config.emptyReply, source: endpoint.message, adapter: endpoint.adapter, capabilities: endpoint.capabilities, scopeId: endpoint.scopeId, quote: this.config.output.quote });
+      return;
+    }
+    this.metrics.incIgnored("empty");
+  }
+  private async sendServiceError(input: { kind: "session" | "ai"; endpoint: ReplyEndpoint }): Promise<void> {
+    if (input.kind === "session") this.metrics.inc("sessionErrors");
+    else this.metrics.inc("modelErrors");
+    this.log("error", { op: input.kind === "session" ? "session-missing" : "ai-missing", messageId: input.endpoint.message.id });
+    await this.sendErrorReply(input.endpoint);
+  }
+  private async sendErrorReply(endpoint: ReplyEndpoint): Promise<void> {
+    await this.deliver({ text: this.config.errorReply, source: endpoint.message, adapter: endpoint.adapter, capabilities: endpoint.capabilities, scopeId: endpoint.scopeId, quote: this.config.output.quote });
+  }
+  private async runTurn(turn: TurnContext): Promise<void> {
+    const current = await this.appendUser(turn);
+    if (!current) return;
+    const history = await this.readHistory(turn);
+    if (!history) return;
+    const messages = buildChatMessages(this.config.systemPrompt, history, current);
+    if (this.disposed) {
+      this.ignore({ reason: "disposed", message: turn.message });
+      return;
+    }
+    const result = await this.callModel(turn, messages);
+    if (!result) return;
+    if (this.disposed) {
+      this.ignore({ reason: "disposed", message: turn.message });
+      return;
+    }
+    if (result.content.trim().length === 0) {
+      this.metrics.incIgnored("empty-model");
+      return;
+    }
+    await this.appendAssistant(turn, result);
+    const formatted = this.formatReply({ content: result.content, capabilities: turn.capabilities });
+    await this.deliver({ text: formatted, source: turn.message, adapter: turn.adapter, capabilities: turn.capabilities, scopeId: turn.scopeId, quote: this.config.output.quote });
+  }
+  private async appendUser(turn: TurnContext): Promise<SessionEntry | undefined> {
+    try {
+      const appended = await turn.session.append(turn.scopeId, {
+        role: "user",
+        content: turn.trigger.content,
+        segments: turn.message.segments,
+        origin: originOf(turn.message),
+        meta: { messageId: turn.message.id, trigger: turn.trigger.reason },
+      });
+      return appended[appended.length - 1];
+    } catch (error) {
+      this.metrics.inc("sessionErrors");
+      this.log("error", { op: "session-append-user", messageId: turn.message.id, error: summarizeError(error, this.config.secrets) });
+      await this.sendErrorReply(turn);
+      return undefined;
+    }
+  }
+  private async readHistory(turn: TurnContext): Promise<SessionEntry[] | undefined> {
+    try {
+      return await turn.session.history(turn.scopeId, { maxMessages: this.config.maxMessages, maxChars: this.config.maxChars });
+    } catch (error) {
+      this.metrics.inc("sessionErrors");
+      this.log("error", { op: "session-history", messageId: turn.message.id, error: summarizeError(error, this.config.secrets) });
+      await this.sendErrorReply(turn);
+      return undefined;
+    }
+  }
+  private buildChatRequest(messages: ChatMessage[]): ChatRequest {
+    const request: ChatRequest = { messages };
+    if (this.config.model) request.model = this.config.model;
+    if (this.config.stream) request.stream = true;
+    return request;
+  }
+  private async callStream(ai: AiChatService, request: ChatRequest): Promise<ChatResponse> {
+    let streamed = "";
+    const response = await ai.chatStream(request, (delta) => {
+      streamed += delta;
+    });
+    const result: ChatResponse = { content: response.content || streamed };
+    if (response.model !== undefined) result.model = response.model;
+    if (response.finishReason !== undefined) result.finishReason = response.finishReason;
+    return result;
+  }
+  private async invokeModel(ai: AiChatService, request: ChatRequest): Promise<ChatResponse> {
+    if (!this.config.stream) return ai.chat(request);
+    return this.callStream(ai, request);
+  }
+  private async callModel(turn: TurnContext, messages: ChatMessage[]): Promise<ChatResponse | undefined> {
+    this.metrics.inc("modelCalls");
+    const started = this.config.now();
+    try {
+      const response = await this.invokeModel(turn.ai, this.buildChatRequest(messages));
+      this.log("model-ok", { messageId: turn.message.id, scopeId: turn.scopeId, durationMs: this.config.now() - started, contentLength: response.content.length });
+      return response;
+    } catch (error) {
+      this.metrics.inc("modelErrors");
+      this.log("model-error", { messageId: turn.message.id, scopeId: turn.scopeId, durationMs: this.config.now() - started, error: summarizeError(error, this.config.secrets) });
+      if (!this.disposed) await this.sendErrorReply(turn);
+      return undefined;
+    }
+  }
+  private async appendAssistant(turn: TurnContext, result: ChatResponse): Promise<void> {
+    try {
+      await turn.session.append(turn.scopeId, {
+        role: "assistant",
+        content: result.content,
+        origin: originOf(turn.message),
+        meta: { model: pickModel({ result, configured: this.config.model }), finishReason: result.finishReason ?? null, trigger: turn.trigger.reason },
+      });
+    } catch (error) {
+      this.metrics.inc("sessionErrors");
+      this.log("error", { op: "session-append-assistant", messageId: turn.message.id, error: summarizeError(error, this.config.secrets) });
+    }
+  }
+  private formatReply(input: { content: string; capabilities: AdapterCapabilities | undefined }): string {
+    if (this.config.output.format === "markdown" && input.capabilities?.markdown === true) return input.content;
+    return toPlainText(input.content);
+  }
+  private async handleCommand(invocation: CommandInvocation): Promise<void> {
+    this.metrics.inc("commandHandled");
+    const parsed = parseCommand(invocation.commandText);
+    if (!parsed) {
+      this.metrics.incIgnored("not-triggered");
+      return;
+    }
+    const platform = invocation.message.platform;
+    const adapter = this.ctx.get<AdapterBot>(adapterServiceName({ config: this.config, platform }));
+    if (!adapter) {
+      this.ignore({ reason: "no-adapter", message: invocation.message });
+      this.log("no-adapter", { messageId: invocation.message.id, platform });
+      return;
+    }
+    const reply = await this.runCommand({ name: parsed.name, invocation });
+    if (reply === undefined) return;
+    const capabilities = this.ctx.get<AdapterCapabilities>(capabilitiesServiceName({ config: this.config, platform }));
+    await this.deliver({ text: reply, source: invocation.message, adapter, capabilities, scopeId: invocation.scopeId, quote: this.config.output.quote });
+  }
+  private async runCommand(input: { name: CommandName; invocation: CommandInvocation }): Promise<string | undefined> {
+    const commandCtx: CommandContext = {
+      message: input.invocation.message,
+      scopeId: input.invocation.scopeId,
+      privileged: input.invocation.privileged,
+      isPrivate: isPrivateMessage(input.invocation.message),
+      config: this.config,
+      session: this.ctx.get<SessionService>(this.config.sessionService),
+      switchStore: this.switchStore,
+      metrics: this.metrics,
+      logError: (operation, error) => this.log("error", { op: operation, error: summarizeError(error, this.config.secrets) }),
+    };
+    try {
+      const result = await executeCommand(input.name, commandCtx);
+      this.log("command", { messageId: input.invocation.message.id, scopeId: input.invocation.scopeId, command: input.name, privileged: input.invocation.privileged });
+      return result.reply;
+    } catch (error) {
+      this.log("command-error", { messageId: input.invocation.message.id, command: input.name, error: summarizeError(error, this.config.secrets) });
+      return undefined;
+    }
+  }
+  private async pace(scopeId: string): Promise<void> {
+    const interval = this.config.output.minIntervalMs;
+    if (interval <= 0) return;
+    const last = this.lastSendAt.get(scopeId);
+    if (last === undefined) return;
+    const wait = interval - (this.config.now() - last);
+    if (wait <= 0) return;
+    this.metrics.inc("rateLimited");
+    await this.config.sleep(wait);
+  }
+  private dropRemaining(context: DropContext): void {
+    const remaining = context.total - context.index;
+    this.metrics.inc("dropped", remaining);
+    const fields: Record<string, unknown> = { messageId: context.request.source.id, scopeId: context.request.scopeId, remaining };
+    if (context.event === "send-error") {
+      fields.chunkIndex = context.index;
+      fields.error = summarizeError(context.error, this.config.secrets);
+    }
+    this.log(context.event, fields);
+  }
+  private async sendChunk(context: ChunkContext): Promise<boolean> {
+    if (this.disposed) {
+      this.dropRemaining({ ...context, event: "send-dropped" });
+      return false;
+    }
+    await this.pace(context.request.scopeId);
+    if (this.disposed) {
+      this.dropRemaining({ ...context, event: "send-dropped" });
+      return false;
+    }
+    const replyMessage = buildReplyMessage({
+      source: context.request.source,
+      botId: context.request.source.botId,
+      text: context.chunk,
+      quote: context.request.quote && context.index === 0,
+      id: this.config.uuid(),
+      timestamp: this.config.now(),
+    });
+    try {
+      await context.request.adapter.send(replyMessage);
+      this.metrics.inc("sent");
+      this.lastSendAt.set(context.request.scopeId, this.config.now());
+      return true;
+    } catch (error) {
+      this.metrics.inc("sendErrors");
+      this.dropRemaining({ ...context, event: "send-error", error });
+      return false;
+    }
+  }
+  private async deliver(request: DeliveryRequest): Promise<void> {
+    if (typeof request.text !== "string" || request.text.length === 0) return;
+    const bounded = truncateReply(request.text, this.config.output.maxReplyChars);
+    const chunks = splitReply(bounded, effectiveMaxTextLen(this.config, request.capabilities));
+    if (chunks.length === 0) return;
+    this.metrics.inc("replies");
+    this.metrics.inc("chunks", chunks.length);
+    let sentCount = 0;
+    for (let index = 0; index < chunks.length; index += 1) {
+      const sent = await this.sendChunk({ request, chunk: chunks[index]!, index, total: chunks.length });
+      if (!sent) return;
+      sentCount += 1;
+    }
+    this.log("reply-sent", { messageId: request.source.id, scopeId: request.scopeId, chunks: sentCount });
+  }
+}
+export const agentCommandModule: ModuleDefinition<AgentCommandConfig> = {
+  name: SERVICE_NAME,
+  inject: [CONTRACTS.session, CONTRACTS.aiChat],
+  apply(rawCtx, rawConfig = {}) {
+    const ctx = rawCtx as Context;
+    const config = resolveConfig(rawConfig ?? {});
+    return new AgentCommandRuntime(ctx, config).start();
+  },
+};
