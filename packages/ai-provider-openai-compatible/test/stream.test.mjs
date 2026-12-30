@@ -366,3 +366,182 @@ test("chatStream parses a response without a body stream via response.text()", a
   assert.deepEqual(deltas, ["x"]);
   assert.deepEqual(response, { content: "x", finishReason: "stop", model: "m" });
 });
+
+function errorChainMessages(error) {
+  const messages = [];
+  for (let current = error; current; current = current.cause) {
+    if (typeof current.message !== "string") continue;
+    messages.push(current.message);
+    if (messages.length >= 10) break;
+  }
+  return messages;
+}
+
+test("aborting inside onDelta stops later events in the same chunk and rejects aborted", async () => {
+  const controller = new AbortController();
+  const chunk = `${sseData({ choices: [{ delta: { content: "A" } }] })}${sseData({ choices: [{ delta: { content: "B" } }] })}`;
+  const encoder = new TextEncoder();
+  let reads = 0;
+  let cancels = 0;
+  const reader = {
+    read: async () => {
+      reads += 1;
+      return { done: false, value: encoder.encode(chunk) };
+    },
+    cancel: async () => {
+      cancels += 1;
+    },
+  };
+  let calls = 0;
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => {
+        calls += 1;
+        return { ok: true, status: 200, body: { getReader: () => reader } };
+      },
+      maxRetries: 2,
+    }),
+  );
+  const deltas = [];
+  await assert.rejects(
+    () =>
+      service.chatStream({ messages: [{ role: "user", content: "hi" }], signal: controller.signal }, (delta) => {
+        deltas.push(delta);
+        if (delta === "A") controller.abort();
+      }),
+    (error) => {
+      assert.ok(error instanceof OpenAiCompatibleError);
+      assert.equal(error.code, "aborted");
+      assert.equal(error.retryable, false);
+      assert.equal(error.attempts, 1);
+      return true;
+    },
+  );
+  assert.deepEqual(deltas, ["A"]);
+  assert.equal(reads, 1);
+  assert.equal(cancels, 1);
+  assert.equal(calls, 1);
+});
+
+test("onDelta failures redact secrets in messages and sanitized causes", async () => {
+  const ctl = controllableStream();
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      headers: { "x-api-key": "hid-999" },
+      fetchImpl: async () => {
+        ctl.enqueue(sseData({ choices: [{ delta: { content: "A" } }] }));
+        return new Response(ctl.stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    }),
+  );
+  await assert.rejects(
+    () =>
+      service.chatStream({ messages: [{ role: "user", content: "hi" }] }, () => {
+        throw new Error(`consumer failed for ${API_KEY} hid-999`, { cause: new Error(`nested ${API_KEY}`) });
+      }),
+    (error) => {
+      assert.equal(error.code, "aborted");
+      assert.match(error.message, /onDelta callback failed: consumer failed for \*\*\* \*\*\*/);
+      for (const text of errorChainMessages(error)) {
+        assert.equal(text.includes(API_KEY), false, text);
+        assert.equal(text.includes("hid-999"), false, text);
+      }
+      return true;
+    },
+  );
+});
+
+test("stream error objects redact custom header values", async () => {
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      headers: { "x-auth-token": "hid-777" },
+      fetchImpl: async () => sseResponse([`data: ${JSON.stringify({ error: { message: "bad hid-777 and Basic abc" } })}\n\n`]),
+    }),
+  );
+  await assert.rejects(
+    () => service.chatStream({ messages: [{ role: "user", content: "hi" }] }, () => {}),
+    (error) => {
+      assert.equal(error.code, "parse");
+      assert.match(error.message, /stream error: bad \*\*\* and Basic \*\*\*/);
+      assert.equal(error.message.includes("hid-777"), false);
+      assert.equal(error.message.includes("Basic abc"), false);
+      return true;
+    },
+  );
+});
+
+test("[DONE] resolves quickly when reader.cancel never settles", async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(streamController) {
+      streamController.enqueue(encoder.encode(sseData({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })));
+      streamController.enqueue(encoder.encode("data: [DONE]\n\n"));
+    },
+    cancel() {
+      return new Promise(() => {});
+    },
+  });
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () =>
+        new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    }),
+  );
+  const deltas = [];
+  const started = Date.now();
+  const response = await service.chatStream({ messages: [{ role: "user", content: "hi" }] }, (delta) => {
+    deltas.push(delta);
+  });
+  assert.ok(Date.now() - started < 200);
+  assert.deepEqual(deltas, ["ok"]);
+  assert.deepEqual(response, { content: "ok", finishReason: "stop" });
+});
+
+test("error path rejects quickly when reader.cancel never settles", async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(streamController) {
+      streamController.enqueue(encoder.encode("data: {not-json}\n\n"));
+    },
+    cancel() {
+      return new Promise(() => {});
+    },
+  });
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () =>
+        new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    }),
+  );
+  const started = Date.now();
+  await assert.rejects(
+    () => service.chatStream({ messages: [{ role: "user", content: "hi" }] }, () => {}),
+    (error) => {
+      assert.equal(error.code, "parse");
+      assert.match(error.message, /invalid JSON in stream event/);
+      return true;
+    },
+  );
+  assert.ok(Date.now() - started < 200);
+});
+
+test("rejected reader.cancel is swallowed on normal [DONE] completion", async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(streamController) {
+      streamController.enqueue(encoder.encode(sseData({ choices: [{ delta: { content: "ok" } }] })));
+      streamController.enqueue(encoder.encode("data: [DONE]\n\n"));
+    },
+    cancel() {
+      return Promise.reject(new Error("cancel boom"));
+    },
+  });
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () =>
+        new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    }),
+  );
+  const response = await service.chatStream({ messages: [{ role: "user", content: "hi" }] }, () => {});
+  assert.deepEqual(response, { content: "ok" });
+});

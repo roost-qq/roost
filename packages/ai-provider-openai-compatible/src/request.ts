@@ -18,6 +18,8 @@ export interface PrepareRequestInput {
   stream: boolean;
 }
 
+const RESERVED_EXTRA_FIELDS = new Set(["model", "messages", "stream", "temperature", "max_tokens"]);
+
 function invalidRequest(input: { detail: string }): OpenAiCompatibleError {
   return new OpenAiCompatibleError(`${ERROR_PREFIX}: invalid request: ${input.detail}`, {
     code: "config",
@@ -99,6 +101,10 @@ class RequestPreparer {
     const value = this.request.extra;
     if (value === undefined) return undefined;
     if (!isRecord(value)) throw invalidRequest({ detail: "extra must be an object" });
+    const reserved = Object.keys(value).filter((key) => RESERVED_EXTRA_FIELDS.has(key));
+    if (reserved.length > 0) {
+      throw invalidRequest({ detail: `extra must not contain reserved fields: ${reserved.join(", ")}` });
+    }
     return value;
   }
 

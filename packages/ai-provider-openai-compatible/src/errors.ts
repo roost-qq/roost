@@ -45,15 +45,44 @@ export function parseError(detail: string): OpenAiCompatibleError {
   });
 }
 
-/** Replace the configured API key and common credential shapes with `***`. */
+/** Replace configured secrets and common credential shapes with `***`. */
 export function redactText(text: string, secrets: readonly string[]): string {
   let out = text;
   for (const secret of secrets) {
     if (secret.length > 0 && out.includes(secret)) out = out.split(secret).join("***");
   }
   out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer ***");
+  out = out.replace(/\bBasic\s+[A-Za-z0-9._~+/=-]+/gi, "Basic ***");
   out = out.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-***");
+  out = out.replace(CREDENTIAL_KEY_VALUE_PATTERN, "$1$2***");
   return out;
+}
+
+const CREDENTIAL_KEY_VALUE_PATTERN =
+  /\b(api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|key|authorization|proxy-authorization|cookie)(\s*[=:]\s*)("[^"]*"|'[^']*'|(?:Bearer|Basic)\s+[^\s&;,}"']+|[^\s&;,}"']+)/gi;
+
+const MAX_CAUSE_DEPTH = 5;
+
+function causeText(cause: unknown): string {
+  if (typeof cause === "string") return cause;
+  try {
+    return String(cause);
+  } catch {
+    return "unknown cause";
+  }
+}
+
+/**
+ * Build a detached, redacted copy of an error cause chain so the original
+ * (possibly secret-bearing) error objects are never retained.
+ */
+export function sanitizeCause(cause: unknown, summarize: (text: string) => string, depth = 0): Error | undefined {
+  if (cause === undefined || depth >= MAX_CAUSE_DEPTH) return undefined;
+  if (!(cause instanceof Error)) return new Error(summarize(causeText(cause)));
+  const nested = sanitizeCause((cause as { cause?: unknown }).cause, summarize, depth + 1);
+  const copy = new Error(summarize(cause.message), nested === undefined ? undefined : { cause: nested });
+  copy.name = cause.name;
+  return copy;
 }
 
 /** Bound text to `limit` characters, adding an ellipsis when truncated. */

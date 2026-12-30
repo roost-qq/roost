@@ -113,6 +113,9 @@ function normalizeBaseUrl(value: unknown): string {
   if (typeof value !== "string") throw configError("baseUrl is required");
   const trimmed = value.trim().replace(/\/+$/, "");
   if (trimmed.length === 0) throw configError("baseUrl is required");
+  if (trimmed.includes("?") || trimmed.includes("#")) {
+    throw configError("baseUrl must not contain a query string or fragment");
+  }
   validateBaseUrl(parseBaseUrl(trimmed));
   return trimmed;
 }

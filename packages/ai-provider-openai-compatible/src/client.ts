@@ -20,7 +20,7 @@ export class OpenAiCompatibleClient implements AiChatService {
   async chat(request: ChatRequest): Promise<ChatResponse> {
     this.assertNotDisposed();
     const prepared = prepareRequest({ config: this.runtime.config, request, stream: false });
-    return runWithRetry(this.runtime, () => attemptChat(this.runtime, prepared, request.signal));
+    return runWithRetry(this.runtime, () => attemptChat(this.runtime, prepared, request.signal), request.signal);
   }
 
   async chatStream(request: ChatRequest, onDelta: (delta: string) => void): Promise<ChatResponse> {
@@ -32,14 +32,17 @@ export class OpenAiCompatibleClient implements AiChatService {
       });
     }
     const prepared = prepareRequest({ config: this.runtime.config, request, stream: true });
-    return runWithRetry(this.runtime, (state) =>
-      attemptStream({
-        runtime: this.runtime,
-        prepared,
-        callerSignal: request.signal,
-        onDelta,
-        state,
-      }),
+    return runWithRetry(
+      this.runtime,
+      (state) =>
+        attemptStream({
+          runtime: this.runtime,
+          prepared,
+          callerSignal: request.signal,
+          onDelta,
+          state,
+        }),
+      request.signal,
     );
   }
 
