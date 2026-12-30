@@ -202,6 +202,8 @@ importers:
 
   packages/depot: {}
 
+  packages/host-android: {}
+
   packages/host-dsh:
     dependencies:
       '@roost/host-node':
@@ -211,7 +213,14 @@ importers:
         specifier: workspace:*
         version: link:../kernel
 
-  packages/host-node: {}
+  packages/host-node:
+    dependencies:
+      '@roost/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
 
   packages/kernel: {}
 
@@ -225,6 +234,32 @@ importers:
         version: link:../sdk
 
   packages/sdk: {}
+
+  packages/session-builtin:
+    dependencies:
+      '@roost/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+    devDependencies:
+      '@roost/host-node':
+        specifier: workspace:*
+        version: link:../host-node
+
+  packages/storage-sqlite:
+    dependencies:
+      '@roost/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+    devDependencies:
+      '@roost/host-node':
+        specifier: workspace:*
+        version: link:../host-node
 
   packages/test-kit:
     dependencies:

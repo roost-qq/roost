@@ -1,0 +1,28 @@
+{
+  "name": "@roost/session-builtin",
+  "version": "0.1.0",
+  "description": "Roost built-in SQLite session store implementing session@1 (session-builtin)",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "manifest.json", "README.md", "README.en.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@roost/kernel": "workspace:*",
+    "@roost/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@roost/host-node": "workspace:*"
+  },
+  "engines": { "node": ">=24" }
+}

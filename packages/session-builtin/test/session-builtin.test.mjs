@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: MPL-2.0
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createContext } from "@roost/kernel";
+import { CONTRACTS, validateManifest } from "@roost/sdk";
+import { createNodeHost, hostNodeModule } from "@roost/host-node";
+import { SESSION_SCHEMA_VERSION, resolveScopeId, sessionBuiltinModule } from "../src/index.ts";
+
+async function withTempDir(fn) {
+  const dir = mkdtempSync(join(tmpdir(), "roost-session-"));
+  try {
+    return await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function start(dir, config = {}) {
+  const ctx = createContext();
+  ctx.plugin(hostNodeModule, { dataDir: dir });
+  const fiber = ctx.plugin(sessionBuiltinModule, config);
+  const service = ctx.get(CONTRACTS.session);
+  return { ctx, fiber, service };
+}
+
+test("append and history preserve order, ids, seq and optional fields", async () => {
+  await withTempDir(async (dir) => {
+    const { ctx, service } = start(dir);
+    try {
+      const first = await service.append("scp_a", {
+        role: "system",
+        content: "be helpful",
+        at: 1000,
+      });
+      assert.equal(first.length, 1);
+      assert.equal(first[0].seq, 1);
+      assert.equal(first[0].scopeId, "scp_a");
+      assert.equal(typeof first[0].id, "string");
+      assert.ok(first[0].id.length > 0);
+
+      const batch = await service.append("scp_a", [
+        {
+          role: "user",
+          content: "hello",
+          segments: [{ type: "text", text: "hello" }],
+          origin: { platform: "qq", botAccount: "bot", channelId: "g1", senderId: "u1" },
+          meta: { trace: "t1" },
+          at: 2000,
+        },
+        { role: "assistant", content: "hi there", at: 3000 },
+      ]);
+      assert.deepEqual(batch.map((entry) => entry.seq), [2, 3]);
+      assert.deepEqual(batch[0].segments, [{ type: "text", text: "hello" }]);
+      assert.deepEqual(batch[0].origin, { platform: "qq", botAccount: "bot", channelId: "g1", senderId: "u1" });
+      assert.deepEqual(batch[0].meta, { trace: "t1" });
+      const auto = await service.append("scp_a", { role: "user", content: "no timestamp" });
+      assert.equal(typeof auto[0].at, "number");
+
+      const history = await service.history("scp_a");
+      assert.deepEqual(history.map((entry) => entry.seq), [1, 2, 3, 4]);
+      assert.deepEqual(history.map((entry) => entry.content), ["be helpful", "hello", "hi there", "no timestamp"]);
+      assert.equal(new Set(history.map((entry) => entry.id)).size, 4);
+      assert.deepEqual(await service.history("unknown-scope"), []);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});
+
+test("scopes are isolated and reset clears only the target scope", async () => {
+  await withTempDir(async (dir) => {
+    const { ctx, service } = start(dir);
+    try {
+      await service.append("scope_b", { role: "user", content: "b1", at: 10 });
+      await service.append("scope_a", { role: "user", content: "a1", at: 20 });
+      await service.append("scope_a", { role: "assistant", content: "a2", at: 30 });
+      await service.append("scope_b", { role: "user", content: "b2", at: 40 });
+      assert.deepEqual(await service.scopes(), ["scope_a", "scope_b"]);
+      assert.deepEqual((await service.history("scope_a")).map((entry) => entry.content), ["a1", "a2"]);
+      assert.deepEqual((await service.history("scope_b")).map((entry) => entry.content), ["b1", "b2"]);
+      const statsA = await service.stats("scope_a");
+      assert.deepEqual(statsA, { scopeId: "scope_a", count: 2, firstAt: 20, lastAt: 30, resetCount: 0 });
+      await service.reset("scope_a");
+      assert.deepEqual(await service.history("scope_a"), []);
+      assert.deepEqual((await service.history("scope_b")).map((entry) => entry.content), ["b1", "b2"]);
+      assert.deepEqual(await service.stats("scope_a"), {
+        scopeId: "scope_a",
+        count: 0,
+        firstAt: null,
+        lastAt: null,
+        resetCount: 1,
+      });
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});
+
+test("reset increments resetCount, creates missing rows and stats handles unknown scopes", async () => {
+  await withTempDir(async (dir) => {
+    const { ctx, service } = start(dir);
+    try {
+      assert.deepEqual(await service.stats("missing"), {
+        scopeId: "missing",
+        count: 0,
+        firstAt: null,
+        lastAt: null,
+        resetCount: 0,
+      });
+      await service.reset("empty-scope");
+      assert.deepEqual(await service.stats("empty-scope"), {
+        scopeId: "empty-scope",
+        count: 0,
+        firstAt: null,
+        lastAt: null,
+        resetCount: 1,
+      });
+      await service.reset("empty-scope");
+      assert.equal((await service.stats("empty-scope")).resetCount, 2);
+      await service.append("empty-scope", { role: "user", content: "again" });
+      assert.equal((await service.stats("empty-scope")).resetCount, 2);
+      await service.reset("empty-scope");
+      assert.equal((await service.stats("empty-scope")).resetCount, 3);
+      assert.deepEqual(await service.history("empty-scope"), []);
+      assert.deepEqual(await service.scopes(), ["empty-scope"]);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});
+
+test("history applies limit, maxMessages, maxChars, system rules and window config", async () => {
+  await withTempDir(async (dir) => {
+    const { ctx, service } = start(dir, { window: { maxMessages: 3, maxChars: 100 } });
+    try {
+      await service.append("win", [
+        { role: "system", content: "sys" },
+        { role: "user", content: "u1" },
+        { role: "assistant", content: "a1" },
+        { role: "user", content: "u2" },
+        { role: "assistant", content: "a2" },
+      ]);
+      const limited = await service.history("win", { limit: 2 });
+      assert.deepEqual(limited.map((entry) => entry.content), ["u2", "a2"]);
+      const merged = await service.history("win", { maxMessages: 10 });
+      assert.deepEqual(merged.map((entry) => entry.content), ["sys", "a1", "u2", "a2"]);
+      const noSystem = await service.history("win", { includeSystem: false });
+      assert.deepEqual(noSystem.map((entry) => entry.content), ["a1", "u2", "a2"]);
+      const charBudget = await service.history("win", { maxChars: 5, includeSystem: false });
+      assert.deepEqual(charBudget.map((entry) => entry.content), ["u2", "a2"]);
+      const zeroLimit = await service.history("win", { limit: 0 });
+      assert.deepEqual(zeroLimit, []);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});
+
+test("resolveScopeId is deterministic, opaque and separates platform/bot/container", () => {
+  const group = { platform: "qq", botAccount: "bot-1", container: { kind: "group", id: "g1" } };
+  const groupId = resolveScopeId(group);
+  assert.ok(groupId.startsWith("scp_"));
+  assert.equal(groupId.includes(":"), false);
+  assert.equal(resolveScopeId(group), groupId);
+  assert.notEqual(resolveScopeId({ ...group, platform: "telegram" }), groupId);
+  assert.notEqual(resolveScopeId({ ...group, botAccount: "bot-2" }), groupId);
+  assert.notEqual(resolveScopeId({ ...group, container: { kind: "group", id: "g2" } }), groupId);
+
+  const dm = { platform: "qq", botAccount: "bot-1", container: { kind: "dm", id: "channel-1" }, peerId: "peer-a" };
+  const dmPeer = resolveScopeId(dm);
+  assert.notEqual(dmPeer, groupId);
+  assert.notEqual(dmPeer, resolveScopeId(dm, { container: "per-chat", dmScope: "per-channel" }));
+  assert.equal(resolveScopeId(dm), resolveScopeId({ ...dm }));
+  assert.equal(resolveScopeId({ ...dm, peerId: undefined, senderId: "peer-a" }), dmPeer);
+  assert.equal(resolveScopeId({ ...dm, peerId: undefined, senderId: undefined }), resolveScopeId({
+    platform: "qq",
+    botAccount: "bot-1",
+    container: { kind: "dm", id: "channel-1" },
+    peerId: "channel-1",
+  }));
+  assert.notEqual(resolveScopeId(dm, { dmScope: "per-channel" }), resolveScopeId(dm, { dmScope: "per-channel-peer" }));
+  assert.throws(() => resolveScopeId(group, { container: "per-thread" }), /not supported in 0.1/);
+  assert.throws(() => resolveScopeId(dm, { dmScope: "main" }), /not supported in 0.1/);
+  assert.throws(() => resolveScopeId({ ...group, platform: "" }), /platform must be a non-empty string/);
+  assert.throws(() => resolveScopeId(null), /chat must be an object/);
+});
+
+test("session history survives cold start on the same database file", async () => {
+  await withTempDir(async (dir) => {
+    const first = start(dir);
+    await first.service.append("cold", { role: "user", content: "persist me", at: 55 });
+    await first.ctx.dispose();
+    const host = createNodeHost({ dataDir: dir });
+    const raw = host.sql.open("sessions.db");
+    try {
+      assert.equal(raw.get("PRAGMA user_version").user_version, SESSION_SCHEMA_VERSION);
+    } finally {
+      raw.close();
+    }
+    const second = start(dir);
+    try {
+      assert.deepEqual((await second.service.history("cold")).map((entry) => entry.content), ["persist me"]);
+      assert.deepEqual(await second.service.scopes(), ["cold"]);
+      assert.equal((await second.service.stats("cold")).count, 1);
+    } finally {
+      await second.ctx.dispose();
+    }
+  });
+});
+
+test("session store refuses newer schema versions and corrupt files without overwriting", async () => {
+  await withTempDir(async (dir) => {
+    const ctx = createContext();
+    ctx.plugin(hostNodeModule, { dataDir: dir });
+    const host = ctx.get(CONTRACTS.host);
+    const raw = host.sql.open("sessions.db");
+    raw.exec("PRAGMA user_version = 42");
+    raw.close();
+    assert.throws(
+      () => ctx.plugin(sessionBuiltinModule, { file: "sessions.db" }),
+      /session-builtin: database schema version 42 is newer/,
+    );
+    const check = host.sql.open("sessions.db");
+    try {
+      assert.equal(check.get("PRAGMA user_version").user_version, 42);
+    } finally {
+      check.close();
+    }
+    await ctx.dispose();
+  });
+  await withTempDir(async (dir) => {
+    const file = join(dir, "sessions.db");
+    const garbage = Buffer.from("not a database, just garbage bytes", "utf8");
+    writeFileSync(file, garbage);
+    const ctx = createContext();
+    ctx.plugin(hostNodeModule, { dataDir: dir });
+    assert.throws(
+      () => ctx.plugin(sessionBuiltinModule, { file: "sessions.db" }),
+      /session-builtin: database "sessions.db" is corrupt or unreadable/,
+    );
+    assert.deepEqual(readFileSync(file), garbage);
+    await ctx.dispose();
+  });
+});
+
+test("concurrent appends on one scope serialize with contiguous seq and batches roll back", async () => {
+  await withTempDir(async (dir) => {
+    const { ctx, service } = start(dir);
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 25 }, (_, index) => service.append("busy", { role: "user", content: `m${index}` })),
+      );
+      assert.deepEqual(
+        results.map((entries) => entries[0].seq).sort((a, b) => a - b),
+        Array.from({ length: 25 }, (_, index) => index + 1),
+      );
+      const history = await service.history("busy");
+      assert.deepEqual(
+        history.map((entry) => entry.seq),
+        Array.from({ length: 25 }, (_, index) => index + 1),
+      );
+
+      const circular = {};
+      circular.self = circular;
+      await assert.rejects(
+        () =>
+          service.append("busy", [
+            { role: "user", content: "will-rollback" },
+            { role: "assistant", content: "bad-meta", meta: circular },
+          ]),
+        /session-builtin: append failed/,
+      );
+      await assert.rejects(
+        () =>
+          service.append("busy", [
+            { role: "user", content: "will-rollback-2" },
+            { role: "bogus", content: "bad-role" },
+          ]),
+        /session-builtin: invalid role/,
+      );
+      assert.equal((await service.stats("busy")).count, 25);
+      assert.equal((await service.history("busy")).length, 25);
+
+      await Promise.all([
+        service.append("other", { role: "user", content: "o1" }),
+        service.append("busy", { role: "user", content: "m25" }),
+        service.append("other", { role: "user", content: "o2" }),
+      ]);
+      assert.deepEqual((await service.history("other")).map((entry) => entry.seq), [1, 2]);
+      assert.equal((await service.history("busy")).length, 26);
+      assert.deepEqual(await service.append("busy", []), []);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});
+
+test("malformed JSON columns are tolerated without breaking history", async () => {
+  await withTempDir(async (dir) => {
+    const first = start(dir);
+    await first.service.append("json-scope", {
+      role: "user",
+      content: "keep me",
+      segments: [{ type: "text", text: "keep me" }],
+      meta: { ok: true },
+      origin: { platform: "qq", botAccount: "bot", channelId: "g1" },
+    });
+    await first.ctx.dispose();
+    const host = createNodeHost({ dataDir: dir });
+    const raw = host.sql.open("sessions.db");
+    raw.run("UPDATE session_messages SET segments = ?, meta = ?, origin = ? WHERE scope_id = ?", [
+      "{broken",
+      "not-json",
+      "{\"platform\":",
+      "json-scope",
+    ]);
+    raw.close();
+    const second = start(dir);
+    try {
+      const history = await second.service.history("json-scope");
+      assert.equal(history.length, 1);
+      assert.equal(history[0].content, "keep me");
+      assert.equal(history[0].segments, undefined);
+      assert.equal(history[0].meta, undefined);
+      assert.equal(history[0].origin, undefined);
+    } finally {
+      await second.ctx.dispose();
+    }
+  });
+});
+
+test("closed service, pending host injection, config validation and manifest", async () => {
+  await withTempDir(async (dir) => {
+    const { ctx, service } = start(dir, { file: "closed.db", busyTimeoutMs: 200 });
+    await service.close();
+    await service.close();
+    await assert.rejects(() => service.history("x"), /session-builtin: service is closed/);
+    await assert.rejects(() => service.append("x", { role: "user", content: "v" }), /session-builtin: service is closed/);
+    await assert.rejects(() => service.reset("x"), /session-builtin: service is closed/);
+    await assert.rejects(() => service.scopes(), /session-builtin: service is closed/);
+    await assert.rejects(() => service.stats("x"), /session-builtin: service is closed/);
+    await ctx.dispose();
+    assert.equal(ctx.get(CONTRACTS.session), undefined);
+
+    const pendingCtx = createContext();
+    const fiber = pendingCtx.plugin(sessionBuiltinModule, { file: "pending.db" });
+    assert.equal(fiber.state, "PENDING");
+    assert.equal(pendingCtx.get(CONTRACTS.session), undefined);
+    pendingCtx.provide(CONTRACTS.host, createNodeHost({ dataDir: dir }));
+    assert.equal(fiber.state, "ACTIVE");
+    await pendingCtx.dispose();
+
+    assert.throws(
+      () => sessionBuiltinModule.apply({ get: () => undefined }, {}),
+      /session-builtin: missing host@1 service/,
+    );
+    const badCtx = createContext();
+    badCtx.plugin(hostNodeModule, { dataDir: dir });
+    assert.throws(
+      () => badCtx.plugin(sessionBuiltinModule, { busyTimeoutMs: -5 }),
+      /busyTimeoutMs must be a non-negative integer/,
+    );
+    await badCtx.dispose();
+
+    const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
+    assert.deepEqual(validateManifest(manifest), { ok: true, errors: [] });
+    assert.equal(manifest.name, "session-builtin");
+    assert.equal(manifest.kind, "feature");
+    assert.deepEqual(manifest.provides, ["session@1"]);
+    assert.deepEqual(manifest.permissions, ["storage"]);
+    assert.equal(manifest.license, "MPL-2.0");
+  });
+});
