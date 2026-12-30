@@ -78,6 +78,44 @@
       "hash": "ae659aebc2a0da813b173ec18e2b64318feda7db161043b1f999aa3aa7f8616a"
     },
     {
+      "id": "CONV-BOUNDARIES",
+      "title": "边界与安全默认约定",
+      "lang": "zh-CN",
+      "type": "convention",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "conventions",
+        "security",
+        "boundaries"
+      ],
+      "summary": "身份、键编码、未支持配置拒绝、安全控制失败、安装回滚、脱敏与取消的强制边界规范及负向测试清单（来源 PM-0002 / R-006–R-009）。",
+      "related": [
+        "CONV-BOUNDARIES-EN"
+      ],
+      "path": "docs/conventions/boundaries.md",
+      "hash": "2762ffaf9c85a1c8997703f729c31eadefd78a59057ff67a617aaa15fd65f832"
+    },
+    {
+      "id": "CONV-BOUNDARIES-EN",
+      "title": "Boundary and secure-default conventions",
+      "lang": "en",
+      "type": "convention",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "conventions",
+        "security",
+        "boundaries"
+      ],
+      "summary": "Mandatory boundary conventions for identity, key encoding, rejecting unsupported config, fail-closed security controls, install rollback, redaction and cancellation, plus a negative-test checklist (PM-0002 / R-006–R-009).",
+      "related": [
+        "CONV-BOUNDARIES"
+      ],
+      "path": "docs/conventions/boundaries.en.md",
+      "hash": "2d368ea69719ae4898a3b9f676f417019c75127688492a82767d58ceb9b3f895"
+    },
+    {
       "id": "CONV-NAMING",
       "title": "Roost 命名规范",
       "lang": "zh-CN",
@@ -190,6 +228,46 @@
       ],
       "path": "docs/postmortems/0001-qq-echo-legacy-gaps.en.md",
       "hash": "6554481a6c6025dad6cd8c7f32a703cd38dd08e5eab23cd467c7533a2b378bee"
+    },
+    {
+      "id": "PM-0002",
+      "title": "PM-0002 首轮审查 P1 问题复盘",
+      "lang": "zh-CN",
+      "type": "postmortem",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "postmortem",
+        "security",
+        "boundaries",
+        "review"
+      ],
+      "summary": "登记 2026-12-30 首轮审查 5 项 P1（跨平台误发、策略静默忽略、身份字符串误匹配、群开关 fail-open、部分安装残留）的七步闭环、根因分类与 R-006–R-009 防复发机制。",
+      "related": [
+        "PM-0002-EN"
+      ],
+      "path": "docs/postmortems/0002-first-review-p1-postmortem.md",
+      "hash": "c85ef746342893617410ae539be7dd485d26f5d584cd3df88912599e70c2c2e6"
+    },
+    {
+      "id": "PM-0002-EN",
+      "title": "PM-0002 first-review P1 issues postmortem",
+      "lang": "en",
+      "type": "postmortem",
+      "status": "active",
+      "updated": "2026-12-30",
+      "tags": [
+        "postmortem",
+        "security",
+        "boundaries",
+        "review"
+      ],
+      "summary": "Registers the five P1 issues from the 2026-12-30 first review (cross-platform misrouting, silently ignored policy, stringly-typed identity, fail-open group switch, partial-install listener leak), their seven-step closure and rules R-006–R-009.",
+      "related": [
+        "PM-0002"
+      ],
+      "path": "docs/postmortems/0002-first-review-p1-postmortem.en.md",
+      "hash": "85801e9b2c624c56a7b076eae69aac349f073f8bd152ed58a278d9deafd2b594"
     },
     {
       "id": "ROOST-PLAN-001",
