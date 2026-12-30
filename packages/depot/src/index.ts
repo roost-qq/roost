@@ -5,6 +5,21 @@
  */
 import { createHash } from "node:crypto";
 
+export {
+  createGraph,
+  why,
+  findOrphans,
+  planAutoremove,
+  planCleanup,
+} from "./graph.js";
+export type {
+  AutoremovePlan,
+  CleanupEntry,
+  CleanupOptions,
+  DependencyEdge,
+  DependencyGraph,
+} from "./graph.js";
+
 export interface SemVer {
   major: number;
   minor: number;

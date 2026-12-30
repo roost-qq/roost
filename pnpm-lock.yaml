@@ -184,6 +184,9 @@ importers:
       '@roost/adapter-qq-official':
         specifier: workspace:*
         version: link:../adapter-qq-official
+      '@roost/depot':
+        specifier: workspace:*
+        version: link:../depot
       '@roost/host-node':
         specifier: workspace:*
         version: link:../host-node
