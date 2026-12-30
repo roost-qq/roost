@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createOpenAiCompatibleService, OpenAiCompatibleError } from "../src/index.ts";
+import {
+  OpenAiCompatibleError,
+  createOpenAiCompatibleService,
+  isRetryableStatus,
+  parseRetryAfterMs,
+  redactText,
+} from "../src/index.ts";
+import { extractErrorSummary, summarizeErrorValueForStream } from "../src/errors.ts";
 import { API_KEY, baseConfig, jsonResponse, textResponse } from "./helpers.mjs";
 
 function captureFetch(responder) {
@@ -438,4 +445,109 @@ test("invalid request bodies are rejected before any network call", async () => 
     );
   }
   assert.equal(calls, 0);
+});
+
+test("chatStream rejects a non-function onDelta before any network call", async () => {
+  let calls = 0;
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => {
+        calls += 1;
+        return jsonResponse({ choices: [] });
+      },
+    }),
+  );
+  await assert.rejects(
+    () => service.chatStream({ messages: [{ role: "user", content: "hi" }] }, "not-a-function"),
+    (error) => {
+      assert.equal(error.code, "config");
+      assert.equal(error.retryable, false);
+      assert.match(error.message, /onDelta must be a function/);
+      return true;
+    },
+  );
+  assert.equal(calls, 0);
+});
+
+test("dispose during retry backoff stops further attempts", async () => {
+  let calls = 0;
+  let service;
+  service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => {
+        calls += 1;
+        return textResponse("unavailable", 503);
+      },
+      maxRetries: 2,
+      retryBaseDelayMs: 10,
+      sleepImpl: async () => {
+        service.dispose();
+      },
+    }),
+  );
+  await assert.rejects(
+    () => service.chat({ messages: [{ role: "user", content: "hi" }] }),
+    (error) => {
+      assert.equal(error.code, "aborted");
+      assert.equal(error.retryable, false);
+      assert.match(error.message, /provider disposed/);
+      return true;
+    },
+  );
+  assert.equal(calls, 1);
+});
+
+test("non-streaming HTTP errors fall back to an empty body when reading the error body fails", async () => {
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => ({
+        ok: false,
+        status: 502,
+        statusText: "Bad Gateway",
+        headers: new Headers(),
+        text: async () => {
+          throw new Error("body stream broken");
+        },
+      }),
+      maxRetries: 0,
+    }),
+  );
+  await assert.rejects(
+    () => service.chat({ messages: [{ role: "user", content: "hi" }] }),
+    (error) => {
+      assert.equal(error.code, "http");
+      assert.equal(error.status, 502);
+      assert.equal(error.retryable, true);
+      assert.match(error.message, /HTTP 502 Bad Gateway: \(empty body\)/);
+      return true;
+    },
+  );
+});
+
+test("error summary extraction and retry-after parsing cover edge cases", () => {
+  assert.equal(extractErrorSummary(""), "(empty body)");
+  assert.equal(extractErrorSummary('{"error":"flat"}'), "flat");
+  assert.equal(extractErrorSummary('{"error":{"message":"nested"}}'), "nested");
+  assert.equal(extractErrorSummary('{"message":"top"}'), "top");
+  assert.equal(extractErrorSummary("plain text"), "plain text");
+  assert.equal(extractErrorSummary('{"error":{"code":"x"}}'), '{"error":{"code":"x"}}');
+  assert.equal(summarizeErrorValueForStream({}), "{}");
+  assert.equal(summarizeErrorValueForStream([1, 2]), "[1,2]");
+  assert.equal(summarizeErrorValueForStream({ error: "boom" }), "boom");
+  assert.equal(parseRetryAfterMs(" 2 ", () => 0), 2000);
+  assert.equal(parseRetryAfterMs("1.5", () => 0), 1500);
+  assert.equal(parseRetryAfterMs("-1", () => 0), undefined);
+  assert.equal(parseRetryAfterMs("soon", () => 0), undefined);
+  assert.equal(parseRetryAfterMs("Wed, 21 Oct 2025 07:28:00 GMT", () => 0), 1761031680000);
+  assert.equal(parseRetryAfterMs(null, () => 0), undefined);
+  assert.equal(parseRetryAfterMs("", () => 0), undefined);
+  const now = 1_700_000_000_000;
+  assert.equal(parseRetryAfterMs(new Date(now - 1000).toUTCString(), () => now), 0);
+  assert.equal(parseRetryAfterMs(new Date(now + 2500).toUTCString(), () => now), 2000);
+  assert.equal(isRetryableStatus(408), true);
+  assert.equal(isRetryableStatus(425), true);
+  assert.equal(isRetryableStatus(503), true);
+  assert.equal(isRetryableStatus(404), false);
+  assert.equal(redactText("key sk-abcdefgh1234 and Bearer abc.def", []), "key sk-*** and Bearer ***");
+  assert.equal(redactText("secret a/b+c=", ["a/b+c="]), "secret ***");
 });

@@ -40,7 +40,7 @@ All methods execute synchronously on one connection, so promise completion order
 
 ## Schema version and compatibility
 
-The database stores its schema version in `PRAGMA user_version`, currently `1`. Migrations are defined as an ordered array and applied inside a transaction when opening an older database.
+The database stores its schema version in `PRAGMA user_version`, currently `1`. Migrations are defined as an ordered array and applied in order inside a `BEGIN IMMEDIATE` transaction when opening an older database; the transaction re-reads `user_version`, skips duplicate work if another connection already migrated, and rolls back with an error if the version is newer than the target.
 
 - A database newer than the code is refused and preserved as-is; it is never rebuilt or cleared.
 - Open failures (for example a corrupt file) produce a clear error without overwriting or replacing the original file.

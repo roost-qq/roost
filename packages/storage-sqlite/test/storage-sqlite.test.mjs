@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "@roost/kernel";
 import { CONTRACTS, validateManifest } from "@roost/sdk";
 import { createNodeHost, hostNodeModule } from "@roost/host-node";
 import { STORAGE_SCHEMA_VERSION, storageSqliteModule } from "../src/index.ts";
+import { createKvService } from "../src/kv.ts";
+import { ensureStorageSchema } from "../src/schema.ts";
 
 async function withTempDir(fn) {
   const dir = mkdtempSync(join(tmpdir(), "roost-storage-"));
@@ -171,4 +173,132 @@ test("storage manifest validates and config accepts busyTimeoutMs", async () => 
     assert.throws(() => ctx2.plugin(storageSqliteModule, { busyTimeoutMs: 1.5 }), /busyTimeoutMs must be a non-negative integer/);
     await ctx2.dispose();
   });
+});
+
+test("kv list matches prefixes literally for %, _ and mixed case", async () => {
+  await withTempDir(async (dir) => {
+    const { ctx, service } = start(dir);
+    try {
+      await service.set("ns", "a%b", "1");
+      await service.set("ns", "axb", "2");
+      await service.set("ns", "a_b", "3");
+      await service.set("ns", "aXb", "4");
+      await service.set("ns", "A%b", "5");
+      assert.deepEqual((await service.list("ns", "a%")).map((row) => row.key), ["a%b"]);
+      assert.deepEqual((await service.list("ns", "a_")).map((row) => row.key), ["a_b"]);
+      assert.deepEqual(
+        (await service.list("ns", "a")).map((row) => row.key).sort(),
+        ["a%b", "aXb", "a_b", "axb"].sort(),
+      );
+      assert.equal((await service.list("ns", "")).length, 5);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});
+
+test("storage-sqlite wraps generic open errors and tolerates close failures during cleanup", async () => {
+  await withTempDir(async (dir) => {
+    mkdirSync(join(dir, "as-dir"));
+    const ctx = createContext();
+    ctx.plugin(hostNodeModule, { dataDir: dir });
+    assert.throws(
+      () => ctx.plugin(storageSqliteModule, { file: "as-dir" }),
+      /storage-sqlite: failed to open database "as-dir": host-node sql: open failed/,
+    );
+    await ctx.dispose();
+
+    const fakeDb = {
+      exec() {
+        throw new Error("boom");
+      },
+      run() {
+        throw new Error("boom");
+      },
+      get() {
+        throw new Error("file is not a database");
+      },
+      all() {
+        throw new Error("boom");
+      },
+      close() {
+        throw new Error("close failed");
+      },
+      closed: false,
+    };
+    const fakeCtx = { get: () => ({ sql: { open: () => fakeDb } }), provide: () => () => {} };
+    assert.throws(
+      () => storageSqliteModule.apply(fakeCtx, { file: "x.db" }),
+      /storage-sqlite: database "x.db" is corrupt or unreadable/,
+    );
+  });
+});
+
+test("storage schema rolls back failed migrations and rechecks user_version inside the transaction", () => {
+  const calls = [];
+  const failing = {
+    get(sql) {
+      calls.push(["get", sql]);
+      return { user_version: 0 };
+    },
+    exec(sql) {
+      calls.push(["exec", sql]);
+      if (sql.startsWith("CREATE TABLE")) throw new Error("disk full");
+      if (sql === "ROLLBACK") throw new Error("rollback failed");
+    },
+    run() {},
+    all() {},
+    close() {},
+  };
+  assert.throws(() => ensureStorageSchema(failing), /disk full/);
+  assert.ok(calls.some(([kind, sql]) => kind === "exec" && sql === "ROLLBACK"));
+  assert.equal(calls.some(([kind, sql]) => kind === "exec" && sql.startsWith("PRAGMA user_version")), false);
+
+  const concurrent = [];
+  let reads = 0;
+  const migratedElsewhere = {
+    get(sql) {
+      concurrent.push(["get", sql]);
+      reads += 1;
+      return { user_version: reads === 1 ? 0 : STORAGE_SCHEMA_VERSION };
+    },
+    exec(sql) {
+      concurrent.push(["exec", sql]);
+    },
+    run() {},
+    all() {},
+    close() {},
+  };
+  ensureStorageSchema(migratedElsewhere);
+  assert.deepEqual(
+    concurrent.filter(([kind]) => kind === "exec").map(([, sql]) => sql),
+    ["BEGIN IMMEDIATE", "COMMIT"],
+  );
+});
+
+test("kv service wraps underlying failures and propagates close errors", async () => {
+  const host = { now: () => 1 };
+  const throwingDb = {
+    get() {
+      throw new Error("storage-sqlite: already prefixed");
+    },
+    run() {
+      throw new Error("disk busy");
+    },
+    all() {
+      throw new Error("read failed");
+    },
+    exec() {},
+    close() {
+      throw new Error("close refused");
+    },
+  };
+  const kv = createKvService(host, throwingDb);
+  await assert.rejects(
+    () => kv.get("ns", "k"),
+    (error) => error.message === "storage-sqlite: already prefixed",
+  );
+  await assert.rejects(() => kv.set("ns", "k", "v"), /storage-sqlite: set failed: disk busy/);
+  await assert.rejects(() => kv.list("ns"), /storage-sqlite: list failed: read failed/);
+  await assert.rejects(() => kv.close(), /storage-sqlite: close failed: close refused/);
 });

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "@roost/kernel";
 import { CONTRACTS, validateManifest } from "@roost/sdk";
 import { createNodeHost, hostNodeModule } from "@roost/host-node";
 import { SESSION_SCHEMA_VERSION, resolveScopeId, sessionBuiltinModule } from "../src/index.ts";
+import { ensureSessionSchema } from "../src/schema.ts";
+import { createSessionService } from "../src/service.ts";
 
 async function withTempDir(fn) {
   const dir = mkdtempSync(join(tmpdir(), "roost-session-"));
@@ -373,4 +375,179 @@ test("closed service, pending host injection, config validation and manifest", a
     assert.deepEqual(manifest.permissions, ["storage"]);
     assert.equal(manifest.license, "MPL-2.0");
   });
+});
+
+test("reset is serialized with appends and reads wait for pending writes", async () => {
+  await withTempDir(async (dir) => {
+    const { ctx, service } = start(dir);
+    try {
+      const append = service.append("race", { role: "user", content: "before-reset" });
+      const reset = service.reset("race");
+      await Promise.all([append, reset]);
+      assert.deepEqual(await service.history("race"), []);
+      assert.equal((await service.stats("race")).resetCount, 1);
+
+      const pending = Promise.all([
+        service.append("race", { role: "user", content: "after-reset" }),
+        service.append("race", { role: "assistant", content: "second" }),
+      ]);
+      const history = await service.history("race");
+      const stats = await service.stats("race");
+      await pending;
+      assert.deepEqual(history.map((entry) => entry.content), ["after-reset", "second"]);
+      assert.deepEqual(history.map((entry) => entry.seq), [1, 2]);
+      assert.equal(stats.count, 2);
+      assert.deepEqual(await service.scopes(), ["race"]);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});
+
+test("session module wraps generic open failures and tolerates cleanup close errors", async () => {
+  await withTempDir(async (dir) => {
+    mkdirSync(join(dir, "as-dir"));
+    const ctx = createContext();
+    ctx.plugin(hostNodeModule, { dataDir: dir });
+    assert.throws(
+      () => ctx.plugin(sessionBuiltinModule, { file: "as-dir" }),
+      /session-builtin: failed to open database "as-dir": host-node sql: open failed/,
+    );
+    await ctx.dispose();
+
+    const fakeDb = {
+      exec() {
+        throw new Error("boom");
+      },
+      run() {
+        throw new Error("boom");
+      },
+      get() {
+        throw new Error("file is not a database");
+      },
+      all() {
+        throw new Error("boom");
+      },
+      close() {
+        throw new Error("close failed");
+      },
+      closed: false,
+    };
+    const fakeCtx = { get: () => ({ sql: { open: () => fakeDb } }), provide: () => () => {} };
+    assert.throws(
+      () => sessionBuiltinModule.apply(fakeCtx, { file: "fake.db" }),
+      /session-builtin: database "fake.db" is corrupt or unreadable/,
+    );
+  });
+});
+
+test("session schema rolls back failed migrations and rechecks user_version inside the transaction", () => {
+  const calls = [];
+  const failing = {
+    get(sql) {
+      calls.push(["get", sql]);
+      return { user_version: 0 };
+    },
+    exec(sql) {
+      calls.push(["exec", sql]);
+      if (sql.startsWith("CREATE TABLE")) throw new Error("disk full");
+      if (sql === "ROLLBACK") throw new Error("rollback failed");
+    },
+    run() {},
+    all() {},
+    close() {},
+  };
+  assert.throws(() => ensureSessionSchema(failing), /disk full/);
+  assert.ok(calls.some(([kind, sql]) => kind === "exec" && sql === "ROLLBACK"));
+  assert.equal(calls.some(([kind, sql]) => kind === "exec" && sql.startsWith("PRAGMA user_version")), false);
+
+  const concurrent = [];
+  let reads = 0;
+  const migratedElsewhere = {
+    get(sql) {
+      concurrent.push(["get", sql]);
+      reads += 1;
+      return { user_version: reads === 1 ? 0 : SESSION_SCHEMA_VERSION };
+    },
+    exec(sql) {
+      concurrent.push(["exec", sql]);
+    },
+    run() {},
+    all() {},
+    close() {},
+  };
+  ensureSessionSchema(migratedElsewhere);
+  assert.deepEqual(
+    concurrent.filter(([kind]) => kind === "exec").map(([, sql]) => sql),
+    ["BEGIN IMMEDIATE", "COMMIT"],
+  );
+});
+
+test("session service wraps storage failures for history, stats, scopes and close", async () => {
+  const host = { now: () => 1000, uuid: () => "u1" };
+  const failing = createSessionService(host, {
+    exec() {},
+    run() {},
+    get() {
+      throw new Error("read exploded");
+    },
+    all() {
+      throw new Error("scan exploded");
+    },
+    close() {
+      throw new Error("close exploded");
+    },
+  });
+  await assert.rejects(() => failing.history("s"), /session-builtin: history failed: scan exploded/);
+  await assert.rejects(() => failing.stats("s"), /session-builtin: stats failed: read exploded/);
+  await assert.rejects(() => failing.scopes(), /session-builtin: scopes failed: scan exploded/);
+  await assert.rejects(() => failing.close(), /session-builtin: close failed: close exploded/);
+});
+
+test("session reset and append propagate original errors when rollback also fails", async () => {
+  const host = { now: () => 1000, uuid: () => "u1" };
+  const resetFails = createSessionService(host, {
+    exec(sql) {
+      if (sql === "ROLLBACK") throw new Error("rollback failed");
+    },
+    run() {
+      throw new Error("delete failed");
+    },
+    get() {
+      return { user_version: 1 };
+    },
+    all() {
+      return [];
+    },
+    close() {},
+  });
+  await assert.rejects(() => resetFails.reset("s"), /session-builtin: reset failed: delete failed/);
+
+  const rollbackFails = createSessionService(host, {
+    exec(sql) {
+      if (sql === "ROLLBACK") throw new Error("rollback failed");
+    },
+    run() {},
+    get(sql) {
+      return sql.includes("MAX(seq)") ? { maxSeq: 0 } : undefined;
+    },
+    all() {
+      return [];
+    },
+    close() {},
+  });
+  await assert.rejects(
+    () => rollbackFails.append("s", { role: "bogus", content: "x" }),
+    /session-builtin: invalid role/,
+  );
+});
+
+test("resolveScopeId distinguishes threads and includes parentId", () => {
+  const base = { platform: "qq", botAccount: "bot-1", container: { kind: "thread", id: "t1", parentId: "g1" } };
+  const withParent = resolveScopeId(base);
+  const withoutParent = resolveScopeId({ ...base, container: { kind: "thread", id: "t1" } });
+  const otherParent = resolveScopeId({ ...base, container: { kind: "thread", id: "t1", parentId: "g2" } });
+  assert.ok(withParent.startsWith("scp_"));
+  assert.notEqual(withParent, withoutParent);
+  assert.notEqual(withParent, otherParent);
 });

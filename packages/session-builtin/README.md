@@ -41,7 +41,7 @@ related: [PKG-SESSION-BUILTIN-EN]
 
 ## 写入与并发
 
-`append` 在 `BEGIN IMMEDIATE` 事务中分配 `seq = MAX(seq) + 1`、插入消息并更新 `sessions.updated_at`；数组输入按序分配连续 `seq`，任一条失败整批回滚。进程内按 `scopeId` 维护 Promise 队列，同一作用域的并发 `append` 串行执行，不同作用域互不阻塞。`reset` 仅删除目标作用域的消息并递增 `reset_count`，重复重置会继续累加计数；对不存在的空作用域也会建立 `sessions` 行。
+`append` 在 `BEGIN IMMEDIATE` 事务中分配 `seq = MAX(seq) + 1`、插入消息并更新 `sessions.updated_at`；数组输入按序分配连续 `seq`，任一条失败整批回滚。进程内按 `scopeId` 维护 Promise 队列，同一作用域的 `append` 与 `reset` 按调用顺序串行执行，不同作用域互不阻塞；`history`、`stats` 会等待该作用域队列清空后再读取，`scopes` 等待全部队列，确保紧随写入的读取看到最新状态。`reset` 仅删除目标作用域的消息并递增 `reset_count`，重复重置会继续累加计数；对不存在的空作用域也会建立 `sessions` 行。
 
 ## 窗口规则（`trimWindow`）
 

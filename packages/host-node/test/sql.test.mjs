@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "@roost/kernel";
 import { CONTRACTS } from "@roost/sdk";
-import { createNodeHost, hostNodeModule } from "../src/index.ts";
+import { createNodeHost, createNodeHostRuntime, hostNodeModule } from "../src/index.ts";
 
 function withTempDir(fn) {
   const dir = mkdtempSync(join(tmpdir(), "roost-host-sql-"));
@@ -160,5 +160,43 @@ test("hostNodeModule disposer is idempotent and rejects invalid busy timeout", (
     disposer();
     disposer();
     assert.equal(ctx.get(CONTRACTS.host), undefined);
+  });
+});
+
+test("resolveDataPath allows dot-prefixed names inside dataDir while still blocking escapes", () => {
+  withTempDir((dir) => {
+    const host = createNodeHost({ dataDir: dir });
+    const db = host.sql.open("..notes.db");
+    try {
+      db.exec("CREATE TABLE t (v INTEGER)");
+      db.run("INSERT INTO t (v) VALUES (?)", [1]);
+      assert.equal(db.get("SELECT v FROM t").v, 1);
+    } finally {
+      db.close();
+    }
+    assert.throws(() => host.sql.open("../..notes.db"), /path escapes data directory/);
+  });
+});
+
+test("host.sql wraps exec/get/open failures and keeps closing remaining databases", () => {
+  withTempDir((dir) => {
+    mkdirSync(join(dir, "dir-as-db"));
+    const runtime = createNodeHostRuntime({ dataDir: dir });
+    const db = runtime.host.sql.open("wrapped-errors.db");
+    try {
+      assert.throws(() => db.exec("NOT VALID SQL"), /^Error: host-node sql: exec failed/);
+      assert.throws(() => db.get("SELECT * FROM missing_table"), /^Error: host-node sql: get failed/);
+    } finally {
+      db.close();
+    }
+    assert.throws(() => runtime.host.sql.open("dir-as-db"), /host-node sql: open failed for "dir-as-db"/);
+    const victim = runtime.host.sql.open("victim.db");
+    const originalClose = victim.close.bind(victim);
+    victim.close = () => {
+      throw new Error("close boom");
+    };
+    assert.doesNotThrow(() => runtime.closeAll());
+    assert.doesNotThrow(() => runtime.closeAll());
+    originalClose();
   });
 });

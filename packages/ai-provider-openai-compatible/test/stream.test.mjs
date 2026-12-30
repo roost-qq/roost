@@ -277,3 +277,92 @@ test("chatStream surfaces provider error bodies and redacts the API key", async 
     },
   );
 });
+
+test("SseParser handles empty feeds, colon-less data lines and split CRLF", () => {
+  const events = [];
+  const parser = new SseParser((data) => events.push(data));
+  parser.feed("");
+  parser.feed("data\r\ndata: value\r");
+  parser.feed("\n\r\n");
+  parser.feed("data: split\r");
+  parser.feed("\ndata: tail\r\r");
+  parser.end();
+  assert.deepEqual(events, ["\nvalue", "split\ntail"]);
+});
+
+test("chatStream reports redacted stream error objects and non-Error onDelta failures", async () => {
+  const errorStream = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => sseResponse(['data: {"error":{"message":"bad key sk-leaked12345"}}\n\n']),
+    }),
+  );
+  await assert.rejects(
+    () => errorStream.chatStream({ messages: [{ role: "user", content: "hi" }] }, () => {}),
+    (error) => {
+      assert.equal(error.code, "parse");
+      assert.equal(error.retryable, false);
+      assert.match(error.message, /stream error: bad key sk-\*\*\*/);
+      assert.equal(error.message.includes("sk-leaked12345"), false);
+      return true;
+    },
+  );
+  const ctl = controllableStream();
+  const failing = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => {
+        ctl.enqueue(sseData({ choices: [{ delta: { content: "A" } }] }));
+        return new Response(ctl.stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    }),
+  );
+  await assert.rejects(
+    () =>
+      failing.chatStream({ messages: [{ role: "user", content: "hi" }] }, () => {
+        throw "plain failure";
+      }),
+    (error) => {
+      assert.equal(error.code, "aborted");
+      assert.match(error.message, /onDelta callback failed: plain failure/);
+      return true;
+    },
+  );
+  assert.equal(ctl.state.canceled, true);
+});
+
+test("chatStream cancels the reader once [DONE] is received before the body ends", async () => {
+  const ctl = controllableStream();
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => {
+        ctl.enqueue(sseData({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }));
+        ctl.enqueue("data: [DONE]\n\n");
+        ctl.enqueue(sseData({ choices: [{ delta: { content: "late" } }] }));
+        return new Response(ctl.stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    }),
+  );
+  const deltas = [];
+  const response = await service.chatStream({ messages: [{ role: "user", content: "hi" }] }, (delta) => {
+    deltas.push(delta);
+  });
+  assert.deepEqual(deltas, ["ok"]);
+  assert.deepEqual(response, { content: "ok", finishReason: "stop" });
+  assert.equal(ctl.state.canceled, true);
+});
+
+test("chatStream parses a response without a body stream via response.text()", async () => {
+  const responseLike = {
+    ok: true,
+    status: 200,
+    body: null,
+    text: async () =>
+      `${sseData({ model: "m", choices: [{ delta: { content: "x" }, finish_reason: "stop" }] })}data: [DONE]\n\n`,
+  };
+  const service = createOpenAiCompatibleService(baseConfig({ fetchImpl: async () => responseLike }));
+  const deltas = [];
+  const response = await service.chatStream({ messages: [{ role: "user", content: "hi" }] }, (delta) => {
+    deltas.push(delta);
+  });
+  assert.deepEqual(deltas, ["x"]);
+  assert.deepEqual(response, { content: "x", finishReason: "stop", model: "m" });
+});

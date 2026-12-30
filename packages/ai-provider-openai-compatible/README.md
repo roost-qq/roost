@@ -51,17 +51,17 @@ related: [PKG-AI-PROVIDER-OPENAI-COMPATIBLE-EN]
 请求体为 `{ model, messages, stream, ...(temperature !== undefined && { temperature }), ...(maxTokens !== undefined && { max_tokens: maxTokens }), ...extra }`。`messages` 原样传递，仅做浅校验：必须为非空数组，每项含字符串 `role` 与 `content`。`extra` 位于最后，可补充或覆盖顶层字段。
 
 - 非流式 `chat(request)`：始终发送 `stream: false`。解析 `choices[0].message.content`（缺失或为 `null` 时视为空串），`finish_reason` 映射为 `finishReason`，`model` 原样返回，`usage.prompt_tokens` / `completion_tokens` / `total_tokens` 映射为 `promptTokens` / `completionTokens` / `totalTokens`（缺失字段不出现）。`choices` 缺失或非数组视为 `parse` 错误。
-- 流式 `chatStream(request, onDelta)`：始终发送 `stream: true`。使用 `TextDecoder` 增量解码并按 SSE 规则解析：事件以空行分隔，支持 `\r\n`、`\n`、`\r` 行尾、跨网络分块、多行 `data:`、注释行 `:`、`event:`/`id:`/`retry:` 忽略、BOM 与 `data: [DONE]` 结束。每个 JSON 块取 `choices[0].delta.content`，仅当其为非空字符串时按顺序回调 `onDelta` 并累计到最终 `content`；空 `choices`、无 `content` 或 `content: null` 均容错忽略。`finish_reason`、`model` 与末包 `usage` 纳入最终响应；服务端未发送 `[DONE]` 但流正常结束时按已完成处理。`onDelta` 抛出异常时中止并取消流，以 `code: "aborted"` 的可读错误向上传播。
+- 流式 `chatStream(request, onDelta)`：始终发送 `stream: true`。使用 `TextDecoder` 增量解码并按 SSE 规则解析：事件以空行分隔，支持 `\r\n`、`\n`、`\r` 行尾、跨网络分块、多行 `data:`、注释行 `:`、`event:`/`id:`/`retry:` 忽略、BOM 与 `data: [DONE]` 结束。每个 JSON 块取 `choices[0].delta.content`，仅当其为非空字符串时按顺序回调 `onDelta` 并累计到最终 `content`；空 `choices`、无 `content` 或 `content: null` 均容错忽略。`finish_reason`、`model` 与末包 `usage` 纳入最终响应；服务端未发送 `[DONE]` 但流正常结束时按已完成处理；收到 `[DONE]` 后立即取消读取器释放底层连接，不再读取后续数据。`onDelta` 抛出异常时中止并取消流，以 `code: "aborted"` 的可读错误向上传播。
 
 ## 超时、取消与重试
 
 - 非流式：每次尝试使用独立 `AbortController` 与定时器，超时覆盖请求发送与响应体读取全过程；超时后抛出 `code: "timeout"`。
 - 流式：`timeoutMs` 为空闲超时，从发起请求起计时，每收到一块数据重置；超时后中止并抛出 `code: "timeout"`。
-- 调用方 `request.signal` 已中止或期间中止：立即中止请求并抛出 `code: "aborted"`，不重试。模块 `dispose()` 同样中止全部在途请求并拒绝后续调用。
+- 调用方 `request.signal` 已中止或期间中止：立即中止请求并抛出 `code: "aborted"`，不重试。模块 `dispose()` 同样中止全部在途请求并拒绝后续调用；若在重试等待期间卸载模块，等待结束后不再发起下一次尝试，直接抛出 `code: "aborted"`。
 - 重试范围：非流式整次尝试；流式仅限尚未收到成功响应头、尚未开始消费响应体之前的建连、超时与可重试 HTTP 状态失败。一旦收到成功响应并开始消费流（无论是否已经触发 `onDelta`），后续解析或网络错误均不重试。
 - 可重试：网络错误（`fetch` 抛错，如 `TypeError`）、超时、HTTP `408`、`409`、`425`、`429` 与 `5xx`。
 - 不重试：`400`、`401`、`403`、`404`、`422` 等其他 4xx、配置错误、解析错误、`onDelta` 回调错误、调用方中止与模块卸载中止。
-- 等待时间：响应头 `Retry-After`（秒数或 HTTP 日期）存在且可解析时优先采用，并按 `retryMaxDelayMs` 截断；否则采用 `min(retryMaxDelayMs, retryBaseDelayMs * 2^attempt)`。等待经 `sleepImpl` 执行。
+- 等待时间：响应头 `Retry-After`（秒数或符合 RFC 9110 形态的 HTTP 日期，非法值按缺失处理）存在且可解析时优先采用，并按 `retryMaxDelayMs` 截断；否则采用 `min(retryMaxDelayMs, retryBaseDelayMs * 2^attempt)`。等待经 `sleepImpl` 执行。
 - 重试耗尽或遇到不可重试错误时抛出最后一次的可读错误；重试耗尽的消息附带 `(after N attempts)`，错误对象带 `attempts` 字段。
 
 ## 错误分类

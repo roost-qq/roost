@@ -239,6 +239,20 @@ export function createSessionService(
     if (closed) throw new Error("session-builtin: service is closed");
   };
 
+  const enqueue = <T>(job: { scopeId: string; task: () => T }): Promise<T> => {
+    const previous = queues.get(job.scopeId) ?? Promise.resolve();
+    const run = previous.then(job.task, job.task);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    queues.set(job.scopeId, tail);
+    void tail.then(() => {
+      if (queues.get(job.scopeId) === tail) queues.delete(job.scopeId);
+    });
+    return run;
+  };
+
   const appendNow = (scopeId: string, inputs: SessionAppendInput[]): SessionEntry[] => {
     if (closed) throw new Error("session-builtin: service is closed");
     const now = host.now();
@@ -278,24 +292,14 @@ export function createSessionService(
       validateScopeId(scopeId);
       const inputs = Array.isArray(input) ? input : [input];
       if (inputs.length === 0) return [];
-      const previous = queues.get(scopeId) ?? Promise.resolve();
-      const run = previous.then(
-        () => appendNow(scopeId, inputs),
-        () => appendNow(scopeId, inputs),
-      );
-      const tail = run.then(
-        () => undefined,
-        () => undefined,
-      );
-      queues.set(scopeId, tail);
-      void tail.then(() => {
-        if (queues.get(scopeId) === tail) queues.delete(scopeId);
-      });
-      return run;
+      return enqueue({ scopeId, task: () => appendNow(scopeId, inputs) });
     },
     async history(scopeId, historyOptions: SessionHistoryOptions = {}) {
       ensureOpen();
       validateScopeId(scopeId);
+      const pending = queues.get(scopeId);
+      if (pending) await pending;
+      ensureOpen();
       try {
         return loadHistory(db, scopeId, historyOptions, options.window);
       } catch (error) {
@@ -305,13 +309,21 @@ export function createSessionService(
     async reset(scopeId) {
       ensureOpen();
       validateScopeId(scopeId);
-      try {
-        runReset(db, scopeId, host.now());
-      } catch (error) {
-        fail("reset", error);
-      }
+      await enqueue({
+        scopeId,
+        task: () => {
+          if (closed) throw new Error("session-builtin: service is closed");
+          try {
+            runReset(db, scopeId, host.now());
+          } catch (error) {
+            fail("reset", error);
+          }
+        },
+      });
     },
     async scopes() {
+      ensureOpen();
+      await Promise.all([...queues.values()]);
       ensureOpen();
       try {
         const rows = db.all<{ scope_id: string }>("SELECT scope_id FROM sessions ORDER BY scope_id ASC");
@@ -323,6 +335,9 @@ export function createSessionService(
     async stats(scopeId) {
       ensureOpen();
       validateScopeId(scopeId);
+      const pending = queues.get(scopeId);
+      if (pending) await pending;
+      ensureOpen();
       try {
         return loadStats(db, scopeId);
       } catch (error) {
