@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-ADAPTER-QQ-002
+module: adapter-qq-official
+title: 群 @ 消息回显
+given:
+  platform: qq-official
+  sessionType: group
+  appId: test-app
+  modules:
+    - echo
+when:
+  - event: message
+    type: groupAt
+    id: m2
+    content: "hello group"
+    sender: u2
+    groupId: g2
+expect:
+  replies:
+    - segments:
+        - type: text
+          text: "hello group"
+      channel:
+        id: g2
+        type: group
+      sender:
+        id: bot
+        role: owner
+  silent: false

@@ -111,6 +111,39 @@ test("runScenario rejects unknown modules, events and message types", async () =
   );
 });
 
+test("runScenario applies given.sendError once, always and rejects invalid values", async () => {
+  const base = {
+    id: "SC-SENDERR-001",
+    given: { appId: "test-app", modules: ["echo"], sendError: "once" },
+    when: [
+      { event: "message", type: "c2c", id: "m1", content: "first", sender: "u1", channel: "g1" },
+      { event: "message", type: "c2c", id: "m2", content: "second", sender: "u1", channel: "g1" },
+    ],
+    expect: {
+      replies: [{ segments: [{ type: "text", text: "second" }], channel: "g1" }],
+    },
+  };
+
+  const once = await runScenario(base);
+  assert.equal(once.ok, true);
+  assert.equal(once.actual.length, 1);
+  assert.equal(once.actual[0].segments[0].text, "second");
+
+  const always = await runScenario({
+    ...base,
+    id: "SC-SENDERR-002",
+    given: { ...base.given, sendError: "always" },
+    expect: { silent: true },
+  });
+  assert.equal(always.ok, true);
+  assert.equal(always.actual.length, 0);
+
+  await assert.rejects(
+    () => runScenario({ ...base, id: "SC-SENDERR-003", given: { ...base.given, sendError: "sometimes" } }),
+    /given\.sendError must be "once" or "always"/,
+  );
+});
+
 test("diffReplies reports extra replies and missing top-level replies", () => {
   const extra = diffReplies([], [makeMessage()]);
   assert.equal(extra.length, 1);

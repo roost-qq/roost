@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-ADAPTER-QQ-007
+module: adapter-qq-official
+title: 私聊与群 @ 交替的会话路由交互
+given:
+  platform: qq-official
+  sessionType: mixed
+  appId: test-app
+  modules:
+    - echo
+when:
+  - event: message
+    type: c2c
+    id: m1
+    content: "p1"
+    sender: u1
+    channel: c1
+  - event: message
+    type: groupAt
+    id: m2
+    content: "g1"
+    sender: u2
+    groupId: g2
+expect:
+  replies:
+    - segments:
+        - type: text
+          text: "p1"
+      channel:
+        id: c1
+        type: private
+    - segments:
+        - type: text
+          text: "g1"
+      channel:
+        id: g2
+        type: group
+  silent: false
