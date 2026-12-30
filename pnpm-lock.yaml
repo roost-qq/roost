@@ -190,6 +190,9 @@ importers:
       '@roost/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@roost/pack':
+        specifier: workspace:*
+        version: link:../pack
       '@roost/test-kit':
         specifier: workspace:*
         version: link:../test-kit
@@ -199,6 +202,15 @@ importers:
   packages/host-node: {}
 
   packages/kernel: {}
+
+  packages/pack:
+    dependencies:
+      '@roost/depot':
+        specifier: workspace:*
+        version: link:../depot
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
 
   packages/sdk: {}
 
