@@ -4,6 +4,7 @@
  */
 import type { ChatResponse } from "@roost/sdk";
 import type { ResolvedOpenAiCompatibleConfig } from "./config.js";
+import { cancelSleep } from "./config.js";
 import { ERROR_PREFIX, OpenAiCompatibleError, redactText, sanitizeCause, truncateSummary } from "./errors.js";
 import type { PreparedRequest } from "./request.js";
 import { parseChatResponse } from "./response.js";
@@ -145,9 +146,10 @@ async function sleepWithAbort(
   callerSignal: AbortSignal | undefined,
 ): Promise<void> {
   const handle = createAbortHandle(runtime, callerSignal);
+  let sleepPromise: Promise<void> | undefined;
   try {
     if (handle.controller.signal.aborted) throw new AbortSentinel(handle.getKind() ?? "caller");
-    const sleep = Promise.resolve().then(() => runtime.config.sleepImpl(delayMs));
+    const sleep = Promise.resolve().then(() => (sleepPromise = runtime.config.sleepImpl(delayMs)));
     sleep.catch(() => {});
     await raceWithAbort(sleep, handle.controller.signal, handle.getKind);
   } catch (error) {
@@ -155,6 +157,9 @@ async function sleepWithAbort(
     throw error;
   } finally {
     handle.cleanup();
+    // Abort wins the race: clear the underlying backoff timer synchronously so
+    // no pending timeout keeps the process alive after cancellation.
+    cancelSleep(sleepPromise);
   }
 }
 

@@ -90,8 +90,14 @@ function attachRollbackErrors(error: unknown, errors: unknown[]): void {
   }
 }
 
+const REGISTRATION_BLOCKING_STATES: ReadonlySet<FiberState> = new Set(["UNLOADING", "DISPOSED"]);
+
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   return typeof value === "object" && value !== null && typeof (value as { then?: unknown }).then === "function";
+}
+
+function disposedBeforeReadyError(fiber: FiberImpl): Error {
+  return new Error(`kernel: fiber "${fiber.name}" disposed before ready`);
 }
 
 export class Kernel implements Context {
@@ -114,14 +120,16 @@ export class Kernel implements Context {
   }
 
   provide<T>(name: string, value: T): Disposer {
-    if (this.disposed) throw new Error(`kernel: context disposed, cannot provide "${name}"`);
+    this.assertRegistrationAllowed(`provide "${name}"`);
     if (this.services.has(name)) throw new Error(`kernel: service "${name}" already provided`);
     this.services.set(name, value);
-    this.activatePending();
     const disposer: Disposer = () => {
       if (this.services.get(name) === value) this.services.delete(name);
     };
+    // Track the cleanup BEFORE activating pending dependents: if activation
+    // fails, the caller's rollback path must still remove this service.
     this.track(disposer);
+    this.activatePending();
     return disposer;
   }
 
@@ -134,7 +142,7 @@ export class Kernel implements Context {
   }
 
   on(event: string, handler: Listener): Disposer {
-    if (this.disposed) throw new Error(`kernel: context disposed, cannot listen to "${event}"`);
+    this.assertRegistrationAllowed(`listen to "${event}"`);
     let set = this.listeners.get(event);
     if (!set) {
       set = new Set();
@@ -155,7 +163,7 @@ export class Kernel implements Context {
   }
 
   effect(setup: () => Disposer | void): Disposer {
-    if (this.disposed) throw new Error("kernel: context disposed, cannot register effect");
+    this.assertRegistrationAllowed("register effect");
     const cleanup = setup();
     if (typeof cleanup === "function") this.track(cleanup);
     return () => {
@@ -164,7 +172,7 @@ export class Kernel implements Context {
   }
 
   plugin<C>(mod: ModuleDefinition<C>, config?: C): Fiber {
-    if (this.disposed) throw new Error("kernel: context disposed, cannot load plugin");
+    this.assertRegistrationAllowed(`load plugin "${mod.name}"`);
     const deferred = createReadyDeferred();
     const fiber: FiberImpl = {
       id: this.nextFiberId++,
@@ -196,10 +204,22 @@ export class Kernel implements Context {
 
   private readonly pendingFibers = new Map<FiberImpl, ModuleDefinition>();
 
+  private assertRegistrationAllowed(what: string): void {
+    if (this.disposed) throw new Error(`kernel: context disposed, cannot ${what}`);
+    const fiber = this.parent?.fiber;
+    if (fiber === undefined) return;
+    if (REGISTRATION_BLOCKING_STATES.has(fiber.state)) {
+      throw new Error(`kernel: fiber "${fiber.name}" is ${fiber.state.toLowerCase()}, cannot ${what}`);
+    }
+  }
+
   private activatePending(): void {
     let firstError: unknown;
     let hasError = false;
     for (const [fiber, mod] of [...this.pendingFibers]) {
+      // A nested activation during this loop may have already started this
+      // fiber; never start the same waiting module twice.
+      if (!this.pendingFibers.has(fiber)) continue;
       const missing = (mod.inject ?? []).filter((name) => !this.services.has(name));
       if (missing.length !== 0) continue;
       this.pendingFibers.delete(fiber);
@@ -261,7 +281,9 @@ export class Kernel implements Context {
       fiber.resolveReady();
       return;
     }
-    // Disposed while the async apply was still pending: release late cleanup.
+    // Disposed while the async apply was still pending: release the late
+    // cleanup, then settle `ready` with a predictable rejection so callers
+    // never observe a successful activation after disposal.
     if (typeof cleanup === "function") {
       try {
         await (cleanup as Disposer)();
@@ -269,7 +291,7 @@ export class Kernel implements Context {
         /* late cleanup errors are ignored; the fiber is already disposed */
       }
     }
-    fiber.resolveReady();
+    fiber.rejectReady(disposedBeforeReadyError(fiber));
   }
 
   private async failFiber(fiber: FiberImpl, error: unknown): Promise<void> {
@@ -330,9 +352,13 @@ export class Kernel implements Context {
 
   private async disposeFiber(fiber: FiberImpl): Promise<void> {
     if (fiber.state === "DISPOSED" || fiber.state === "UNLOADING") return;
+    const wasUnsettled = fiber.state === "PENDING" || fiber.state === "LOADING";
     fiber.state = "UNLOADING";
     fiber.pending = false;
     this.pendingFibers.delete(fiber);
+    // Settle `ready` right away so disposing a fiber that is still waiting for
+    // dependencies (or whose async apply has not settled) can never hang.
+    if (wasUnsettled) fiber.rejectReady(disposedBeforeReadyError(fiber));
     for (const child of [...fiber.children]) await child.owner.disposeFiber(child);
     fiber.children.clear();
     const list = fiber.disposers.splice(0).reverse();

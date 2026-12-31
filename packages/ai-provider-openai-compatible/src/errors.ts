@@ -54,12 +54,45 @@ export function redactText(text: string, secrets: readonly string[]): string {
   out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer ***");
   out = out.replace(/\bBasic\s+[A-Za-z0-9._~+/=-]+/gi, "Basic ***");
   out = out.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-***");
+  // Structured responses first: quoted credential keys with quoted values must
+  // keep their JSON shape while the whole value is masked.
+  out = out.replace(QUOTED_JSON_CREDENTIAL_PATTERN, "$1$2$1$3$4***$4");
+  // Cookie-style fields: every continuation field after `cookie=` is
+  // credential-bearing, so mask the entire remaining value on the line.
+  out = out.replace(COOKIE_VALUE_PATTERN, "$1$2***");
   out = out.replace(CREDENTIAL_KEY_VALUE_PATTERN, "$1$2***");
   return out;
 }
 
-const CREDENTIAL_KEY_VALUE_PATTERN =
-  /\b(api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|key|authorization|proxy-authorization|cookie)(\s*[=:]\s*)("[^"]*"|'[^']*'|(?:Bearer|Basic)\s+[^\s&;,}"']+|[^\s&;,}"']+)/gi;
+const CREDENTIAL_KEY_NAMES =
+  "api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|key|authorization|proxy-authorization|cookie";
+
+const QUOTED_JSON_CREDENTIAL_PATTERN = new RegExp(
+  `(["'])(${CREDENTIAL_KEY_NAMES})\\1(\\s*:\\s*)(["'])(?:\\\\.|(?!\\4).)*?\\4`,
+  "gi",
+);
+
+const COOKIE_VALUE_PATTERN = new RegExp(`(\\bcookie)(\\s*[=:]\\s*)([^\\r\\n]*)`, "gi");
+
+const CREDENTIAL_KEY_VALUE_PATTERN = new RegExp(
+  `\\b(${CREDENTIAL_KEY_NAMES})(\\s*[=:]\\s*)("[^"]*"|'[^']*'|(?:Bearer|Basic)\\s+[^\\s&;,}"']+|[^\\s&;,}"']+)`,
+  "gi",
+);
+
+/** Error names that may pass through sanitization verbatim; anything else becomes `Error`. */
+const KNOWN_ERROR_NAMES = new Set([
+  "Error",
+  "TypeError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "EvalError",
+  "URIError",
+  "AggregateError",
+  "DOMException",
+  "AbortError",
+  "OpenAiCompatibleError",
+]);
 
 const MAX_CAUSE_DEPTH = 5;
 
@@ -81,14 +114,21 @@ export function sanitizeCause(cause: unknown, summarize: (text: string) => strin
   if (!(cause instanceof Error)) return new Error(summarize(causeText(cause)));
   const nested = sanitizeCause((cause as { cause?: unknown }).cause, summarize, depth + 1);
   const copy = new Error(summarize(cause.message), nested === undefined ? undefined : { cause: nested });
-  copy.name = cause.name;
+  copy.name = KNOWN_ERROR_NAMES.has(cause.name) ? cause.name : "Error";
   return copy;
 }
+
+/** Matches a full UTF-16 surrogate pair (high followed by low). */
+const SURROGATE_PAIR_PATTERN = /[\uD800-\uDBFF][\uDC00-\uDFFF]/;
 
 /** Bound text to `limit` characters, adding an ellipsis when truncated. */
 export function truncateSummary(text: string, limit: number = SUMMARY_LIMIT): string {
   if (text.length <= limit) return text;
-  return `${text.slice(0, Math.max(0, limit - 3))}...`;
+  const cut = Math.max(0, limit - 3);
+  if (cut === 0) return "...";
+  // Back off one code unit when the cut would split a surrogate pair.
+  if (SURROGATE_PAIR_PATTERN.test(text.slice(cut - 1, cut + 1))) return `${text.slice(0, cut - 1)}...`;
+  return `${text.slice(0, cut)}...`;
 }
 
 function nonEmptyString(value: unknown): string {
