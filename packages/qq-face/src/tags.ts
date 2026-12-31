@@ -20,7 +20,15 @@ export const QQ_FACE_TYPES_STICKER: readonly number[] = [4, 6];
 const EXT_MAX_LENGTH = 512;
 const EXT_NAME_MAX = 12;
 const SYSTEM_EXT_NAME_RE = /^[\u4e00-\u9fa5A-Za-z0-9+/!！·_-]+$/;
-const CONTROL_OR_ANGLE_RE = /[<>\u0000-\u001f]/;
+/**
+ * Chars that would break or forge canonical face markup: angle/bracket
+ * separators (`<`, `>`, `[`, `]`, `【`, `】`), C0/C1 controls, Unicode
+ * line/paragraph separators, bidi direction controls and zero-width/
+ * invisible formatting characters. A sticker name containing any of these is
+ * rejected so rendering can never leave residue like `]`-suffixes or nest a
+ * `【表情: ...】` mark inside a sticker label.
+ */
+const CONTROL_OR_ANGLE_RE = /[<>[\]【】\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\uFEFF]/;
 
 /** Strict base64 -> UTF-8 decode; returns undefined on any malformed input. */
 function decodeBase64Utf8(input: { ext: string }): string | undefined {
@@ -74,12 +82,18 @@ export function systemFaceNameFromExt(input: { ext: string }): string | undefine
   return text !== undefined && SYSTEM_EXT_NAME_RE.test(text) ? text : undefined;
 }
 
-/** Sticker display name from `ext` (control chars/angle brackets rejected). */
+/**
+ * Sticker display name from `ext` (markup-reserved separators and control/
+ * invisible chars rejected — shares the safe-charset policy with system face
+ * names). Invalid names return undefined so callers degrade to the bare
+ * `[表情包]` mark; the raw payload is never echoed back.
+ */
 export function stickerFaceNameFromExt(input: { ext: string }): string | undefined {
   const text = decodeExtText({ ext: input.ext });
-  if (text === undefined || CONTROL_OR_ANGLE_RE.test(text)) return undefined;
+  if (text === undefined) return undefined;
   const stripped = text.replace(/^\[/, "").replace(/\]$/, "").trim();
-  return stripped.length > 0 ? stripped : undefined;
+  if (stripped.length === 0 || CONTROL_OR_ANGLE_RE.test(stripped)) return undefined;
+  return stripped;
 }
 
 function numericFaceType(faceType: unknown): number | undefined {

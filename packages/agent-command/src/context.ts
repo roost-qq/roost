@@ -82,18 +82,31 @@ export function buildChatMessages(
   return messages;
 }
 
-/** Per-field length cap for source context fields (untrusted platform data). */
+/** Per-field length cap for source context fields (untrusted platform data), in Unicode code points. */
 export const SOURCE_FIELD_MAX = 64;
-const SOURCE_CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/g;
+/**
+ * Field sanitization removes C0/C1 controls, Unicode line/paragraph
+ * separators (U+2028/U+2029), bidi direction controls, zero-width/invisible
+ * formatting characters and lone UTF-16 surrogates, so a field can never
+ * break the single-line source block, smuggle direction overrides or carry
+ * unpaired surrogate code units.
+ */
+const SOURCE_CONTROL_CHARS_RE =
+  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\uFEFF]/g;
+const SOURCE_LONE_SURROGATE_RE = /([\uD800-\uDBFF][\uDC00-\uDFFF])|[\uD800-\uDFFF]/g;
 const SOURCE_TOKEN_RE =
   /\{(platform|channelType|channelId|senderId|senderRole|botId|messageId|modality|inputKind)\}/g;
 
-/** Strip control chars/newlines, trim and cap a source field; never throws. */
+/** Strip invisible/control chars, trim and cap a source field; never throws. */
 export function sanitizeSourceField(input: { value: unknown; maxLen?: number }): string {
   if (typeof input.value !== "string") return "";
-  const cleaned = input.value.replace(SOURCE_CONTROL_CHARS_RE, "").trim();
+  const cleaned = input.value
+    .replace(SOURCE_LONE_SURROGATE_RE, (whole: string, pair?: string) => pair ?? "")
+    .replace(SOURCE_CONTROL_CHARS_RE, "")
+    .trim();
   const maxLen = input.maxLen ?? SOURCE_FIELD_MAX;
-  return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
+  if (cleaned.length <= maxLen) return cleaned;
+  return [...cleaned].slice(0, maxLen).join("");
 }
 
 function reservedSourceField(input: { raw: string; fallback: string }): string {
@@ -123,8 +136,9 @@ function sourceFieldsOf(message: Message): Record<string, string> {
  * Render the platform-neutral current-message source context from the
  * configured single-line template. Unknown tokens stay literal; missing
  * fields render empty (modality/inputKind default to "text"); every field is
- * control-char-stripped and length-capped so the block can never be broken
- * out of or grown unbounded.
+ * sanitized (C0/C1 controls, line/paragraph separators, bidi and zero-width
+ * characters and lone surrogates stripped) and code-point-capped so the block
+ * can never be broken out of or grown unbounded.
  */
 export function buildSourceContext(input: { message: Message; template: string }): string {
   const fields = sourceFieldsOf(input.message);

@@ -5,6 +5,7 @@
 export {
   FACE_MARK_NAME_MAX,
   createTextFaceCodec,
+  isCleanupOnlyText,
   parseFaceMarks,
   renderFaceSegmentText,
   renderStickerFaceMark,

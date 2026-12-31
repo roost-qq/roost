@@ -202,6 +202,9 @@ importers:
       '@roost/agent-core':
         specifier: workspace:*
         version: link:../agent-core
+      '@roost/face-markup':
+        specifier: workspace:*
+        version: link:../face-markup
       '@roost/kernel':
         specifier: workspace:*
         version: link:../kernel

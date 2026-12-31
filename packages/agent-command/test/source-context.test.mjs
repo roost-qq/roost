@@ -33,6 +33,27 @@ test("sanitizeSourceField strips control chars, newlines and caps length", () =>
   assert.equal(sanitizeSourceField({ value: undefined }), "");
 });
 
+test("sanitizeSourceField strips line/paragraph separators, bidi and zero-width chars safely", () => {
+  // U+2028/U+2029 line separators, bidi overrides/isolates, zero-width and C1.
+  assert.equal(sanitizeSourceField({ value: "a\u2028b\u2029c" }), "abc");
+  assert.equal(sanitizeSourceField({ value: "a\u202Eb" }), "ab");
+  assert.equal(sanitizeSourceField({ value: "a\u2066b\u2069c" }), "abc");
+  assert.equal(sanitizeSourceField({ value: "a\u200Bb\u200Dc\uFEFFd" }), "abcd");
+  assert.equal(sanitizeSourceField({ value: "a\u0085b\u009Fc" }), "abc");
+  // Lone surrogates are dropped; valid pairs survive sanitization untouched.
+  const pair = "\ud83d\ude00"; // grinning face
+  assert.equal(sanitizeSourceField({ value: "x\uDC00" + pair + "y" }), "x" + pair + "y");
+  // 63 ordinary chars + an emoji: code-point truncation keeps 64 code points
+  // and never splits the surrogate pair (the old code-unit slice leaked one).
+  const long = "x".repeat(63) + pair;
+  assert.equal(sanitizeSourceField({ value: long }), long);
+  assert.equal([...sanitizeSourceField({ value: long })].length, 64);
+  const longer = "x".repeat(64) + pair + "y";
+  const capped = sanitizeSourceField({ value: longer });
+  assert.equal([...capped].length, 64);
+  assert.equal(/[\uD800-\uDBFF]$/.test(capped), false);
+});
+
 test("buildSourceContext substitutes platform-neutral fields and keeps unknown tokens literal", () => {
   const message = textMessage("hi", {
     platform: "qq-official",
@@ -193,6 +214,49 @@ test("systemPrompt override fully replaces the prompt with no hidden additions",
     assert.equal(defaultEnv.ai.calls[0].request.messages[0].content, DEFAULT_SYSTEM_PROMPT);
   } finally {
     await defaultEnv.ctx.dispose();
+  }
+});
+
+test("empty or blank systemPrompt only omits the persona message; sourceContext stays independent", async () => {
+  for (const systemPrompt of ["", "   "]) {
+    const env = createAgentEnv({ aiHandler: () => "reply", config: { systemPrompt } });
+    try {
+      env.emit(textMessage("hello", { sender: { id: "u1" } }));
+      await env.settle();
+      const messages = env.ai.calls[0].request.messages;
+      // Exactly one system message remains: the [context] source block.
+      assert.equal(messages.filter((m) => m.role === "system").length, 1, JSON.stringify(systemPrompt));
+      assert.ok(messages.find((m) => m.role === "system").content.startsWith("[context]"));
+      assert.equal(messages.at(-1).role, "user");
+    } finally {
+      await env.ctx.dispose();
+    }
+  }
+  // Persona prompt and source context are independently switchable.
+  const offEnv = createAgentEnv({
+    aiHandler: () => "reply",
+    config: { systemPrompt: "", sourceContext: { enabled: false } },
+  });
+  try {
+    offEnv.emit(textMessage("hello", { sender: { id: "u1" } }));
+    await offEnv.settle();
+    assert.equal(offEnv.ai.calls[0].request.messages.some((m) => m.role === "system"), false);
+    assert.equal(lastUserPrompt(offEnv.ai).content, "hello");
+  } finally {
+    await offEnv.ctx.dispose();
+  }
+  // A custom persona prompt with sourceContext disabled has exactly one system message.
+  const customEnv = createAgentEnv({
+    aiHandler: () => "reply",
+    config: { systemPrompt: "自定义人设", sourceContext: { enabled: false } },
+  });
+  try {
+    customEnv.emit(textMessage("hello", { sender: { id: "u1" } }));
+    await customEnv.settle();
+    const messages = customEnv.ai.calls[0].request.messages;
+    assert.deepEqual(messages.filter((m) => m.role === "system"), [{ role: "system", content: "自定义人设" }]);
+  } finally {
+    await customEnv.ctx.dispose();
   }
 });
 

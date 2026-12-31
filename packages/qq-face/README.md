@@ -23,7 +23,7 @@ related: [PKG-QQ-FACE-EN, PKG-QQ-MEDIA, R-004]
 
 ## 入站语义
 
-- `<faceType=1,faceId="…",ext="…">` 归一化为 `kind:"system"`：`ext`（base64 JSON `{"text":名称}`，≤512 字符、严格字符集 ≤12 字）为权威名称，缺失时按 `faceId` 查表，仍未知安全占位 `【表情】`；`faceType=4/6` 为 `kind:"sticker"`，仅从 `ext` 取名（`[表情包: 名称]`/`[表情包]`），绝不查小黄脸表；未知/畸形 `faceType` 为 `kind:"unknown"`（`[表情]`）。`ext` 非法/超长/含控制字符或尖括号时拒绝取名且不回显原始串。
+- `<faceType=1,faceId="…",ext="…">` 归一化为 `kind:"system"`：`ext`（base64 JSON `{"text":名称}`，≤512 字符、严格字符集 ≤12 字）为权威名称，缺失时按 `faceId` 查表，仍未知安全占位 `【表情】`；`faceType=4/6` 为 `kind:"sticker"`，仅从 `ext` 取名（`[表情包: 名称]`/`[表情包]`），绝不查小黄脸表；未知/畸形 `faceType` 为 `kind:"unknown"`（`[表情]`）。`ext` 非法/超长/含控制字符、尖括号/方括号/`【】` 等标记保留分隔符、行/段分隔符、双向文本控制符或零宽/不可见字符时拒绝取名（系统表情与表情包名统一安全字符集策略），降级为安全占位（`【表情】`/`[表情包]`）且不回显原始串。
 - `parseContentSegments`/`replaceFaceMarkers` 解析原始 `<faceType=...>` 标签（支持单/双引号、引号内逗号、转义引号与任意属性顺序）；未闭合或畸形标签在入站保留为文本，在出站被清洗。
 
 ## 出站语义（不再编码 `0x14`）

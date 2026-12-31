@@ -164,14 +164,16 @@ const FAILED_TURN_CASES = [
     seqs: [1, 2],
   },
   {
-    name: "six-chunk passive-limit rejection",
+    // Chunks 1-5 consume the shared 5-reply passive quota; chunk 6 is sent
+    // proactively (no msg_id) so the official 5-per-msg_id limit is never exceeded.
+    name: "six-chunk passive-limit degradation",
     ai: "abcdefghijkl",
     maxTextLen: 2,
     failAt: 6,
     expectedCalls: 6,
     deliveredChunks: 5,
     totalChunks: 6,
-    seqs: [1, 2, 3, 4, 5, 6],
+    seqs: [1, 2, 3, 4, 5, undefined],
   },
 ];
 
@@ -188,7 +190,9 @@ test("failed chunk delivery through the QQ adapter records status and leaves his
       const messageCalls = flow.messageCalls();
       assert.equal(messageCalls.length, scenario.expectedCalls, scenario.name);
       assert.deepEqual(messageCalls.map((call) => call.body.msg_seq), scenario.seqs, scenario.name);
-      for (const call of messageCalls) assert.equal(call.body.msg_id, "in-fail", scenario.name);
+      for (const call of messageCalls) {
+        assert.equal(call.body.msg_id, call.body.msg_seq === undefined ? undefined : "in-fail", scenario.name);
+      }
       assert.deepEqual(await flow.session.service.history(flow.ctx.get(AGENT_SERVICE).resolveScope({
         platform: "qq-official",
         botId: "app1",
@@ -204,6 +208,64 @@ test("failed chunk delivery through the QQ adapter records status and leaves his
     } finally {
       await flow.ctx.dispose();
     }
+  }
+});
+
+test("a 9,015-char explicit group reply sends five passive chunks within the official limit", async () => {
+  const flow = await createFlow({ aiHandler: () => "a".repeat(9015), config: { output: { maxTextLen: 2000 } } });
+  try {
+    flow.emitGroup("in-long", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    // 9,015 chars at the 2,000-char capability bound split into exactly five
+    // explicit chunks: every request carries the same msg_id with msg_seq 1..5
+    // (the old behavior produced requests beyond the 5-per-msg_id limit).
+    assert.equal(messageCalls.length, 5);
+    assert.deepEqual(messageCalls.map((call) => call.body.msg_seq), [1, 2, 3, 4, 5]);
+    for (const call of messageCalls) {
+      assert.equal(call.body.msg_id, "in-long");
+      assert.ok(call.body.content.length <= 2000);
+      assert.equal(call.body.content.includes("\u0014"), false);
+    }
+    assert.equal(messageCalls[0].body.content.length, 2000);
+    assert.equal(messageCalls.at(-1).body.content.length, 1015);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("delivery skips chunks that consist only of removable markup instead of failing the batch", async () => {
+  // "abcde[face:1]fghij" at maxTextLen 5 splits into ["abcde", "[face:1]", "fghij"]:
+  // the legacy-placeholder chunk would sanitize to empty and previously aborted
+  // the remaining chunks (lost body); it is now skipped.
+  const flow = await createFlow({ aiHandler: () => "abcde[face:1]fghij", config: { output: { maxTextLen: 5 } } });
+  try {
+    flow.emitGroup("in-skip", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.deepEqual(messageCalls.map((call) => call.body.content), ["abcde", "fghij"]);
+    assert.equal(messageCalls.every((call) => !JSON.stringify(call.body).includes("[face")), true);
+    assert.deepEqual(messageCalls.map((call) => call.body.msg_seq), [1, 2]);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("delivery leaves no half legacy placeholder residue at chunk boundaries", async () => {
+  // 1,998 chars + "[face:1]tail" at the 2,000 bound: the splitter must place the
+  // boundary before the placeholder so no "[f" / "ace:1]tail" residue leaks.
+  const flow = await createFlow({ aiHandler: () => `${"a".repeat(1998)}[face:1]tail`, config: { output: { maxTextLen: 2000 } } });
+  try {
+    flow.emitGroup("in-residue", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.deepEqual(messageCalls.map((call) => call.body.content), [`${"a".repeat(1998)}`, "tail"]);
+    const serialized = messageCalls.map((call) => call.body.content).join("|");
+    assert.equal(serialized.includes("[f"), false);
+    assert.equal(serialized.includes("ace:1"), false);
+    assert.deepEqual(messageCalls.map((call) => call.body.msg_seq), [1, 2]);
+  } finally {
+    await flow.ctx.dispose();
   }
 });
 

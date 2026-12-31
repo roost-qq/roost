@@ -115,8 +115,10 @@ export const DEFAULT_ERROR_REPLY = "抱歉，模型调用失败，请稍后再�
  * Default platform-neutral current-message source context. Single line;
  * supported tokens: {platform} {channelType} {channelId} {senderId}
  * {senderRole} {botId} {messageId} {modality} {inputKind}; every field is
- * control-char-stripped and length-capped before substitution, and
- * modality/inputKind default to "text" (reserved input surface, task §1.9).
+ * sanitized (C0/C1 controls, line/paragraph separators, bidi and zero-width
+ * characters, lone surrogates stripped) and code-point-capped before
+ * substitution, and modality/inputKind default to "text" (reserved input
+ * surface, task §1.9).
  */
 export const DEFAULT_SOURCE_CONTEXT_TEMPLATE =
   "[context] platform={platform} session={channelType}:{channelId} sender={senderId} bot={botId} modality={modality}";

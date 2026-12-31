@@ -45,9 +45,9 @@ translationOf: PKG-QQ-MEDIA
 - `buildQQPartPayload({ part, fileInfo?, msgId?, msgSeq? })`: text → `{content, msg_type:0}`; image → `{content:" ", msg_type:7, media:{file_info}}` (the official API requires a non-empty `content` placeholder for `msg_type=7`).
 - `createQQOutboundSender({ api, tracker?, faceImages?, uploader?, faceImagesEnabled?, markdownSafe?, maxTextLen?, maxParts? })`:
   1. Plans with `planFaceOutbound`; `markdownSafe`/disabled images/missing services use a single stripped text message.
-  2. Group automatic passive replies cap the part count by `tracker.availableAutoReplies`; 0 degrades to a proactive text without `msg_id`.
+  2. Group passive replies cap the part count by `tracker.availableAutoReplies` (automatic) or `tracker.availableReplies` (explicit `reply`); 0 degrades to a proactive text without `msg_id`.
   3. Resolves/uploads face images first (failures drop the face and log a redacted line), then merges text around dropped faces; fewer final parts than planned means no wasted quota.
-  4. Group explicit `reply` reserves per part via `reserveExplicitReply` (no automatic quota consumed, incrementing `msg_seq`); group automatic reserves per part via `reserveAutoReply` (5-reply quota, release on failure, commit on success; reservation race releases and degrades to one plain text).
+  4. Group explicit `reply` reserves per part via `reserveExplicitReply` (sharing the 5-replies/5-minutes quota and window with automatic replies; parts without a slot are sent proactively without `msg_id` and logged); group automatic reserves per part via `reserveAutoReply` (release on failure, commit on success; reservation race releases and degrades to one plain text).
   5. Sends in order: a text failure fails the send and releases remaining slots; an image send failure releases only that slot and continues with later parts; all-failed or zero parts rejects (no empty message).
   6. Returns the first successful part's message id; body text is never lost and there are no retry storms.
 

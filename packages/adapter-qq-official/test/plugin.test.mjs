@@ -148,6 +148,14 @@ test("qqOfficialModule routes group messages to the group endpoint", async () =>
   });
   await waitFor(() => fiber.state === "ACTIVE");
   const bot = ctx.get("adapter.qq-official@1");
+  // Record the inbound group message first so the explicit reply target is
+  // tracked (the tracker update happens synchronously on dispatch).
+  socketFactory.sockets[0].emitMessage({
+    op: 0,
+    s: 1,
+    t: "GROUP_AT_MESSAGE_CREATE",
+    d: { id: "in-9", content: "ping", timestamp: 1, group_openid: "group-9", author: { member_openid: "u-9" } },
+  });
   const result = await bot.send({
     id: "out-2",
     platform: "qq-official",

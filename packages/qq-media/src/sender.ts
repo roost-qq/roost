@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * QQ official ordered outbound sender: text + face-image parts in document
- * order, passive-reply quota/msg_seq via an injected tracker, and fail-closed
- * degradation (image resolve/upload/send failures strip the face mark and keep
- * the body text; no empty messages; no retry storms).
+ * order, shared passive-reply quota/msg_seq via an injected tracker (group
+ * automatic and explicit replies consume the same 5-per-msg_id/5-minute quota),
+ * and fail-closed degradation (image failures strip the mark and keep the body;
+ * quota exhaustion degrades to proactive sends; no empty messages, no retries).
  */
 import type { FaceCodec, Message } from "@roost/sdk";
 import { renderFaceSegmentText } from "@roost/face-markup";
@@ -30,8 +31,11 @@ export interface QQPassiveReservation {
 
 export interface QQReplyTrackerLike {
   availableAutoReplies?(input: { groupId: string }): number;
+  /** Shared passive slots left for one specific inbound message (auto + explicit). */
+  availableReplies?(input: { groupId: string; msgId: string }): number;
   reserveAutoReply(input: { groupId: string }): QQPassiveReservation | undefined;
-  reserveExplicitReply(input: { groupId: string; msgId: string }): QQPassiveReservation;
+  /** Returns undefined when untracked/expired/exhausted; callers degrade to proactive sends. */
+  reserveExplicitReply(input: { groupId: string; msgId: string }): QQPassiveReservation | undefined;
 }
 
 export interface QQMessageApiLike {
@@ -154,9 +158,10 @@ function reserveExplicitSingle(input: {
   groupId: string;
   msgId: string;
   tracker: QQReplyTrackerLike | undefined;
-}): { msgId: string; msgSeq?: number; reservation?: QQPassiveReservation } {
+}): { msgId?: string; msgSeq?: number; reservation?: QQPassiveReservation } {
   if (!input.tracker) return { msgId: input.msgId };
   const reservation = input.tracker.reserveExplicitReply({ groupId: input.groupId, msgId: input.msgId });
+  if (!reservation) return {};
   return { msgId: reservation.msgId, msgSeq: reservation.msgSeq, reservation };
 }
 
@@ -260,14 +265,22 @@ function isAutoGroup(input: {
 
 function allowedPartsFor(input: {
   autoGroup: boolean;
+  explicitGroup: boolean;
+  explicitMsgId: string | undefined;
   channel: Message["channel"];
   tracker: QQReplyTrackerLike | undefined;
   maxParts: number;
 }): number {
+  if (!input.tracker) return input.maxParts;
+  if (input.explicitGroup) {
+    // Explicit replies share the passive quota/window with automatic replies.
+    if (!input.tracker.availableReplies) return input.maxParts;
+    const available = input.tracker.availableReplies({ groupId: input.channel.id, msgId: input.explicitMsgId! });
+    return available <= 0 ? 0 : Math.min(input.maxParts, available);
+  }
   if (!input.autoGroup) return input.maxParts;
-  const tracker = input.tracker!;
-  if (!tracker.availableAutoReplies) return input.maxParts;
-  const available = tracker.availableAutoReplies({ groupId: input.channel.id });
+  if (!input.tracker.availableAutoReplies) return input.maxParts;
+  const available = input.tracker.availableAutoReplies({ groupId: input.channel.id });
   if (available <= 0) return 0;
   return Math.min(input.maxParts, available);
 }
@@ -376,7 +389,9 @@ function reserveExplicitParts(input: {
 }): QQPassiveReservation[] {
   const out: QQPassiveReservation[] = [];
   for (let index = 0; index < input.count; index += 1) {
-    out.push(input.tracker.reserveExplicitReply({ groupId: input.channelId, msgId: input.msgId }));
+    const slot = input.tracker.reserveExplicitReply({ groupId: input.channelId, msgId: input.msgId });
+    if (!slot) break;
+    out.push(slot);
   }
   return out;
 }
@@ -420,14 +435,15 @@ function reserveForFinalParts(input: {
   return { ok: false, reservations: [] };
 }
 
-function payloadForItem(input: { item: PreparedItem; explicitMsgId?: string }): QQMessagePayload {
+function payloadForItem(input: { item: PreparedItem; privateFallbackMsgId?: string }): QQMessagePayload {
   const fields: { part: QQOutboundPart; fileInfo?: string; msgId?: string; msgSeq?: number } = { part: input.item.part };
   if (input.item.fileInfo !== undefined) fields.fileInfo = input.item.fileInfo;
   if (input.item.reservation !== undefined) {
     fields.msgId = input.item.reservation.msgId;
     fields.msgSeq = input.item.reservation.msgSeq;
-  } else if (input.explicitMsgId !== undefined) {
-    fields.msgId = input.explicitMsgId;
+  } else if (input.privateFallbackMsgId !== undefined) {
+    // Private keeps the legacy msg_id passthrough; a group explicit reply without a slot is proactive.
+    fields.msgId = input.privateFallbackMsgId;
   }
   return buildQQPartPayload(fields);
 }
@@ -488,12 +504,13 @@ async function sendPrepared(input: {
   config: SenderConfig;
 }): Promise<{ id: string }> {
   const prepared = toPreparedItems({ finalParts: input.finalParts, reservations: input.reservations });
+  const privateFallbackMsgId = input.message.channel.type === "private" ? input.explicitMsgId : undefined;
   let firstId = "";
   let sentCount = 0;
   let lastError: unknown;
   for (let index = 0; index < prepared.length; index += 1) {
     const item = prepared[index]!;
-    const payload = payloadForItem({ item, ...(input.explicitMsgId === undefined ? {} : { explicitMsgId: input.explicitMsgId }) });
+    const payload = payloadForItem({ item, ...(privateFallbackMsgId === undefined ? {} : { privateFallbackMsgId }) });
     try {
       const receipt = await dispatchTo({ api: input.config.api, channel: input.message.channel, payload });
       item.reservation?.commit();
@@ -541,6 +558,9 @@ async function prepareAndReserve(input: {
     count: finalParts.length,
   });
   if (!reserved.ok) return { ok: false, finalParts, reservations: [] };
+  const degraded = reserved.reservations.length < finalParts.length &&
+    hasExplicitGroupTracker({ channel: input.channel, explicitMsgId: input.explicitMsgId, tracker: input.config.tracker });
+  if (degraded) input.config.log("adapter-qq-official: passive reply quota exhausted; remaining parts sent proactively");
   return { ok: true, finalParts, reservations: reserved.reservations };
 }
 
@@ -561,7 +581,15 @@ async function sendWithImages(input: {
   });
   if (!canSendImages(input.config)) return fallback(false);
   const autoGroup = isAutoGroup({ channel, explicitMsgId: input.explicitMsgId, tracker: input.config.tracker });
-  const allowedParts = allowedPartsFor({ autoGroup, channel, tracker: input.config.tracker, maxParts: input.config.maxParts });
+  const explicitGroup = hasExplicitGroupTracker({ channel, explicitMsgId: input.explicitMsgId, tracker: input.config.tracker });
+  const allowedParts = allowedPartsFor({
+    autoGroup,
+    explicitGroup,
+    explicitMsgId: input.explicitMsgId,
+    channel,
+    tracker: input.config.tracker,
+    maxParts: input.config.maxParts,
+  });
   if (allowedParts <= 0) return fallback(true);
   const parts = planQQOutboundParts({ segments, maxParts: allowedParts, maxTextLen: input.config.maxTextLen });
   if (parts.length === 0) throw emptyContentError();

@@ -28,6 +28,7 @@ import { decideTrigger, type TriggerResult } from "./trigger.js";
 import { checkAccess, createGroupSwitchStore, isPrivileged, type ActorIdentity, type GroupSwitchStore, type GroupSwitchTarget } from "./access.js";
 import { buildChatMessages, buildSourceContext, resolveMessageScope } from "./context.js";
 import { executeCommand, parseCommand, type CommandContext, type CommandName } from "./commands.js";
+import { isCleanupOnlyText } from "@roost/face-markup";
 import { createLogSink, createMetrics, summarizeError, type AgentCommandMetrics, type LogSink } from "./metrics.js";
 export const SERVICE_NAME = "agent-command";
 export const METRICS_SERVICE = "agent-command.metrics@1";
@@ -539,7 +540,11 @@ class AgentCommandRuntime {
     const empty: DeliveryResult = { delivered: false, deliveredChunks: 0, totalChunks: 0, status: "empty" };
     if (typeof request.text !== "string" || request.text.length === 0) return empty;
     const bounded = truncateReply(request.text, this.config.output.maxReplyChars);
-    const chunks = splitReply(bounded, effectiveMaxTextLen(this.config, request.capabilities));
+    const split = splitReply(bounded, effectiveMaxTextLen(this.config, request.capabilities));
+    // Chunks that consist only of never-sendable markup sanitize to empty in
+    // every adapter; sending them would fail the batch and drop the rest of
+    // the body, so they are skipped before delivery (R-004 §7).
+    const chunks = split.filter((chunk) => !isCleanupOnlyText(chunk));
     if (chunks.length === 0) return empty;
     this.metrics.inc("replies");
     this.metrics.inc("chunks", chunks.length);

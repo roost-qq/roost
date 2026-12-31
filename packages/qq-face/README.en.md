@@ -24,7 +24,7 @@ translationOf: PKG-QQ-FACE
 
 ## Inbound semantics
 
-- `<faceType=1,faceId="…",ext="…">` normalizes to `kind:"system"`: `ext` (base64 JSON `{"text":name}`, ≤512 chars, strict charset ≤12 chars) is the authoritative name, falling back to the table by `faceId`, then to the safe placeholder `【表情】`; `faceType=4/6` is `kind:"sticker"` taking its name only from `ext` (`[表情包: 名称]`/`[表情包]`) and never consulting the system table; unknown/malformed `faceType` is `kind:"unknown"` (`[表情]`). Illegal/overlong `ext` payloads with control characters or angle brackets are rejected without echoing the raw string.
+- `<faceType=1,faceId="…",ext="…">` normalizes to `kind:"system"`: `ext` (base64 JSON `{"text":name}`, ≤512 chars, strict charset ≤12 chars) is the authoritative name, falling back to the table by `faceId`, then to the safe placeholder `【表情】`; `faceType=4/6` is `kind:"sticker"` taking its name only from `ext` (`[表情包: 名称]`/`[表情包]`) and never consulting the system table; unknown/malformed `faceType` is `kind:"unknown"` (`[表情]`). Illegal/overlong `ext` payloads with control characters, angle/bracket separators (`<>[]【】`), line/paragraph separators, bidi direction controls or zero-width/invisible characters are rejected (one safe-charset policy shared by system and sticker names), degrading to the safe placeholder (`【表情】`/`[表情包]`) without echoing the raw string.
 - `parseContentSegments`/`replaceFaceMarkers` parse raw `<faceType=...>` tags (single/double quotes, commas inside quotes, escaped quotes, arbitrary attribute order); unclosed/malformed tags stay as text inbound and are cleaned outbound.
 
 ## Outbound semantics (no more `0x14`)
