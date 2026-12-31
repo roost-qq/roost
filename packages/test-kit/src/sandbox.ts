@@ -19,6 +19,14 @@ export interface SandboxAdapterOptions {
   platform?: string;
   sendError?: Error | (() => Error | undefined);
   now?: () => number;
+  capabilities?: Partial<AdapterCapabilities>;
+}
+
+export interface SandboxInstallOptions {
+  /** Register generic `adapter.<platform>@1` + capabilities (default true). */
+  generic?: boolean;
+  /** Register account-scoped `adapter.<platform>.<botId>@1` + capabilities (default false). */
+  account?: boolean;
 }
 
 export interface SandboxBot extends AdapterBot {
@@ -28,7 +36,7 @@ export interface SandboxBot extends AdapterBot {
 export interface SandboxAdapter {
   spec: AdapterSpec<SandboxConfig>;
   module: ModuleDefinition<SandboxConfig>;
-  install(target: { ctx: Context } | Context): void;
+  install(target: { ctx: Context } | Context, options?: SandboxInstallOptions): void;
   inbound: {
     c2c(input: C2CInput): Message;
     groupAt(input: GroupAtInput): Message;
@@ -74,6 +82,7 @@ export function createSandboxAdapter(options: SandboxAdapterOptions = {}): Sandb
     mediaUpload: false,
     maxTextLen: 2000,
     rateLimit: 5,
+    ...options.capabilities,
   };
 
   function resolveSendError(): Error | undefined {
@@ -109,11 +118,17 @@ export function createSandboxAdapter(options: SandboxAdapterOptions = {}): Sandb
     },
   };
 
-  function install(target: { ctx: Context } | Context): void {
+  function install(target: { ctx: Context } | Context, options: SandboxInstallOptions = {}): void {
     const ctx = "ctx" in target ? target.ctx : target;
     activeCtx = ctx;
-    ctx.provide("adapter.qq-official@1", bot);
-    ctx.provide("adapter.qq-official.capabilities@1", capabilities);
+    if (options.generic !== false) {
+      ctx.provide(`adapter.${platform}@1`, bot);
+      ctx.provide(`adapter.${platform}.capabilities@1`, capabilities);
+    }
+    if (options.account === true) {
+      ctx.provide(`adapter.${platform}.${appId}@1`, bot);
+      ctx.provide(`adapter.${platform}.${appId}.capabilities@1`, capabilities);
+    }
     ctx.effect(() => () => {
       if (activeCtx === ctx) activeCtx = undefined;
     });

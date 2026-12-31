@@ -6,6 +6,8 @@
 export * from "./host.js";
 export * from "./storage.js";
 export * from "./session.js";
+export * from "./identity.js";
+export * from "./keys.js";
 
 export const MANIFEST_API_VERSION = 1 as const;
 

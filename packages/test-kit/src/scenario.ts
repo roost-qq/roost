@@ -290,6 +290,8 @@ function parsePlainScalar(input: TextInput): unknown {
   const body = (commentAt === -1 ? input.text : input.text.slice(0, commentAt)).trim();
   if (body === "true") return true;
   if (body === "false") return false;
+  if (body === "[]") return [];
+  if (body === "{}") return {};
   if (isNullLiteral({ text: body })) return null;
   if (/^-?\d+(?:\.\d+)?$/.test(body)) return Number(body);
   return body;
@@ -521,5 +523,43 @@ export function parseScenarioYaml(text: string, source?: string): ScenarioDocume
   if (!isPlainRecord(parsed)) {
     throw new ScenarioParseError("scenario root must be a mapping", 1, source);
   }
-  return parsed as unknown as ScenarioDocument;
+  const document = parsed as unknown as ScenarioDocument;
+  if (typeof document.id === "string" && document.id.length > 0) {
+    validateScenarioExpect(document.id, document.expect);
+  }
+  return document;
+}
+
+function assertRepliesList(expect: Record<string, unknown>, id: string): void {
+  if (expect.replies !== undefined && !Array.isArray(expect.replies)) {
+    throw new Error(`scenario ${id}: expect.replies must be a list`);
+  }
+}
+
+function assertSilentFlag(expect: Record<string, unknown>, id: string): void {
+  if (expect.silent !== undefined && typeof expect.silent !== "boolean") {
+    throw new Error(`scenario ${id}: expect.silent must be a boolean`);
+  }
+}
+
+function hasAssertion(expect: Record<string, unknown>): boolean {
+  if (expect.silent === true) return true;
+  return Array.isArray(expect.replies) && expect.replies.length > 0;
+}
+
+function emptyExpectError(id: string): Error {
+  return new Error(`scenario ${id}: expect must contain at least one assertion`);
+}
+
+/**
+ * Fail-closed scenario assertion validation: an `expect` block must declare at
+ * least one real assertion (non-empty `replies` or `silent: true`).
+ */
+export function validateScenarioExpect(id: string, expect: unknown): Record<string, unknown> {
+  if (expect === undefined) throw emptyExpectError(id);
+  if (!isPlainRecord(expect)) throw new Error(`scenario ${id}: expect must be an object`);
+  assertSilentFlag(expect, id);
+  assertRepliesList(expect, id);
+  if (!hasAssertion(expect)) throw emptyExpectError(id);
+  return expect;
 }

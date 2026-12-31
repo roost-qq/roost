@@ -154,19 +154,29 @@ test("runScenario supports silent expectations and groupAt echo", async () => {
 
 test("runScenario rejects unknown modules, events and message types", async () => {
   await assert.rejects(
-    () => runScenario({ id: "SC-ERR-1", given: { modules: ["nope"] }, when: [], expect: {} }),
+    () => runScenario({ id: "SC-ERR-1", given: { modules: ["nope"] }, when: [], expect: { silent: true } }),
     /unknown module "nope"/,
   );
   await assert.rejects(
-    () => runScenario({ id: "SC-ERR-4", given: { modules: ["echo"] }, when: [], expect: {} }),
+    () => runScenario({ id: "SC-ERR-4", given: { modules: ["echo"] }, when: [], expect: { silent: true } }),
     /scenario SC-ERR-4: unknown module "echo"/,
   );
   await assert.rejects(
-    () => runScenario({ id: "SC-ERR-2", when: [{ event: "timer", type: "c2c", id: "m", sender: "u" }] }),
+    () =>
+      runScenario({
+        id: "SC-ERR-2",
+        when: [{ event: "timer", type: "c2c", id: "m", sender: "u" }],
+        expect: { silent: true },
+      }),
     /unknown event "timer"/,
   );
   await assert.rejects(
-    () => runScenario({ id: "SC-ERR-3", when: [{ event: "message", type: "dm", id: "m", sender: "u" }] }),
+    () =>
+      runScenario({
+        id: "SC-ERR-3",
+        when: [{ event: "message", type: "dm", id: "m", sender: "u" }],
+        expect: { silent: true },
+      }),
     /unknown message type "dm"/,
   );
 });
