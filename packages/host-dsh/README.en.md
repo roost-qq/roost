@@ -4,7 +4,7 @@ title: "@roost/host-dsh DSH host shell plugin"
 lang: en
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [host, dsh, shell]
 summary: Runs the same @roost/kernel as a DeepSeek Harness (DSH) plugin, mounts a minimal probe module and writes activation evidence.
 related: [PKG-HOST-DSH]
@@ -14,7 +14,7 @@ related: [PKG-HOST-DSH]
 
 ## Purpose
 
-`@roost/host-dsh` is the Roost DSH host shell (`kind: shell`, `platforms: ["dsh"]`). It loads as a DSH 0.4.0-rc.2 Cordis plugin, creates the same `@roost/kernel` inside the DSH process, provides the `host@1` service through `@roost/host-node`'s `createNodeHost`, mounts the minimal `host-dsh-probe` module, performs one event round trip and writes activation evidence into an isolated data directory.
+`@roost/host-dsh` is the Roost DSH host shell (`kind: shell`, `platforms: ["dsh"]`). It loads as a DSH 0.4.0-rc.2 Cordis plugin, creates the same `@roost/kernel` inside the DSH process, provides the `host@1` service through `@roost/host-node`'s `createNodeHostRuntime` and keeps its runtime handle so all database connections can be released, mounts the minimal `host-dsh-probe` module, performs one event round trip and writes activation evidence into an isolated data directory.
 
 The package depends only on `@roost/*` workspace packages, introduces no third-party dependencies and does not import `node:*` directly.
 
@@ -101,7 +101,9 @@ Evidence JSON fields:
 
 ## Probe module and cleanup
 
-`host-dsh-probe` injects `host@1`, provides `host-dsh.probe@1`, listens for `probe.ping` and replies with `probe.pong`, and registers a timer side effect through `ctx.effect`. The disposer (`await kernel.dispose()`) releases fibers, services, listeners and the timer; repeated calls are idempotent.
+`host-dsh-probe` injects `host@1`, provides `host-dsh.probe@1`, listens for `probe.ping` and replies with `probe.pong`, and registers a timer side effect through `ctx.effect`. The disposer first runs `await kernel.dispose()` to release fibers, services, listeners and the timer, then calls the `host-node` runtime's `closeAll()` to close every connection opened through `host.sql` (including connections opened directly by probes or modules); repeated calls are idempotent and do not throw. Startup failure paths run the same cleanup.
+
+If registering `ctx.effect` throws or returns a rejected promise, `apply` immediately releases the kernel, runtime handles and probe timer, clears the attached context handle, and rethrows the original error.
 
 ## Known limitations and failure conditions
 

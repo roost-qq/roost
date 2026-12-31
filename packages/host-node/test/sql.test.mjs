@@ -178,6 +178,33 @@ test("resolveDataPath allows dot-prefixed names inside dataDir while still block
   });
 });
 
+test("runtime closeAll closes all direct host.sql connections and is idempotent", () => {
+  withTempDir((dir) => {
+    const runtime = createNodeHostRuntime({ dataDir: dir });
+    const first = runtime.host.sql.open("one.db");
+    const second = runtime.host.sql.open("two.db");
+    first.exec("CREATE TABLE t (v INTEGER)");
+    first.run("INSERT INTO t (v) VALUES (?)", [1]);
+    second.exec("CREATE TABLE t (v INTEGER)");
+    assert.equal(first.closed, false);
+    assert.equal(second.closed, false);
+
+    runtime.closeAll();
+    assert.equal(first.closed, true);
+    assert.equal(second.closed, true);
+    assert.throws(() => first.get("SELECT v FROM t"), /database is closed/);
+    assert.throws(() => second.run("INSERT INTO t (v) VALUES (?)", [2]), /database is closed/);
+    assert.doesNotThrow(() => runtime.closeAll());
+
+    const third = runtime.host.sql.open("three.db");
+    third.exec("CREATE TABLE t (v INTEGER)");
+    runtime.closeAll();
+    assert.equal(third.closed, true);
+    assert.throws(() => third.all("SELECT * FROM t"), /database is closed/);
+    assert.doesNotThrow(() => runtime.closeAll());
+  });
+});
+
 test("host.sql wraps exec/get/open failures and keeps closing remaining databases", () => {
   withTempDir((dir) => {
     mkdirSync(join(dir, "dir-as-db"));

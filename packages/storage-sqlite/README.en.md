@@ -4,7 +4,7 @@ title: "@roost/storage-sqlite SQLite key/value storage module"
 lang: en
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [storage, sqlite, storage-kv]
 summary: Namespace key/value storage module implementing storage.kv@1 over Host SQLite, with schema version checks, atomic writes and corruption/newer-version protection.
 related: [PKG-STORAGE-SQLITE]
@@ -40,11 +40,14 @@ All methods execute synchronously on one connection, so promise completion order
 
 ## Schema version and compatibility
 
-The database stores its schema version in `PRAGMA user_version`, currently `1`. Migrations are defined as an ordered array and applied in order inside a `BEGIN IMMEDIATE` transaction when opening an older database; the transaction re-reads `user_version`, skips duplicate work if another connection already migrated, and rolls back with an error if the version is newer than the target.
+The database records versions per module in `roost_schema_migrations(module TEXT PRIMARY KEY, version INTEGER NOT NULL)` (currently `storage-sqlite` = `1`). Migrations are an ordered array; on open, the module reads the record and `PRAGMA user_version` inside one `BEGIN IMMEDIATE` transaction, rechecks inside the transaction, applies pending migrations and updates the record, rolling back with the original error on failure. When sharing one SQLite file with `@roost/session-builtin`, each module tracks its own version without overwriting the other, and both table sets are created in either initialization order.
 
-- A database newer than the code is refused and preserved as-is; it is never rebuilt or cleared.
-- Open failures (for example a corrupt file) produce a clear error without overwriting or replacing the original file.
-- Legacy data migration is out of scope; later compatibility modules own historical formats.
+- Existing module record: a record newer than the target is refused and the database is preserved; an equal record skips migrations; an older record runs pending migrations and updates the record.
+- Legacy database (no migration table, existing `kv` table and `PRAGMA user_version = 1`): treated as current, no DDL is re-run, the module record is backfilled and existing data is preserved.
+- Missing module tables (even when another module already set the global `user_version = 1`): this module runs its migrations from 0 and writes its record.
+- Legacy global `PRAGMA user_version` newer than supported with no module record/tables: refused before creating the migration table, leaving the original database and tables unchanged.
+- Open failures (for example a corrupt file) produce a clear error without overwriting or replacing the original file. The global `PRAGMA user_version` is still advanced to `1` for compatibility with older tools.
+- The key/value data format itself is not converted; later compatibility modules own historical format migration.
 
 ## Failure conditions
 

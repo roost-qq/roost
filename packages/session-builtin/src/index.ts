@@ -8,7 +8,8 @@ import { ensureSessionSchema, SESSION_SCHEMA_VERSION } from "./schema.js";
 import { createSessionService } from "./service.js";
 
 export { SESSION_SCHEMA_VERSION } from "./schema.js";
-export { resolveScopeId } from "./scope.js";
+export { decodeScopeId, resolveScopeId } from "./scope.js";
+export type { DecodedScopeId } from "@roost/sdk";
 export { trimWindow, type TrimWindowOptions } from "./trim.js";
 export type {
   ChatRef,

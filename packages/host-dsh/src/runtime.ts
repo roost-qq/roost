@@ -6,7 +6,7 @@
  * cleanup handle.
  */
 import { createContext, type Fiber, type Kernel } from "@roost/kernel";
-import { createNodeHost, type NodeHost } from "@roost/host-node";
+import { createNodeHostRuntime, type NodeHost } from "@roost/host-node";
 import {
   HOST_SERVICE,
   PROBE_PING_EVENT,
@@ -235,7 +235,8 @@ export async function startHostDsh(ctx: DshContext, options: HostDshOptions = {}
   }
   const env = options.env ?? process.env;
   const { dataDir, evidenceTarget } = resolveOptions(options, env);
-  const host = createNodeHost({ dataDir });
+  const nodeRuntime = createNodeHostRuntime({ dataDir });
+  const host = nodeRuntime.host;
   const kernel = createContext();
   const probe = createProbeState();
   let disposed = false;
@@ -243,7 +244,11 @@ export async function startHostDsh(ctx: DshContext, options: HostDshOptions = {}
   const dispose = async (): Promise<void> => {
     if (disposed) return;
     disposed = true;
-    await kernel.dispose();
+    try {
+      await kernel.dispose();
+    } finally {
+      nodeRuntime.closeAll();
+    }
   };
 
   try {

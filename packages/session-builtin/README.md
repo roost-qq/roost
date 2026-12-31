@@ -4,7 +4,7 @@ title: "@roost/session-builtin 内置会话存储模块"
 lang: zh-CN
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [session, sqlite, scope]
 summary: 基于 Host SQLite 实现 session@1 的内置会话服务，提供按作用域隔离的历史追加、窗口裁剪、重置统计与 0.1 默认 scopeId 解析。
 related: [PKG-SESSION-BUILTIN-EN]
@@ -31,13 +31,19 @@ related: [PKG-SESSION-BUILTIN-EN]
 
 ## Schema 版本与兼容
 
-数据库使用 `PRAGMA user_version`（当前为 `1`），迁移步骤数组化并在事务内执行。表结构：
+数据库使用按模块隔离的迁移记录表 `roost_schema_migrations(module TEXT PRIMARY KEY, version INTEGER NOT NULL)`（当前记录 `session-builtin` = `1`），迁移步骤数组化并在 `BEGIN IMMEDIATE` 事务内检查与写入。与 `@roost/storage-sqlite` 共用同一 SQLite 文件时，两模块各自记录版本、互不覆盖，任意初始化顺序都会建齐各自表。表结构：
 
 - `sessions(scope_id PRIMARY KEY, created_at, updated_at, reset_count)`；
 - `session_messages(id PRIMARY KEY, scope_id REFERENCES sessions ON DELETE CASCADE, seq, role, content, segments, origin, meta, at, UNIQUE(scope_id, seq))`；
 - 索引 `session_messages(scope_id, seq)`。
 
-`segments`、`origin`、`meta` 以 JSON 文本存储；读取时若 JSON 损坏则丢弃该可选字段，不影响整条历史返回。库版本高于代码时拒绝打开并保留原库；文件损坏时返回明确错误且不覆盖原文件。
+兼容与升级口径：
+
+- 旧库（由旧版本创建，存在 `sessions`/`session_messages` 旧表且 `PRAGMA user_version = 1`、无本模块记录）：识别为已到当前版本，不重复执行 DDL，直接补写本模块记录；既有数据保留。
+- 新库或已被另一模块初始化过 `user_version = 1` 但本模块表不存在的库：本模块从 0 执行自身迁移并写入记录，不受全局 `user_version` 影响。
+- 本模块记录或旧全局 `user_version` 高于代码支持版本：拒绝打开并保留原库；文件损坏时返回明确错误且不覆盖原文件。全局 `PRAGMA user_version` 仍会随迁移推进到 `1` 以兼容旧工具读取。
+
+`segments`、`origin`、`meta` 以 JSON 文本存储；读取时若 JSON 损坏则丢弃该可选字段，不影响整条历史返回。
 
 ## 写入与并发
 
@@ -54,12 +60,13 @@ related: [PKG-SESSION-BUILTIN-EN]
 
 ## scopeId 规则与限制（0.1）
 
-`resolveScopeId(chat, policy?)` 返回以 `scp_` 开头的不透明标识，由平台、机器人账户、容器类型与容器标识经无依赖 base64url 编码确定性生成，跨进程稳定，不解析也不生成旧 `chatId`/`sessionKey` 模板。
+`resolveScopeId(chat, policy?)` 返回以 `scp2_` 开头的不透明标识，内容为 `base64url(encodeKey(["scp2", platform, botAccount, kind, ...tail]))`：结构化 JSON 数组编码保证字段含 `:`、U+001F、NUL、引号、Unicode 或孤立代理项时也不会碰撞，输出为 URL/键安全的确定性字符串，跨进程稳定，不解析也不生成旧 `chatId`/`sessionKey` 模板。`decodeScopeId(id)` 可把 `scp2_` 标识还原为结构化字段；旧 `scp_` 标识与畸形输入返回 `undefined`。
 
 - 群、频道、线程默认 `per-chat`：按 `platform + botAccount + container.kind + container.id` 隔离（线程同时纳入 `parentId`）。
 - 私聊默认 `per-channel-peer`：按 `platform + botAccount + peerId` 隔离，`peerId` 缺省时依次回退到 `senderId` 与 `container.id`。
 - 私聊 `per-channel`：按 `platform + botAccount + container.id` 隔离，忽略 `peerId`。
 - 0.1 仅支持上述两种 `dmScope`、`per-chat` 容器模式与 `group: "group-shared"`（默认值，可显式传入）；`per-thread`、`per-guild`、`linked-channels`、`per-member`、`hybrid`、`per-peer`、`main` 等模式以及任何显式 `memoryScope`、`threadInherit` 取值（包括 `"none"`）在 0.2 及以后提供，当前传入会在生成标识前抛出以 `scope:` 开头的明确错误。
+- 新旧键兼容/迁移口径：新版本只生成 `scp2_`；旧版本写入的 `scp_` 历史记录保留在原库中、不自动重写，也不会被 `resolveScopeId` 再次生成。升级后若需延续旧会话历史，由调用方/迁移工具按旧 `scp_` 标识显式映射或搬运数据；0.1 不内置自动迁移。
 
 ## 失败条件
 

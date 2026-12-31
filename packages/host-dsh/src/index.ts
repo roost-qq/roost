@@ -46,6 +46,36 @@ export const HOST_DSH_HANDLE = "__roostHost";
 
 export type HostDshDisposer = () => Promise<void>;
 
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return Boolean(value && typeof (value as { then?: unknown }).then === "function");
+}
+
+function clearHandle(ctx: DshContext, runtime: HostDshRuntime): void {
+  try {
+    if (ctx[HOST_DSH_HANDLE] === runtime) ctx[HOST_DSH_HANDLE] = undefined;
+  } catch {
+    /* frozen or proxied contexts cannot be cleaned; the runtime is already disposed */
+  }
+}
+
+async function registerEffect(
+  ctx: DshContext,
+  effect: NonNullable<DshContext["effect"]>,
+  runtime: HostDshRuntime,
+  dispose: HostDshDisposer,
+): Promise<void> {
+  try {
+    const registration = effect(() => dispose);
+    if (isThenable(registration)) await registration;
+  } catch (error) {
+    await runtime.dispose().catch(() => {
+      /* keep the original registration failure visible */
+    });
+    clearHandle(ctx, runtime);
+    throw error;
+  }
+}
+
 /**
  * Cordis plugin body. Resolves after the kernel is active, the event round
  * trip succeeded and the evidence JSON is on disk; returns the async disposer.
@@ -62,7 +92,7 @@ export async function apply(ctx: DshContext, options: HostDshOptions = {}): Prom
     /* frozen or proxied contexts are fine; tests can still use the returned disposer */
   }
   if (typeof ctx.effect === "function") {
-    ctx.effect(() => dispose);
+    await registerEffect(ctx, ctx.effect, runtime, dispose);
   }
   return dispose;
 }

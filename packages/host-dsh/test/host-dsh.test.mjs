@@ -141,6 +141,137 @@ test("cleanup disposes kernel fibers, releases probe side effects and removes se
   });
 });
 
+test("cleanup closes direct host.sql connections and repeated cleanup is idempotent", async () => {
+  await withTempDir(async (dir) => {
+    const ctx = createFakeCtx();
+    const cleanup = await apply(ctx, { dataDir: dir });
+    const runtime = ctx.__roostHost;
+    const direct = runtime.host.sql.open("direct.db");
+    direct.exec("CREATE TABLE t (v INTEGER)");
+    direct.run("INSERT INTO t (v) VALUES (?)", [1]);
+    assert.equal(direct.closed, false);
+    assert.equal(direct.get("SELECT v FROM t").v, 1);
+
+    await cleanup();
+    assert.equal(direct.closed, true);
+    assert.throws(() => direct.get("SELECT v FROM t"), /database is closed/);
+    assert.throws(() => direct.run("INSERT INTO t (v) VALUES (?)", [2]), /database is closed/);
+    await cleanup();
+    await ctx.dispose();
+    assert.equal(runtime.probe.disposed, true);
+  });
+});
+
+test("ctx.effect registration failure disposes the kernel, timer and direct handles immediately", async () => {
+  await withTempDir(async (dir) => {
+    const ctx = createFakeCtx();
+    let captured;
+    let direct;
+    ctx.effect = () => {
+      captured = ctx.__roostHost;
+      direct = captured.host.sql.open("effect-failure.db");
+      direct.exec("CREATE TABLE t (v INTEGER)");
+      throw new Error("effect registration failed");
+    };
+    await assert.rejects(() => apply(ctx, { dataDir: dir }), /effect registration failed/);
+    assert.ok(captured, "runtime was attached before effect registration");
+    assert.equal(captured.kernel.fibers.length, 0);
+    assert.equal(captured.kernel.get(HOST_SERVICE), undefined);
+    assert.equal(captured.probe.disposed, true);
+    assert.equal(captured.probe.timerActive, false);
+    assert.equal(direct.closed, true);
+    assert.throws(() => direct.get("SELECT v FROM t"), /database is closed/);
+    assert.equal(ctx.__roostHost, undefined);
+  });
+});
+
+test("async effect registration rejection also releases kernel and handles", async () => {
+  await withTempDir(async (dir) => {
+    const ctx = createFakeCtx();
+    let captured;
+    let direct;
+    ctx.effect = () => {
+      captured = ctx.__roostHost;
+      direct = captured.host.sql.open("async-effect-failure.db");
+      direct.exec("CREATE TABLE t (v INTEGER)");
+      return Promise.reject(new Error("async effect registration failed"));
+    };
+    await assert.rejects(() => apply(ctx, { dataDir: dir }), /async effect registration failed/);
+    assert.ok(captured);
+    assert.equal(captured.kernel.fibers.length, 0);
+    assert.equal(captured.probe.disposed, true);
+    assert.equal(captured.probe.timerActive, false);
+    assert.equal(direct.closed, true);
+    assert.equal(ctx.__roostHost, undefined);
+  });
+});
+
+test("frozen DSH contexts still work and effect failures clean up without throwing secondary errors", async () => {
+  await withTempDir(async (dir) => {
+    const ctx = createFakeCtx();
+    Object.freeze(ctx);
+    const cleanup = await apply(ctx, { dataDir: dir });
+    await cleanup();
+
+    const frozenFailureCtx = createFakeCtx();
+    frozenFailureCtx.effect = () => {
+      throw new Error("frozen effect failed");
+    };
+    Object.freeze(frozenFailureCtx);
+    await assert.rejects(() => apply(frozenFailureCtx, { dataDir: dir }), /frozen effect failed/);
+    assert.equal(frozenFailureCtx.__roostHost, undefined);
+  });
+});
+
+test("contexts that reject handle cleanup still dispose after effect failure", async () => {
+  await withTempDir(async (dir) => {
+    const target = createFakeCtx();
+    let captured;
+    let writes = 0;
+    const ctx = new Proxy(target, {
+      set(obj, prop, value) {
+        if (prop === "__roostHost") {
+          writes += 1;
+          if (writes > 1) throw new Error("cleanup blocked");
+        }
+        obj[prop] = value;
+        return true;
+      },
+    });
+    ctx.effect = () => {
+      captured = ctx.__roostHost;
+      throw new Error("proxy effect failed");
+    };
+    await assert.rejects(() => apply(ctx, { dataDir: dir }), /proxy effect failed/);
+    assert.ok(captured);
+    assert.equal(captured.kernel.fibers.length, 0);
+    assert.equal(captured.probe.disposed, true);
+    assert.equal(writes, 2);
+  });
+});
+
+test("effect failure preserves the original error even when cleanup dispose rejects", async () => {
+  await withTempDir(async (dir) => {
+    const ctx = createFakeCtx();
+    let captured;
+    ctx.effect = () => {
+      captured = ctx.__roostHost;
+      const originalDispose = captured.dispose.bind(captured);
+      captured.dispose = async () => {
+        await originalDispose();
+        throw new Error("secondary dispose failure");
+      };
+      throw new Error("primary effect failure");
+    };
+    await assert.rejects(() => apply(ctx, { dataDir: dir }), /primary effect failure/);
+    assert.ok(captured);
+    assert.equal(captured.kernel.fibers.length, 0);
+    assert.equal(captured.probe.disposed, true);
+    assert.equal(captured.probe.timerActive, false);
+    assert.equal(ctx.__roostHost, undefined);
+  });
+});
+
 test("DSH entry exports follow the plugin convention", () => {
   assert.equal(name, "roost-host");
   assert.ok(Array.isArray(inject));
