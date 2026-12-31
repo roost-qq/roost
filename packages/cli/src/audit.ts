@@ -103,33 +103,26 @@ interface ScenarioRefInput extends ViolationSink {
   scenarios: unknown;
   scenarioIds: Set<string>;
 }
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
 function toPosix(value: string): string {
   return value.replace(/\\/g, "/");
 }
-
 function relPath(input: { cwd: string; file: string }): string {
   return toPosix(relative(input.cwd, input.file));
 }
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
 function findLineNumber(input: { text: string; pattern: RegExp }): number {
   const lines = input.text.split(/\r?\n/);
   const index = lines.findIndex((line) => input.pattern.test(line));
   return index === -1 ? 1 : index + 1;
 }
-
 function stripBackticks(input: { value: string }): string {
   return input.value.trim().replace(/^`+|`+$/g, "").trim();
 }
-
 function collectScenarioFiles(dir: string): string[] {
   const files: string[] = [];
   for (const name of readdirSync(dir).sort()) {
@@ -142,12 +135,10 @@ function collectScenarioFiles(dir: string): string[] {
   }
   return files;
 }
-
 function hasInvalidSilent(input: { expect: Record<string, unknown> }): boolean {
   if (!Object.prototype.hasOwnProperty.call(input.expect, "silent")) return false;
   return typeof input.expect.silent !== "boolean";
 }
-
 function validateReplies(input: { expect: Record<string, unknown> }): string[] {
   const { expect } = input;
   const replies = expect.replies;
@@ -159,7 +150,6 @@ function validateReplies(input: { expect: Record<string, unknown> }): string[] {
   if (!Object.prototype.hasOwnProperty.call(expect, "replies")) return ["expect 缺少有效断言（需要非空 replies 或 silent:true）"];
   return ["expect.replies 必须为非空数组"];
 }
-
 function validateExpect(expect: unknown): string[] {
   if (!isPlainObject(expect)) return ["expect 必须为非空对象"];
   if (Object.keys(expect).length === 0) return ["expect 不得为空对象"];
@@ -167,7 +157,6 @@ function validateExpect(expect: unknown): string[] {
   if (expect.silent === true) return [];
   return validateReplies({ expect });
 }
-
 function scenarioModuleName(input: { scenariosDir: string; abs: string; doc?: ScenarioDocument }): string {
   const rel = toPosix(relative(input.scenariosDir, input.abs));
   const slash = rel.indexOf("/");
@@ -176,7 +165,6 @@ function scenarioModuleName(input: { scenariosDir: string; abs: string; doc?: Sc
   if (typeof moduleName !== "string") return "(root)";
   return moduleName.length > 0 ? moduleName : "(root)";
 }
-
 function checkScenarioIdentity(input: {
   rel: string;
   text: string;
@@ -204,7 +192,6 @@ function checkScenarioIdentity(input: {
     violations.push(`${rel}:${expectLine} 场景 ${id} ${message}`);
   }
 }
-
 function scanScenarios(input: { cwd: string; scenariosDir: string }): ScenarioScan {
   const { cwd, scenariosDir } = input;
   const scan: ScenarioScan = { files: [], violations: [], ids: new Set(), modules: new Map() };
@@ -239,13 +226,11 @@ function scanScenarios(input: { cwd: string; scenariosDir: string }): ScenarioSc
   }
   return scan;
 }
-
 function normalizeCategory(raw: string): string | null {
   if (raw === PERMISSION_DENIED) return PERMISSION_DENIED;
   if (raw.startsWith(`${PERMISSION_DENIED}/`)) return PERMISSION_DENIED;
   return (SCENARIO_CATEGORIES as readonly string[]).includes(raw) ? raw : null;
 }
-
 function parseTableCells(input: { line: string }): string[] {
   return input.line
     .trim()

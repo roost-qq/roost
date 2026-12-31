@@ -4,3 +4,5 @@
 *.ts text eol=lf
 *.mjs text eol=lf
 *.yml text eol=lf
+# Exclude test suites from GitHub language statistics (keep language bar on shipped source).
+packages/*/test/** linguist-vendored
