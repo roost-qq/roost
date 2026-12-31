@@ -20,7 +20,8 @@
     "check:gen": "node scripts/gen-codemap.mjs --check && node scripts/gen-docs-index.mjs --check && node scripts/gen-commands.mjs --check",
     "check:gates": "node scripts/check-gates.mjs",
     "cli": "node packages/cli/dist/cli.js",
-    "gen:commands": "node scripts/gen-commands.mjs"
+    "gen:commands": "node scripts/gen-commands.mjs",
+    "build:lite": "node scripts/build-lite-cli.mjs"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

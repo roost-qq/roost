@@ -162,7 +162,39 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
     summary: "Audit tests and scenario coverage (--tests, --dir <dir>, --json)",
     usage: "roost audit --tests [--dir <dir>] [--json]",
     options: ["--tests", "--dir <dir>", "--json"],
-    tests: [{ file: "packages/cli/test/audit.test.mjs", name: "roost audit --tests --json passes on the repository" }],
+    tests: [{ file: "packages/ui-cli/test/audit.test.mjs", name: "roost audit --tests --json passes on the repository" }],
+  },
+  {
+    command: "run",
+    summary: "Run the full QQ conversation bot (env: ROOST_QQ_*, ROOST_AI_*, --json)",
+    usage: "roost run [--json]",
+    options: ["--json"],
+    tests: [
+      {
+        file: "packages/ui-cli/test/agent-cli.test.mjs",
+        name: "roost run reports missing QQ configuration without network or listening",
+      },
+      {
+        file: "packages/ui-cli/test/agent-cli.test.mjs",
+        name: "roost run emits listening JSON only after readiness and cleans up on abort",
+      },
+    ],
+  },
+  {
+    command: "chat",
+    summary: "Interactive local terminal conversation via the shared runtime (--json)",
+    usage: "roost chat [--json]",
+    options: ["--json"],
+    tests: [
+      {
+        file: "packages/ui-cli/test/agent-cli.test.mjs",
+        name: "roost chat answers via local runtime and handles commands without leaking secrets",
+      },
+      {
+        file: "packages/ui-cli/test/agent-cli.test.mjs",
+        name: "roost chat reports missing AI configuration as structured error exit 1",
+      },
+    ],
   },
   {
     command: "help",

@@ -1,0 +1,15 @@
+{
+  "name": "ui-cli",
+  "version": "0.1.0",
+  "kind": "ui",
+  "description": "Roost command line UI module: command catalog, test audit and run/chat commands",
+  "license": "MPL-2.0",
+  "api": 1,
+  "engines": { "kernel": "^0.1.0" },
+  "platforms": ["node", "dsh"],
+  "permissions": [],
+  "isolation": "in-process",
+  "provides": [],
+  "maintainers": ["tdcq9594"],
+  "budget": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 }
+}

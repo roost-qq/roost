@@ -47,9 +47,6 @@ function validateSwitchTarget(target: GroupSwitchTarget): void {
     }
   }
 }
-function legacyGroupSwitchKey(target: GroupSwitchTarget): string {
-  return `group-switch:${target.platform}:${target.botAccount}:${target.channelId}`;
-}
 /** Collision-free v2 key: `group-switch:v2:` + JSON array of [platform, botAccount, channelId]. */
 export function groupSwitchKey(target: GroupSwitchTarget): string {
   validateSwitchTarget(target);
@@ -163,8 +160,6 @@ class KvGroupSwitchStore implements GroupSwitchStore {
     try {
       const stored = this.parseStored(await kv.get(this.options.namespace, key));
       if (stored !== undefined) return this.remember(key, stored);
-      const legacy = this.parseStored(await kv.get(this.options.namespace, legacyGroupSwitchKey(target)));
-      if (legacy !== undefined) return this.remember(key, legacy);
       return this.options.defaultEnabled;
     } catch (error) {
       this.warnFallback(this.describeError(error));

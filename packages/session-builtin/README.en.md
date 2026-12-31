@@ -60,13 +60,13 @@ The pure function `trimWindow(entries, { maxMessages?, maxChars?, includeSystem?
 
 ## scopeId rules and limitations (0.1)
 
-`resolveScopeId(chat, policy?)` returns an opaque identifier prefixed with `scp2_`, containing `base64url(encodeKey(["scp2", platform, botAccount, kind, ...tail]))`: structured JSON-array encoding guarantees that fields containing `:`, U+001F, NUL, quotes, Unicode or lone surrogates can never collide. The output is deterministic, URL/key safe and stable across processes, and neither parses nor emits legacy `chatId`/`sessionKey` templates. `decodeScopeId(id)` restores the structured fields of a `scp2_` id; legacy `scp_` ids and malformed inputs return `undefined`.
+0.1 supports v2 identifiers (`scp2_`) only and provides no compatibility for legacy formats (old `scp_` or `chatId`/`sessionKey` templates). `resolveScopeId(chat, policy?)` returns an opaque identifier prefixed with `scp2_`, containing `base64url(encodeKey(["scp2", platform, botAccount, kind, ...tail]))`: structured JSON-array encoding guarantees that fields containing `:`, U+001F, NUL, quotes, Unicode or lone surrogates can never collide. The output is deterministic, URL/key safe and stable across processes. `decodeScopeId(id)` accepts valid `scp2_` identifiers only and returns `undefined` for everything else.
 
 - Groups, channels and threads default to `per-chat`: isolated by `platform + botAccount + container.kind + container.id` (threads also include `parentId`).
 - Private chats default to `per-channel-peer`: isolated by `platform + botAccount + peerId`, where `peerId` falls back to `senderId` and then `container.id`.
 - Private chat `per-channel`: isolated by `platform + botAccount + container.id`, ignoring `peerId`.
 - 0.1 supports only the two `dmScope` values above, the `per-chat` container mode and `group: "group-shared"` (the default, accepted explicitly). `per-thread`, `per-guild`, `linked-channels`, `per-member`, `hybrid`, `per-peer`, `main` and similar modes, as well as any explicit `memoryScope` or `threadInherit` value (including `"none"`), arrive in 0.2+; passing them now raises a clear `scope:`-prefixed error before any identifier is generated.
-- New/old key compatibility and migration: new versions emit only `scp2_`. Historical `scp_` rows written by older versions stay in the database and are not rewritten automatically, and `resolveScopeId` will never emit them again. Callers or migration tools that need to continue old session history must map or move that data explicitly from the legacy `scp_` ids; 0.1 ships no automatic migration.
+- Key format policy: 0.1 only emits and parses `scp2_` identifiers and ships no legacy `scp_` compatibility or automatic migration tooling; cleaning or rebuilding old rows is an explicit operational action, never an implicit module behavior.
 
 ## Failure conditions
 

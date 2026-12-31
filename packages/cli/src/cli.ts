@@ -5,8 +5,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createNodeHost } from "@roost/host-node";
-import { runAuditCli } from "./audit.js";
-import { renderHelpLines } from "./catalog.js";
+import { runAuditCli, renderHelpLines, runChatCommand, runRunCommand } from "@roost/ui-cli";
 import { runDepsCli, runModulePinCli } from "./deps.js";
 import { runPackCli } from "./pack.js";
 interface CliInfo {
@@ -99,6 +98,17 @@ async function runTestScenario(options: CliOptions): Promise<void> {
   const { runScenarioCli } = await import("./scenario.js");
   process.exitCode = await runScenarioCli({ dir: options.dir, filter: options.filter, json: options.json });
 }
+async function runConversationCommand(command: "run" | "chat", sub: string | undefined, options: CliOptions): Promise<void> {
+  if (sub !== undefined) {
+    const message = `roost ${command} does not accept positional arguments: ${sub}`;
+    const payload = options.json ? JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-003", message } }) : message;
+    process.stderr.write(`${payload}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const code = command === "run" ? await runRunCommand({ json: options.json }) : await runChatCommand({ json: options.json });
+  process.exitCode = code;
+}
 function printVersion(info: CliInfo, json: boolean): number {
   print(json ? { name: info.name, version: info.version } : `${info.name} ${info.version}`, json);
   return 0;
@@ -152,21 +162,30 @@ function dispatchAudit(sub: string | undefined, options: CliOptions): number {
   }
   return runAuditCli({ tests: options.tests, dir: options.dir, json: options.json });
 }
+function dispatchGroupCommand(
+  command: string | undefined,
+  rest: { sub?: string; arg?: string },
+  options: CliOptions,
+): number | Promise<void> | undefined {
+  if (command === "module") return dispatchModule(rest.sub, rest.arg, options);
+  if (command === "deps") return dispatchDeps(rest.sub, rest.arg, options);
+  if (command === "pack") return dispatchPack(rest.sub, rest.arg, options);
+  if (command === "audit") return dispatchAudit(rest.sub, options);
+  return undefined;
+}
 function dispatch(
   command: string | undefined,
   rest: { sub?: string; arg?: string },
   info: CliInfo,
   options: CliOptions,
 ): number | Promise<void> {
-  const { sub, arg } = rest;
+  const grouped = dispatchGroupCommand(command, rest, options);
+  if (grouped !== undefined) return grouped;
   if (command === "doctor") return runDoctor(info, options.json);
   if (command === "echo") return runEcho(options.json);
-  if (command === "module") return dispatchModule(sub, arg, options);
-  if (command === "deps") return dispatchDeps(sub, arg, options);
-  if (command === "pack") return dispatchPack(sub, arg, options);
   if (command === "test:scenario") return runTestScenario(options);
-  if (command === "audit") return dispatchAudit(sub, options);
-  return unknownCommand(command, sub, options.json);
+  if (command === "run" || command === "chat") return runConversationCommand(command, rest.sub, options);
+  return unknownCommand(command, rest.sub, options.json);
 }
 function parseCliArgs(argv: string[]) {
   return parseArgs({

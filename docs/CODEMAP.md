@@ -4,6 +4,7 @@
 
 | Package | Name | Description | Entry |
 |---|---|---|---|
+| `packages/adapter-local` | `@roost/adapter-local` | Roost in-process local platform adapter (adapter-local) | `./dist/index.js` |
 | `packages/adapter-qq-official` | `@roost/adapter-qq-official` | Roost adapter for the official QQ bot platform (adapter-qq-official) | `./dist/index.js` |
 | `packages/agent-command` | `@roost/agent-command` | Roost AstrBot-style command and conversation agent module (agent-command) | `./dist/index.js` |
 | `packages/agent-core` | `@roost/agent-core` | Roost shared agent helpers: text downgrade, reply splitting, redaction, error summaries | `./dist/index.js` |
@@ -15,9 +16,11 @@
 | `packages/host-node` | `@roost/host-node` | Roost Host API implementation for the Node shell (host-node) | `./dist/index.js` |
 | `packages/kernel` | `@roost/kernel` | Roost headless kernel: reversible effects, service injection, fiber lifecycle | `./dist/index.js` |
 | `packages/pack` | `@roost/pack` | Roost feature pack manifest validation and module reference checks | `./dist/index.js` |
+| `packages/runtime` | `@roost/runtime` | Roost shared runtime assembly and configuration layer (@roost/runtime) | `./dist/index.js` |
 | `packages/sdk` | `@roost/sdk` | Roost public contracts: module manifest, message model, service contracts | `./dist/index.js` |
 | `packages/session-builtin` | `@roost/session-builtin` | Roost built-in SQLite session store implementing session@1 (session-builtin) | `./dist/index.js` |
 | `packages/storage-sqlite` | `@roost/storage-sqlite` | Roost SQLite-backed key/value storage module implementing storage.kv@1 (storage-sqlite) | `./dist/index.js` |
 | `packages/test-kit` | `@roost/test-kit` | Roost test kit: virtual clock, in-memory host, sandbox adapter, scenario parser and runner | `./dist/index.js` |
+| `packages/ui-cli` | `@roost/ui-cli` | Roost command line UI module and command catalog (ui-cli) | `./dist/index.js` |
 
 Generated from packages.

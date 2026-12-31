@@ -124,7 +124,7 @@ message.received
 
 权限只依据本次消息的 `sender.id` 与配置列表，不读取 `sender.role`，不继承引用或历史消息身份。身份条目分两类：含 `:` 的条目为限定平台身份 `platform:id`，按第一个 `:` 切分为平台与原始 id（后续冒号属于 id），仅当条目平台与 id 均与目标完全相等时匹配，空平台或空 id 不匹配，且绝不与原始 `sender.id` 直接比较；不含 `:` 的条目为平台无关纯 id，对任意平台的同名原始 id 生效（跨平台场景推荐使用 `platform:id`）。匹配为精确比较，不裁剪空白、不忽略大小写；上述规则统一用于所有者、管理员、用户/群白名单与黑名单。黑名单始终拒绝（包括所有者/管理员）；群关闭后所有普通消息不触发，仅所有者/管理员可用 `/on` 恢复。
 
-群开关键 v2 为 `group-switch:v2:` + `JSON.stringify([platform, botAccount, channelId])`（无歧义结构化编码，避免字段含 `:`/`/`/U+001F/Unicode 时碰撞），存储在 `storage.kv@1`（值 `"1"`/`"0"`）；三个字段必须为非空字符串，空/畸形目标在读取时 fail-closed 为关闭并告警，写入时抛错。读取时先读 v2 键，缺失时兼容读取旧键 `group-switch:<platform>:<botAccount>:<channelId>`（旧键只读不写），写入只写 v2 键。`/on` 与 `/off` 先写入 `storage.kv@1`，写入成功后才更新内存状态并回复成功；写入失败时抛出错误，指令回复「开启群对话失败，未生效，请稍后再试。」或「关闭群对话失败，未生效，请稍后再试。」且内存状态不变。读取时 `"1"`/`"0"` 会更新最近已知状态，其他值按 `groupDefaultEnabled`；KV 存在但读取失败时优先使用最近已知状态，没有最近已知状态则按关闭处理（fail-closed）并输出一次 `storage-fallback` 日志，不会回退 `groupDefaultEnabled` 放行。`storage.kv@1` 缺失时降级为模块实例内存 `Map` 并输出一次 `storage-fallback` 日志，该降级不跨实例持久化，生产部署需配置 `storage.kv@1`。
+群开关键 v2 为 `group-switch:v2:` + `JSON.stringify([platform, botAccount, channelId])`（无歧义结构化编码，避免字段含 `:`/`/`/U+001F/Unicode 时碰撞），存储在 `storage.kv@1`（值 `"1"`/`"0"`）；三个字段必须为非空字符串，空/畸形目标在读取时 fail-closed 为关闭并告警，写入时抛错。读取只查 v2 键，完全不读取旧键 `group-switch:<platform>:<botAccount>:<channelId>`（无旧键兼容或迁移），写入也只写 v2 键。`/on` 与 `/off` 先写入 `storage.kv@1`，写入成功后才更新内存状态并回复成功；写入失败时抛出错误，指令回复「开启群对话失败，未生效，请稍后再试。」或「关闭群对话失败，未生效，请稍后再试。」且内存状态不变。读取时 `"1"`/`"0"` 会更新最近已知状态，其他值按 `groupDefaultEnabled`；KV 存在但读取失败时优先使用最近已知状态，没有最近已知状态则按关闭处理（fail-closed）并输出一次 `storage-fallback` 日志，不会回退 `groupDefaultEnabled` 放行。`storage.kv@1` 缺失时降级为模块实例内存 `Map` 并输出一次 `storage-fallback` 日志，该降级不跨实例持久化，生产部署需配置 `storage.kv@1`。
 
 ## 日志脱敏与指标
 
@@ -139,7 +139,7 @@ message.received
 - `maxMessages` 为 0 时仍会把当前用户输入补入模型消息，确保当前问题不被窗口裁掉。
 - 未提供适配器时所有回复均被忽略并计入 `no-adapter`；账户核验不匹配计入 `adapter-account-mismatch` 且不发送。
 - 自定义 `aiService`/`sessionService` 缺失时仍返回错误回复并保持模块可卸载，不会停留在 `PENDING`。
-- 群开关旧键仅兼容读取，新写入只写 v2 键；空字段目标按 fail-closed 处理。
+- 群开关仅使用 v2 键，不读取旧键、不做旧数据迁移；空字段目标按 fail-closed 处理。
 
 ## 示例
 

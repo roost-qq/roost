@@ -126,6 +126,19 @@ test("check-l1 reports syntax errors without dumping file contents", () => {
   });
 });
 
+test("check-l1 allows ui-cli offline audit fs/path imports and rejects other node built-ins", () => {
+  withTempRoot((root) => {
+    writePackage(root, "ui-cli", {
+      "audit.ts": 'import { existsSync } from "node:fs";\nimport { join } from "node:path";\nexport const ok = existsSync(join("a"));\n',
+    });
+    assert.equal(runL1({ root }).ok, true);
+    writePackage(root, "ui-cli", {
+      "audit.ts": 'import { spawn } from "node:child_process";\nexport const run = spawn;\n',
+    });
+    assert.equal(runL1({ root }).ok, false);
+  });
+});
+
 test("check-l1 enforces workspace-only package dependencies", () => {
   withTempRoot((root) => {
     writePackage(root, "kernel", { "index.ts": "export const x = 1;\n" }, {

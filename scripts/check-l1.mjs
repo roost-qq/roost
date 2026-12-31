@@ -34,6 +34,7 @@ function findLine(text, needle) {
 function isNodeAllowed(packageDir, specifier) {
   if (packageDir === "host-node" || packageDir === "cli") return true;
   if (packageDir === "depot") return specifier === "node:crypto";
+  if (packageDir === "ui-cli") return specifier === "node:fs" || specifier === "node:path";
   return false;
 }
 

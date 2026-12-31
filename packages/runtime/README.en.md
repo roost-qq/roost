@@ -1,0 +1,72 @@
+---
+id: PKG-RUNTIME-EN
+title: "@roost/runtime Shared Runtime Assembly and Configuration Layer"
+lang: en
+type: readme
+status: active
+updated: 2026-12-31
+tags: [runtime, config, assembly, redaction]
+summary: Shared runtime assembly for CLI/WebUI/sandbox: environment validation and redacted summary, host-node+SQLite+session+provider+agent-command+adapters, bounded readiness, reverse cleanup and local send/reply bridge.
+related: [PKG-RUNTIME, PKG-UI-CLI-EN, PKG-ADAPTER-LOCAL-EN]
+---
+
+# @roost/runtime
+
+## Purpose
+
+`@roost/runtime` is the shared 0.1 runtime assembly and configuration layer (a library package, not a kernel module; it never imports `node:fs`/`node:sqlite`/`node:path` and opens databases only through the `@roost/host-node` Host API). `roost chat`, `roost run` and the upcoming `ui-web`, `roost serve` and `roost sandbox` (030) reuse the same assembly so all surfaces run on the same kernel behavior.
+
+## `loadRuntimeConfig({ env, mode, overrides? })`
+
+- `mode` accepts only `"qq" | "local"`. Any `ROOST_*` variable in `env` outside the allowlist below is rejected with `ROOST-E-RUNTIME-002` (never silently ignored; no legacy config compatibility).
+- `overrides` take precedence over matching `env` values. `adapters` may be `["local"]`, `["qq"]` or `["local", "qq"]` (for 030 multi-channel reuse); defaults are `["qq"]` for `qq` mode and `["local"]` for `local` mode.
+
+### Full environment variable table
+
+| Variable | Required when | Default | Validation / notes |
+|---|---|---|---|
+| `ROOST_AI_BASE_URL` | always | — | http/https URL with host, no `?`/`#`; trailing slashes stripped; requests go to `${baseUrl}/chat/completions` |
+| `ROOST_AI_API_KEY` | always | — | non-empty string; added to agent `secrets`, never in summary or errors |
+| `ROOST_AI_MODEL` | always | — | non-empty string; passed to provider and agent |
+| `ROOST_AI_TIMEOUT_MS` | optional | provider default 60000 | positive integer |
+| `ROOST_AI_MAX_RETRIES` | optional | provider default 2 | non-negative integer |
+| `ROOST_QQ_APP_ID` | when `qq` adapter enabled | — | non-empty string (not a secret; appears in listening output) |
+| `ROOST_QQ_CLIENT_SECRET` | when `qq` adapter enabled | — | non-empty string; added to `secrets`, never exposed |
+| `ROOST_DATA_DIR` | optional | `~/.roost` (resolved by host-node) | non-empty path; appears in summary `dataDir` when set |
+| `ROOST_OWNERS` | optional | empty | comma-separated `platform:id` or raw id (e.g. `local:local-user`); entries non-empty, free of whitespace/control chars and valid identity syntax |
+| `ROOST_ADMINS` | optional | empty | same as `ROOST_OWNERS` |
+| `ROOST_GROUP_DEFAULT_ENABLED` | optional | `true` | `true`/`false`/`1`/`0` |
+| `ROOST_CHAT_BOT_ID` | optional | `local-bot` | non-empty, no whitespace/control chars; local adapter `id` equals default inbound `botId` |
+| `ROOST_SYSTEM_PROMPT` | optional | agent-command default | string (empty string omits system message) |
+| `ROOST_READY_TIMEOUT_MS` | optional | `15000` | positive integer milliseconds bounding startup/readiness wait |
+
+`summary` (`RuntimeConfigSummary`) fields: `mode`, `model`, `baseUrl` (only `scheme://host[:port]`, userinfo/path/query/hash stripped), `dataDir`, `owners` (count), `admins` (count), `adapters`, `groupDefaultEnabled`, `chatBotId`, `modules` (assembled module names). The summary never contains `apiKey`, `clientSecret` or `Authorization` headers.
+
+## `createRoostRuntime(options)`
+
+- Input: pass `config` (from `loadRuntimeConfig`) or `env`/`mode`/`overrides` (loaded internally). Injectables: `fetchImpl` (model), `sleepImpl`, `now`, `logger` (written to stderr by callers), `adapterModule` (single-adapter override) or `adapterModules`/`adapterModuleConfigs` (per-adapter-id overrides), `qqOptions` (QQ socket/fetch test injection) and `readyTimeoutMs`. Overridden adapter modules also receive that adapter's default config (such as QQ `appId`/`clientSecret`); callers must not log them.
+- Order: `createNodeHostRuntime({ dataDir })` → `ctx.provide("host@1", host)` plus `closeAll` effect → `storage-sqlite` (`file: "roost.db"`) → `session-builtin` (same `roost.db`, sharing via the 025 isolated module schema records) → `ai-provider-openai-compatible` → `agent-command` (owners/admins/systemPrompt/groupDefault, `secrets` including AI key and QQ secret) → configured adapters (`localAdapterModule` and/or `qqOfficialModule`).
+- Readiness: awaits all fiber `ready` promises, then checks each adapter service `adapter.<id>@1` and awaits `bot.ready` (QQ gateway READY) under one bounded deadline.
+- Failure/timeout: runs `dispose()` (`ctx.dispose()` reverse disposal + `hostRuntime.closeAll()`) and rethrows `RuntimeError` (`ROOST-E-RUNTIME-003`, message redacted for secrets), leaving no listeners or open DB handles.
+- Return contract (`RoostRuntime`, reused directly by 030):
+
+| Field | Type / description |
+|---|---|
+| `ctx` / `kernel` | The same root kernel `Kernel` (`Context`) |
+| `hostRuntime` | `NodeHostRuntime` (`host`, `closeAll()`) |
+| `config` | Full resolved config (contains secrets; never publish); its `summary` reflects the actual `dataDir` |
+| `summary` | Redacted config summary |
+| `ready` | Resolved `Promise<void>` (`createRoostRuntime` returns only after readiness) |
+| `fibers` | Snapshot of loaded fibers |
+| `dispose()` | Idempotent async function returning the same promise on repeated calls; runs `ctx.dispose()` then `closeAll()` |
+| `local?` | Present when the local adapter is loaded: `{ adapter, send(input): string, replies(listener): () => void }`. `send` emits local inbound and returns the message `id` synchronously; `replies` subscribes to outbound messages and returns an unsubscribe |
+| `whenIdle()` | Awaits `agent@1` `whenIdle()` for tests and CLI turn ordering |
+| `status()` | `{ ok:true, mode, state: "ready"|"disposed", summary, adapters, fibers }` (secret-free) |
+
+## Error codes
+
+- `ROOST-E-RUNTIME-001`: missing or blank required configuration.
+- `ROOST-E-RUNTIME-002`: invalid config value, malformed `ROOST_OWNERS`/`ROOST_ADMINS`, unknown `ROOST_*` variable, unsupported mode/adapter list.
+- `ROOST-E-RUNTIME-003`: module/database/adapter load failure or readiness/gateway READY timeout.
+
+The CLI (`run`/`chat`) exits with code 1 for config or startup failures and code 2 for usage errors.

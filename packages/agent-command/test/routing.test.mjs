@@ -305,32 +305,33 @@ test("group switch key rejects empty fields and store fails closed for malformed
   assert.equal(kv.store.size, 0);
 });
 
-test("group switch reads legacy keys, writes only v2 keys and lets v2 take precedence", async () => {
+test("group switch never reads legacy keys, writes only v2 keys and fails closed on KV read errors", async () => {
   const kv = createFakeKv();
   const legacyKey = "group-switch:qq-official:app1:g1";
   const v2Key = groupSwitchKey({ platform: "qq-official", botAccount: "app1", channelId: "g1" });
   await kv.set("agent-command", legacyKey, "0");
   const store = createGroupSwitchStore({ kv: () => kv, namespace: "agent-command", defaultEnabled: true });
   const target = { platform: "qq-official", botAccount: "app1", channelId: "g1" };
-  assert.equal(await store.isEnabled(target), false);
+  assert.equal(await store.isEnabled(target), true);
   await store.setEnabled(target, true);
   assert.equal(kv.store.get(`agent-command\u001f${v2Key}`), "1");
   assert.equal(kv.store.get(`agent-command\u001f${legacyKey}`), "0");
   assert.equal(await store.isEnabled(target), true);
-  assert.equal(kv.store.size, 2);
 
-  const freshKv = createFakeKv();
-  const fresh = createGroupSwitchStore({ kv: () => freshKv, namespace: "agent-command", defaultEnabled: true });
-  await fresh.setEnabled(target, false);
-  assert.equal(freshKv.store.size, 1);
-  assert.equal(freshKv.store.has(`agent-command\u001f${legacyKey}`), false);
+  await kv.set("agent-command", legacyKey, "0");
+  assert.equal(await store.isEnabled(target), true, "legacy key 0 must not disable v2");
+  await kv.set("agent-command", v2Key, "0");
+  await kv.set("agent-command", legacyKey, "1");
+  assert.equal(await store.isEnabled(target), false, "legacy key 1 must not enable v2");
+  await kv.set("agent-command", v2Key, "unexpected");
+  assert.equal(await store.isEnabled(target), true, "invalid v2 value uses default without legacy fallback");
 
-  await freshKv.set("agent-command", legacyKey, "1");
-  await freshKv.set("agent-command", v2Key, "0");
-  assert.equal(await fresh.isEnabled(target), false);
-
+  await kv.set("agent-command", v2Key, "1");
+  assert.equal(await store.isEnabled(target), true);
+  const failClosed = createGroupSwitchStore({ kv: () => kv, namespace: "agent-command", defaultEnabled: true });
   kv.get = async () => {
     throw new Error("read down");
   };
+  assert.equal(await failClosed.isEnabled(target), false);
   assert.equal(await store.isEnabled(target), true);
 });

@@ -60,13 +60,13 @@ related: [PKG-SESSION-BUILTIN-EN]
 
 ## scopeId 规则与限制（0.1）
 
-`resolveScopeId(chat, policy?)` 返回以 `scp2_` 开头的不透明标识，内容为 `base64url(encodeKey(["scp2", platform, botAccount, kind, ...tail]))`：结构化 JSON 数组编码保证字段含 `:`、U+001F、NUL、引号、Unicode 或孤立代理项时也不会碰撞，输出为 URL/键安全的确定性字符串，跨进程稳定，不解析也不生成旧 `chatId`/`sessionKey` 模板。`decodeScopeId(id)` 可把 `scp2_` 标识还原为结构化字段；旧 `scp_` 标识与畸形输入返回 `undefined`。
+0.1 仅支持 v2 标识（`scp2_`），不提供旧格式（旧 `scp_`、`chatId`/`sessionKey` 模板）兼容。`resolveScopeId(chat, policy?)` 返回以 `scp2_` 开头的不透明标识，内容为 `base64url(encodeKey(["scp2", platform, botAccount, kind, ...tail]))`：结构化 JSON 数组编码保证字段含 `:`、U+001F、NUL、引号、Unicode 或孤立代理项时也不会碰撞，输出为 URL/键安全的确定性字符串，跨进程稳定。`decodeScopeId(id)` 只接受合法的 `scp2_` 标识并还原其结构化字段；其它输入一律返回 `undefined`。
 
 - 群、频道、线程默认 `per-chat`：按 `platform + botAccount + container.kind + container.id` 隔离（线程同时纳入 `parentId`）。
 - 私聊默认 `per-channel-peer`：按 `platform + botAccount + peerId` 隔离，`peerId` 缺省时依次回退到 `senderId` 与 `container.id`。
 - 私聊 `per-channel`：按 `platform + botAccount + container.id` 隔离，忽略 `peerId`。
 - 0.1 仅支持上述两种 `dmScope`、`per-chat` 容器模式与 `group: "group-shared"`（默认值，可显式传入）；`per-thread`、`per-guild`、`linked-channels`、`per-member`、`hybrid`、`per-peer`、`main` 等模式以及任何显式 `memoryScope`、`threadInherit` 取值（包括 `"none"`）在 0.2 及以后提供，当前传入会在生成标识前抛出以 `scope:` 开头的明确错误。
-- 新旧键兼容/迁移口径：新版本只生成 `scp2_`；旧版本写入的 `scp_` 历史记录保留在原库中、不自动重写，也不会被 `resolveScopeId` 再次生成。升级后若需延续旧会话历史，由调用方/迁移工具按旧 `scp_` 标识显式映射或搬运数据；0.1 不内置自动迁移。
+- 键格式口径：0.1 只生成与解析 `scp2_` 标识，不提供旧 `scp_` 格式兼容或自动迁移工具；历史数据清理与重建属于运维操作，不在模块内隐式执行。
 
 ## 失败条件
 

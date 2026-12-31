@@ -1,0 +1,26 @@
+{
+  "name": "@roost/ui-cli",
+  "version": "0.1.0",
+  "description": "Roost command line UI module and command catalog (ui-cli)",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "manifest.json", "README.md", "README.en.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@roost/runtime": "workspace:*",
+    "@roost/sdk": "workspace:*",
+    "@roost/test-kit": "workspace:*"
+  },
+  "engines": { "node": ">=24" }
+}
