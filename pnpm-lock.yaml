@@ -230,6 +230,9 @@ importers:
       '@roost/adapter-qq-official':
         specifier: workspace:*
         version: link:../adapter-qq-official
+      '@roost/agent-command':
+        specifier: workspace:*
+        version: link:../agent-command
       '@roost/depot':
         specifier: workspace:*
         version: link:../depot
@@ -315,6 +318,8 @@ importers:
         specifier: workspace:*
         version: link:../storage-sqlite
 
+  packages/scenario-core: {}
+
   packages/sdk: {}
 
   packages/session-builtin:
@@ -348,6 +353,9 @@ importers:
       '@roost/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@roost/scenario-core':
+        specifier: workspace:*
+        version: link:../scenario-core
       '@roost/sdk':
         specifier: workspace:*
         version: link:../sdk

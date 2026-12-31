@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@roost/adapter-qq-official": "workspace:*",
+    "@roost/agent-command": "workspace:*",
     "@roost/depot": "workspace:*",
     "@roost/host-node": "workspace:*",
     "@roost/kernel": "workspace:*",

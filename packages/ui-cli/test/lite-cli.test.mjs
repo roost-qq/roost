@@ -113,7 +113,7 @@ test("lite-cli artifact runs version/help/doctor/audit offline from isolated dir
     assert.equal(auditReport.ok, true);
     const expectedCommands = JSON.parse(readFileSync(join(root, "docs", "commands.json"), "utf8")).commands.length;
     assert.equal(auditReport.summary.commands, expectedCommands);
-    assert.equal(auditReport.summary.scenarios, 8);
+    assert.equal(auditReport.summary.scenarios, 13);
   } finally {
     rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     rmSync(cwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });

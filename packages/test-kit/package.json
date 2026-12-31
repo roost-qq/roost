@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@roost/kernel": "workspace:*",
+    "@roost/scenario-core": "workspace:*",
     "@roost/sdk": "workspace:*"
   },
   "engines": { "node": ">=24" }

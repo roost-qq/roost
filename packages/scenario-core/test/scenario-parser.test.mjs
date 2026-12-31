@@ -4,7 +4,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ScenarioParseError, parseScenarioYaml } from "../src/index.ts";
+import {
+  ScenarioParseError,
+  parseScenarioYaml,
+  validateScenarioExpect,
+} from "../src/index.ts";
+import * as testKit from "@roost/test-kit";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const examplePath = join(here, "..", "..", "..", "scenarios", "adapter-qq-official", "echo-private.scenario.yaml");
@@ -100,4 +105,55 @@ test("parseScenarioYaml reports readable errors with source and line number", ()
     () => parseScenarioYaml("id: x\n\tbad: indent\n"),
     (error) => error instanceof ScenarioParseError && error.line === 2 && /tabs/.test(error.message),
   );
+});
+
+test("test-kit re-exports the exact scenario-core symbols without duplicated parser logic", () => {
+  assert.equal(testKit.ScenarioParseError, ScenarioParseError);
+  assert.equal(testKit.parseScenarioYaml, parseScenarioYaml);
+  assert.equal(testKit.validateScenarioExpect, validateScenarioExpect);
+});
+
+test("parseScenarioYaml rejects __proto__ mapping keys at any level without polluting prototypes", () => {
+  for (const yaml of [
+    "__proto__: polluted\nid: SC-PROTO\nexpect:\n  silent: true\n",
+    'id: SC-PROTO\n"__proto__":\n  polluted: yes\nexpect:\n  silent: true\n',
+    'id: SC-PROTO\ngiven:\n  modules:\n    - module: x\n      config:\n        "__proto__": bad\nexpect:\n  silent: true\n',
+  ]) {
+    assert.throws(
+      () => parseScenarioYaml(yaml, "proto.yaml"),
+      (error) => {
+        assert.ok(error instanceof ScenarioParseError);
+        assert.match(error.message, /proto\.yaml:\d+: forbidden mapping key "__proto__"/);
+        return true;
+      },
+    );
+  }
+  assert.equal(Object.prototype.polluted, undefined);
+  assert.equal({}.polluted, undefined);
+});
+
+test("parseScenarioYaml bounds nesting depth and still accepts reasonable nesting", () => {
+  const deepLines = ["id: SC-DEEP", "root:"];
+  for (let level = 1; level <= 80; level += 1) {
+    deepLines.push(`${"  ".repeat(level)}k${level}:`);
+  }
+  deepLines.push(`${"  ".repeat(81)}leaf: value`, "expect:", "  silent: true");
+  assert.throws(
+    () => parseScenarioYaml(deepLines.join("\n"), "deep.yaml"),
+    (error) => error instanceof ScenarioParseError && /maximum nesting depth exceeded/.test(error.message),
+  );
+
+  const okLines = ["id: SC-OK-DEPTH", "root:"];
+  for (let level = 1; level <= 10; level += 1) {
+    okLines.push(`${"  ".repeat(level)}k${level}:`);
+  }
+  okLines.push(`${"  ".repeat(11)}leaf: value`, "expect:", "  silent: true");
+  const parsed = parseScenarioYaml(okLines.join("\n"));
+  assert.equal(parsed.expect.silent, true);
+});
+
+test("validateScenarioExpect is exported and enforces non-empty assertions", () => {
+  assert.throws(() => validateScenarioExpect("SC-V", undefined), /at least one assertion/);
+  assert.throws(() => validateScenarioExpect("SC-V", { silent: false }), /at least one assertion/);
+  assert.deepEqual(validateScenarioExpect("SC-V", { silent: true }), { silent: true });
 });

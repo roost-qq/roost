@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-AGENT-005
+module: agent-command
+title: 多轮会话记忆与私聊 /reset 会话重置交互
+given:
+  platform: qq-official
+  sessionType: private
+  appId: test-app
+  modules:
+    - module: agent-command
+      config:
+        llm:
+          script:
+            - content: "你叫小明，已记下。"
+            - content: "你刚才说你叫小明。"
+            - content: "重置完成后的回答"
+        agent:
+          maxMessages: 20
+          maxChars: 4000
+when:
+  - event: message
+    type: c2c
+    id: m1
+    content: "我叫小明"
+    sender: u1
+    channel: dm-mem
+  - event: message
+    type: c2c
+    id: m2
+    content: "我叫什么？"
+    sender: u1
+    channel: dm-mem
+  - event: message
+    type: c2c
+    id: m3
+    content: "/reset"
+    sender: u1
+    channel: dm-mem
+  - event: message
+    type: c2c
+    id: m4
+    content: "重置后再问"
+    sender: u1
+    channel: dm-mem
+expect:
+  replies:
+    - segments:
+        - type: text
+          text: "你叫小明，已记下。"
+      channel:
+        id: dm-mem
+        type: private
+    - segments:
+        - type: text
+          text: "你刚才说你叫小明。"
+      channel:
+        id: dm-mem
+        type: private
+    - segments:
+        - type: text
+          text: "已重置当前会话历史。"
+      channel:
+        id: dm-mem
+        type: private
+    - segments:
+        - type: text
+          text: "重置完成后的回答"
+      channel:
+        id: dm-mem
+        type: private

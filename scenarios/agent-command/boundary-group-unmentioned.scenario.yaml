@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-AGENT-002
+module: agent-command
+title: 群聊未提及静默与私聊直通边界
+given:
+  platform: qq-official
+  sessionType: mixed
+  appId: test-app
+  modules:
+    - module: agent-command
+      config:
+        llm:
+          script:
+            - content: "私聊收到，直通回复。"
+        agent:
+          trigger:
+            groupPassthrough: mention
+            # 沙箱 groupAt 消息不携带显式 mention 段；置空 mentionPlatforms 可关闭 qq-official
+            # 隐式 @ 判定，从而真实走到默认 groupPassthrough=mention 的未提及分支。
+            mentionPlatforms: []
+when:
+  - event: message
+    type: groupAt
+    id: m1
+    content: "群里普通发言（未 @ 机器人）"
+    sender: u2
+    groupId: g-boundary
+  - event: message
+    type: c2c
+    id: m2
+    content: "私聊直接提问"
+    sender: u1
+    channel: dm-boundary
+expect:
+  replies:
+    - segments:
+        - type: text
+          text: "私聊收到，直通回复。"
+      channel:
+        id: dm-boundary
+        type: private
