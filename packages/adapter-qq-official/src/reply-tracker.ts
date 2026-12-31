@@ -29,6 +29,8 @@ export interface PassiveReplyReservation {
 }
 export interface GroupReplyTracker {
   recordInbound(input: GroupReplyInbound): void;
+  /** Remaining automatic passive slots (0 when untracked/expired/exhausted). */
+  availableAutoReplies(input: GroupReplyTarget): number;
   reserveAutoReply(input: GroupReplyTarget): PassiveReplyReservation | undefined;
   reserveExplicitReply(input: GroupReplyInbound): PassiveReplyReservation;
   clear(): void;
@@ -89,6 +91,12 @@ export function createGroupReplyTracker(now: () => number = Date.now): GroupRepl
       }
       setBounded({ map: states, key, value: state, max: MAX_TRACKED_STATES });
       setBounded({ map: latest, key: input.groupId, value: state, max: MAX_TRACKED_GROUPS });
+    },
+    availableAutoReplies(input: GroupReplyTarget): number {
+      const state = latest.get(input.groupId);
+      if (!state) return 0;
+      if (now() - state.receivedAt > PASSIVE_REPLY_WINDOW_MS) return 0;
+      return Math.max(0, MAX_PASSIVE_REPLIES - state.autoReplies - state.inFlight);
     },
     reserveAutoReply(input: GroupReplyTarget): PassiveReplyReservation | undefined {
       const state = latest.get(input.groupId);

@@ -27,8 +27,11 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 | `apiBase` | `string` | 否 | OpenAPI 基础地址，默认 `https://api.sgroup.qq.com` |
 | `tokenEndpoint` | `string` | 否 | access token 接口地址，默认 `https://bots.qq.com/app/getAppAccessToken` |
 | `heartbeatTimeoutMs` | `number` | 否 | 网关心跳 ACK 超时（毫秒），默认 `45000`；超时后关闭旧连接并按退避重连 |
+| `faceImages` | `"auto" \| "off"` | 否 | 表情图片出站模式：`auto`（默认，按需下载/上传图片表情）或 `off`（关闭图片出站，全部剥离为纯文本，除 QQ API 外不发任何请求）；对应 `ROOST_QQ_FACE_IMAGES` |
+| `faceImageDir` | `string` | 否 | 本地表情图目录（`<faceId>.png` / `<faceId>.jpg` 覆盖，优先级最高）；对应 `ROOST_QQ_FACE_IMAGE_DIR` |
+| `dataDir` | `string` | 否 | 表情图磁盘缓存根目录（缓存位于 `<dataDir>/qq-face-images`）；生产由 Host API `host.dataDir` 注入 |
 
-`fetchImpl`、`socketFactory` 与 `now`（时间源，默认 `Date.now`）为测试注入点，生产环境无需设置。
+`fetchImpl`、`socketFactory`、`now`（时间源，默认 `Date.now`）、`mediaFs`（二进制文件系统端口）、`faceImageService`、`uploader` 与 `host` 为测试/嵌入注入点，生产环境无需设置。
 
 ## 建议环境变量
 
@@ -41,8 +44,8 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 
 - 支持入站事件：`GROUP_AT_MESSAGE_CREATE`（群 @）与 `C2C_MESSAGE_CREATE`（私聊），归一后经 `message.received` 交给内核；其余事件忽略。
 - 入站 `content` 在适配器边界解析 `<faceType=...>` 表情标记为结构化 face 段（含 `faceType`/`faceId?`/`ext?` 原始字段与 `@roost/qq-face` 归一化的 `kind`/`name?`/`display`），文本按原顺序保留为 `text` 段；纯文本消息结果与既有 `[{type:"text", text}]` 一致。
-- 出站：按 `channel.type` 调用群消息或私聊消息接口，`reply` 段映射为 `msg_id`；群消息携带 `msg_id` 时同时带 `msg_seq`。
-- 能力声明服务 `adapter.qq-official.capabilities@1`：`markdown: false`、`buttons: false`、`recall: false`、`edit: false`、`mediaUpload: false`、`maxTextLen: 2000`、`rateLimit: 5`。
+- 出站：按 `channel.type` 调用群消息或私聊消息接口，`reply` 段映射为 `msg_id`；群消息携带 `msg_id` 时同时带 `msg_seq`。文本与系统表情按文档顺序分条发送：文本为 `msg_type:0`，系统表情经 `@roost/qq-media` 上传后为 `msg_type:7`（`media:{file_info}`、`content:" "`），图片同样消耗被动回复配额并递增 `msg_seq`。
+- 能力声明服务 `adapter.qq-official.capabilities@1`：`markdown: false`、`buttons: false`、`recall: false`、`edit: false`、`mediaUpload: true`（仅用于表情图片出站）、`maxTextLen: 2000`、`rateLimit: 5`。
 - 服务名：`adapter.qq-official@1`（机器人实例）、`adapter.qq-official.capabilities@1`（能力声明）。
 
 ## 群聊被动回复
@@ -60,14 +63,15 @@ QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需�
 
 - 入站解析：`<faceType=1,faceId="187",ext="...">` 先做结构化解析（支持单/双引号、引号内逗号与转义引号、任意属性顺序），再经 `@roost/qq-face` 归一化：`faceType=1`（系统小黄脸）以 base64 `ext` 中的官方名称为权威，缺失时按协议 `faceId` 查表，仍未知时安全占位 `【表情】`；`faceType=4/6`（表情包/超级表情）仅从 `ext` 取名（`[表情包: 名称]`/`[表情包]`），**绝不查小黄脸表**；未知/畸形 `faceType` 归一为 `kind:"unknown"`（`[表情]`）。未闭合或畸形标记（缺少 `>`、属性无 `=`、引号未闭合、标签内出现 `<` 等）原样保留为文本，不崩溃、不丢字；`ext` 非法/超长/含控制字符或尖括号时拒绝取名且不回显原始串。
 - 模型可见语法：系统表情为 `【表情: 名称】`（全/半角冒号与空白容忍），表情包为 `[表情包: 名称]`/`[表情包]`（仅上下文，不可发送）。不再产生旧 `[face:<type>]` 占位；历史文本中的 `[face:N]` 在出站时清除。
-- 出站编码：拼接文本段后由注入的 QQ codec（`@roost/qq-face`）把 `【表情: 名称】`（含别名）映射为 QQ 原生表情字符 `String.fromCharCode(0x14, faceId)`（协议 `faceId`，不是 `faceType`）；未知名称、表情包标记与半截标记直接丢弃，不残留字面量；合法残留原始 `<faceType=...>` 标签转换为其规范显示文本，畸形 `<faceType=` 前缀丢弃，保证出站 `content` 永不包含原始表情标记串。结构化 face 段同样按 `display`/`kind` 走该管线。
-- Markdown / 不支持控制字符的通道：`toQQPayload` 传 `markdownSafe: true`（或 codec 声明 `markdownSafe`）时**剥离**全部表情标记而不注入 `0x14` 控制字符。
-- 截断与空内容：`maxTextLen` 截断不切开代理对，也不切开 `0x14+faceId` 码元对（尾部悬挂 `0x14` 一并去除）；清洗后 `content` 为空的消息在发送层拒绝发送（与 agent-command 交付空文本语义对齐），调用方收到明确的发送失败。
-- 文本截断（`toQQPayload` 的 `maxTextLen` 与 `openapi` 错误摘要）按码点/代理对边界裁剪并把孤立代理项替换为 U+FFFD，不残留代理码元。`0x14+faceId` 官方文档未作规定，标注为真机实测/社区口径（NapCat），待真机复测确认。
+- 出站图片表情（不再发 `0x14`）：`【表情: 名称】`（含别名、全/半角冒号与空白）由 `@roost/qq-face` 的 `planFaceOutbound` 规划为有序文本/表情片段；未知名称、表情包标记、半截标记、裸 `【表情】`、遗留 `[face:N]` 与原始 `<faceType=...>` 一律清洗/丢弃，绝不输出字面标记或 `0x14` 控制字符。系统表情经 `@roost/qq-media` 按需获取图片（本地目录覆盖 → `dataDir/qq-face-images` 缓存 → 白名单 https 下载 QFace `assets/qq_emoji/<faceId>/png/<faceId>.png`，128×128；超时、≤512KB、≤2048px、PNG/JPEG 魔数与 content-type 一致、重定向域名白名单、原子落盘、磁盘缓存上限与失败负缓存），再经 `POST /v2/{groups|users}/{id}/files`（`file_type:1`、`file_data` base64、`file_name`、`srv_send_msg:false`）上传并以 `msg_type:7`（`media:{file_info}`、`content:" "`）发送；`file_info` 按内容哈希在场景+目标维度有界 LRU 缓存并按返回 `ttl` 过期。**表情图来自腾讯官方，不随仓库或发布物分发**，仅按需下载到用户本机；QFace 无图的旧/超级表情自动降级为纯文本。
+- 降级与配额：`ROOST_QQ_FACE_IMAGES=off`、无图/下载失败/超时/非图片/超限、上传失败/畸形响应或图片发送失败时，丢弃该表情并把相邻文本合并为一条 `msg_type:0` 纯文本（不丢正文、不重试风暴、错误摘要脱敏）；关闭图片出站后除 QQ API 外不发任何网络请求。单条被动回复（每条 `msg_id` 最多 5 次）内文本与图片有序分条并共享配额；超配额优先保留文本、按剩余配额裁剪图片，配额耗尽降级为不带 `msg_id` 的主动文本；纯表情且全部图片不可用时拒绝发送空消息。
+- Markdown / 不支持控制字符的通道：`markdownSafe: true`（或 codec 声明 `markdownSafe`）时**只剥离**全部表情标记，不发图片、不产生控制字符。
+- 截断与空内容：`maxTextLen` 截断不切开代理对、不残留控制字符；清洗后 `content` 为空的消息在发送层拒绝发送（与 agent-command 交付空文本语义对齐），调用方收到明确的发送失败。
+- 文本截断（`toQQPayload` 的 `maxTextLen` 与 `openapi` 错误摘要）按码点/代理对边界裁剪并把孤立代理项替换为 U+FFFD，不残留代理码元；`0x14+faceId` 已废弃（仅 `decodeFaceChars` 用于读取历史日志）。
 
 ## 限制
 
-首期仅支持文本消息收发，覆盖私聊与群 @ 两种场景；不支持图片、语音、视频、文件等媒体上传，不支持频道（guild）全量事件、按钮与键盘、消息撤回 API（`recall` 声明为 `false`，待实现撤回接口后再开启）。网关在发送心跳后若超过 `heartbeatTimeoutMs` 未收到 ACK 或任何合法下行消息，会关闭旧 socket 并按指数退避重连；模块卸载（含连接未完成时的卸载）会立即关闭迟到连接、不注册服务且不残留定时器。真实联调需要有效的 QQ 开放平台凭据，单元测试全部使用 mock，不访问真实网络。
+首期支持文本消息收发与系统表情图片出站，覆盖私聊与群 @ 两种场景；不支持用户上传图片/语音/视频/文件等其他媒体上传，不支持频道（guild）全量事件、按钮与键盘、消息撤回 API（`recall` 声明为 `false`，待实现撤回接口后再开启）。网关在发送心跳后若超过 `heartbeatTimeoutMs` 未收到 ACK 或任何合法下行消息，会关闭旧 socket 并按指数退避重连；模块卸载（含连接未完成时的卸载）会立即关闭迟到连接、不注册服务且不残留定时器，并中止未完成的图片下载与清理上传缓存。真实联调需要有效的 QQ 开放平台凭据，单元测试全部使用 mock，不访问真实网络。
 
 ## 场景覆盖
 

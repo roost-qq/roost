@@ -155,7 +155,15 @@ function defaultAdapterConfig(plan: { id: AdapterId }, state: AssemblyState): un
   }
   const qq = state.config.qq;
   if (!qq) throw new RuntimeError("ROOST-E-RUNTIME-002", "QQ adapter requires ROOST_QQ_APP_ID and ROOST_QQ_CLIENT_SECRET");
-  return { ...state.options.qqOptions, appId: qq.appId, clientSecret: qq.clientSecret };
+  const faceImages = state.options.qqOptions?.faceImages ?? state.config.faceImages.mode;
+  const faceImageDir = state.options.qqOptions?.faceImageDir ?? state.config.faceImages.localDir;
+  return {
+    ...state.options.qqOptions,
+    appId: qq.appId,
+    clientSecret: qq.clientSecret,
+    faceImages,
+    ...(faceImageDir === undefined ? {} : { faceImageDir }),
+  };
 }
 
 function defaultAdapterModule(id: AdapterId): ModuleDefinition<unknown> {

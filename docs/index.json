@@ -316,6 +316,50 @@
       "hash": "fc0cb0ad3a4342da1ef9a522013848424b739e859f46416c9f632aa07712d61c"
     },
     {
+      "id": "PM-0004",
+      "title": "PM-0004 原生 0x14 表情在 PC QQ 不可用与图片表情出站修复复盘",
+      "lang": "zh-CN",
+      "type": "postmortem",
+      "status": "active",
+      "updated": "2026-12-31",
+      "tags": [
+        "postmortem",
+        "qq-official",
+        "face",
+        "media-upload",
+        "degradation"
+      ],
+      "summary": "记录 032 引入的 0x14+faceId 原生表情出站在 PC QQ 显示豆腐块的真机缺陷：根因（未继承 2026-11-22 真机结论、未做 PC 端验收）、修复（移除 0x14，改走 QQ 官方富媒体 /files 上传 + msg_type=7 图片表情，按需下载与降级剥离）、失败降级矩阵与防复发（历史真机结论入调研清单、PC 端真机验收门禁）。",
+      "related": [
+        "PM-0003",
+        "R-004"
+      ],
+      "path": "docs/postmortems/0004-native-face-pc-unusable.md",
+      "hash": "ca7f106068b52b99c56ef0f259522c3e4f39d50845c5502b8d41fcedad91f264"
+    },
+    {
+      "id": "PM-0004-EN",
+      "title": "PM-0004 Native 0x14 faces unusable on PC QQ and the image-face outbound fix",
+      "lang": "en",
+      "type": "postmortem",
+      "status": "active",
+      "updated": "2026-12-31",
+      "tags": [
+        "postmortem",
+        "qq-official",
+        "face",
+        "media-upload",
+        "degradation"
+      ],
+      "summary": "Registers the real-device defect introduced by 032 where 0x14+faceId native faces render as tofu on PC QQ: root causes (the 2026-11-22 real-device conclusion was not inherited, no PC acceptance gate), the fix (remove 0x14, use official rich-media /files upload + msg_type=7 image faces with on-demand assets and stripping fallback), the degradation matrix and recurrence prevention (historical device conclusions in the research checklist, PC real-device acceptance gate).",
+      "related": [
+        "PM-0003",
+        "R-004"
+      ],
+      "path": "docs/postmortems/0004-native-face-pc-unusable.en.md",
+      "hash": "7c21dfca935b76a2b21ebae4e274aa524c550ded62c0e529620b4be0ca0af7ab"
+    },
+    {
       "id": "ROOST-PLAN-001",
       "title": "Roost 产品线规划",
       "lang": "zh-CN",

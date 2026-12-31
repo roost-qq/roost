@@ -195,23 +195,6 @@ test("docs-lint permits dmScope main-session phrasing and ignores code fences an
   });
 });
 
-test("docs-lint narrow temporary exemption applies only to the named 035-owned file", () => {
-  withTempRoot((root) => {
-    const allowed = writeFixture(root, {
-      rules: { "rules/R-004-qq-face-text.md": "# 规则\n\n真机复测由主会话执行。\n" },
-      files: { "rules/R-004-qq-face-text.en.md": "# Rule\n\nReal-device check remains for the main session.\n" },
-    });
-    assert.deepEqual(allowed, { name: "docs", ok: true, violations: [] });
-  });
-  withTempRoot((root) => {
-    const denied = writeFixture(root, {
-      docs: { "docs/guide.md": "# 指南\n\n真机复测由主会话执行。\n" },
-    });
-    assert.equal(denied.ok, false);
-    assert.ok(denied.violations.some((v) => v.startsWith(`docs/guide.md:${FM_OFFSET + 3} 文档禁词命中`)), denied.violations.join("\n"));
-  });
-});
-
 test("docs-lint rejects GLOSSARY zh/en term key mismatch and order mismatch", () => {
   withTempRoot((root) => {
     const missing = writeFixture(root, {

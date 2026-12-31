@@ -190,6 +190,9 @@ importers:
       '@roost/qq-face':
         specifier: workspace:*
         version: link:../qq-face
+      '@roost/qq-media':
+        specifier: workspace:*
+        version: link:../qq-media
       '@roost/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -308,6 +311,18 @@ importers:
       '@roost/face-markup':
         specifier: workspace:*
         version: link:../face-markup
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
+  packages/qq-media:
+    dependencies:
+      '@roost/face-markup':
+        specifier: workspace:*
+        version: link:../face-markup
+      '@roost/qq-face':
+        specifier: workspace:*
+        version: link:../qq-face
       '@roost/sdk':
         specifier: workspace:*
         version: link:../sdk

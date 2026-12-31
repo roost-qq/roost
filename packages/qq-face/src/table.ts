@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * QQ system face code table (protocol `faceId` ↔ current official name).
+ * QQ system face code table (protocol `faceId` ↔ current official name) and
+ * the name/id lookup helpers built from it.
  *
  * ## Data provenance
  *
@@ -18,6 +19,16 @@
  *
  * The ids are protocol faceIds, NOT panel order numbers. Do not "fix" a
  * name's id from memory — a wrong id makes the client drop the whole message.
+ *
+ * ## Image mapping (task 035)
+ *
+ * Face images are NOT shipped with Roost. `@roost/qq-face` exposes the
+ * deterministic QFace path helper (`faceImageUrl` / `faceImageFileName` in
+ * `planner.ts`): QFace's `emojiId` equals the protocol `faceId`, so
+ * `assets/qq_emoji/<faceId>/png/<faceId>.png` can be derived from the id
+ * without downloading an index. The pictures themselves belong to Tencent;
+ * `@roost/qq-media` downloads them on demand to the user's own data directory
+ * and never bundles binaries in the repository or release artifacts.
  */
 export const QQ_FACE_TABLE: Readonly<Record<string, number>> = Object.freeze({
   "惊讶": 0,
@@ -334,3 +345,34 @@ export const QQ_FACE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   // almost always type full-width.
   "中！": "中!",
 });
+
+/** Longest accepted face name (table lookup and canonical markup budget). */
+export const QQ_FACE_NAME_MAX = 32;
+
+const ID_BY_NAME = new Map<string, number>();
+const NAME_BY_ID = new Map<number, string>();
+for (const [name, id] of Object.entries(QQ_FACE_TABLE)) {
+  ID_BY_NAME.set(name, id);
+  if (!NAME_BY_ID.has(id)) NAME_BY_ID.set(id, name);
+}
+for (const [oldName, currentName] of Object.entries(QQ_FACE_ALIASES)) {
+  const id = QQ_FACE_TABLE[currentName];
+  if (id !== undefined) ID_BY_NAME.set(oldName, id);
+}
+
+function isUsableName(name: string): boolean {
+  return name.length > 0 && name.length <= QQ_FACE_NAME_MAX;
+}
+
+/** Protocol faceId for a canonical or aliased name; undefined when unknown. */
+export function faceIdByName(input: { name: string }): number | undefined {
+  if (typeof input.name !== "string") return undefined;
+  const trimmed = input.name.trim();
+  if (!isUsableName(trimmed)) return undefined;
+  return ID_BY_NAME.get(trimmed);
+}
+
+/** Primary name for a protocol faceId; undefined when unknown. */
+export function faceNameById(input: { id: number }): string | undefined {
+  return NAME_BY_ID.get(input.id);
+}

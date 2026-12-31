@@ -2,7 +2,7 @@
 /**
  * Kernel module definition for the official QQ bot adapter.
  */
-import type { AdapterBot, AdapterRuntime, Message, ModuleDefinition } from "@roost/sdk";
+import { CONTRACTS, type AdapterBot, type AdapterRuntime, type HostApi, type Message, type ModuleDefinition } from "@roost/sdk";
 import { QQ_OFFICIAL_CAPABILITIES } from "./outbound.js";
 import { createQQOfficialSpec, type QQOfficialOptions } from "./spec.js";
 
@@ -12,6 +12,7 @@ export const MESSAGE_RECEIVED_EVENT = "message.received";
 
 interface AdapterPluginContext {
   provide<T>(name: string, value: T): unknown;
+  get<T = unknown>(name: string): T | undefined;
   emit(event: string, ...args: unknown[]): void;
   effect(setup: () => (() => void | Promise<void>) | void): unknown;
 }
@@ -32,6 +33,7 @@ export const qqOfficialModule: ModuleDefinition<QQOfficialOptions> = {
   async apply(rawCtx, config) {
     const ctx = rawCtx as AdapterPluginContext;
     const runtime = createRuntime(ctx);
+    const host = ctx.get<HostApi>(CONTRACTS.host);
     let disposed = false;
     let bot: AdapterBot | undefined;
     const cleanup = async (): Promise<void> => {
@@ -43,7 +45,7 @@ export const qqOfficialModule: ModuleDefinition<QQOfficialOptions> = {
     ctx.effect(() => () => cleanup()); // registered before connect to observe early unload
     let connected: AdapterBot;
     try {
-      connected = await createQQOfficialSpec().connect(config, runtime);
+      connected = await createQQOfficialSpec().connect(host ? { ...config, host } : config, runtime);
     } catch (error) {
       await cleanup();
       throw error;

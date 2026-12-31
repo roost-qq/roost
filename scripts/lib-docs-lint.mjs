@@ -21,14 +21,6 @@ const REQUIRED_BADGES = [
 // private chats into the owner's main session). Bare "主会话" / "main session" remain forbidden.
 const PERMITTED_PHRASES = ["主人主会话", "owner's main session"];
 
-// Narrow, file-scoped temporary exemptions for files owned by parallel task 035.
-// Each entry lists exact literals allowed in that file only; remove after 035 merges.
-export const TEMP_EXEMPTIONS = {
-  // 035-owned; reason: 032/035 rewrite in progress; remove after 035 merges.
-  "rules/R-004-qq-face-text.md": ["主会话"],
-  "rules/R-004-qq-face-text.en.md": ["main session"],
-};
-
 // Banned private/process traces and obsolete versions/terms. Patterns are anchored to
 // exact tokens so normal prose (e.g. "会话" or "主文") is not matched.
 export const BANNED_PATTERNS = [
@@ -258,7 +250,7 @@ function checkBannedLine(ctx, info) {
 
 function checkFileBanned(ctx, file) {
   const name = relPath(ctx.root, file);
-  const exemptions = TEMP_EXEMPTIONS[name] ?? [];
+  const exemptions = [];
   const lines = proseLines(safeRead(file));
   lines.forEach((line, index) => checkBannedLine(ctx, { name, lineNo: index + 1, line, exemptions }));
 }

@@ -13,6 +13,8 @@ export {
   loadRuntimeConfig,
   type AdapterId,
   type AiRuntimeConfig,
+  type FaceImagesMode,
+  type FaceImagesRuntimeConfig,
   type LoadRuntimeConfigInput,
   type QqRuntimeConfig,
   type ResolvedRuntimeConfig,

@@ -207,7 +207,7 @@ test("failed chunk delivery through the QQ adapter records status and leaves his
   }
 });
 
-test("inbound face context reaches the model and a face-markup reply encodes natively outbound", async () => {
+test("inbound face context reaches the model and an unavailable face image degrades to stripped text outbound", async () => {
   const flow = await createFlow({ aiHandler: () => "收到【表情: 幽灵】", config: { output: { maxTextLen: 200 } } });
   try {
     flow.emitGroup(
@@ -222,14 +222,13 @@ test("inbound face context reaches the model and a face-markup reply encodes nat
     assert.ok(prompt.includes("[表情包: 休息]"));
     assert.equal(prompt.includes("<faceType="), false);
     assert.equal(prompt.includes("[face:"), false);
-    // The model reply encodes as a native 0x14+faceId pair on the wire.
+    // The face image download is mocked as 404, so the face mark is stripped and
+    // the body text is still delivered as a plain msg_type 0 message (no 0x14).
     const messageCalls = flow.messageCalls();
     assert.equal(messageCalls.length, 1);
     const content = messageCalls[0].body.content;
-    assert.deepEqual(
-      [...content].map((c) => c.codePointAt(0)),
-      [...[..."收到"].map((c) => c.codePointAt(0)), 0x14, 187],
-    );
+    assert.equal(content, "收到");
+    assert.equal(content.includes("\u0014"), false);
     assert.equal(content.includes("【表情"), false);
     assert.equal(content.includes("[face:"), false);
     const history = await flow.session.service.history(
