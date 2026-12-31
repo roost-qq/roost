@@ -28,6 +28,18 @@ class HostBridgeTest {
         assertEquals("hello", host.readText("nested/a.txt"))
         host.writeText("nested/a.txt", "updated")
         assertEquals("updated", host.readText("nested/a.txt"))
+        assertTrue(dir.walkTopDown().none { it.name.endsWith(".tmp") })
+    }
+
+    @Test
+    fun failedWriteDoesNotLeaveTempFilesOrClobberTarget() {
+        val dir = temp.newFolder("data")
+        val host = HostBridge(dir)
+        host.writeText("keep.txt", "original")
+        File(dir, "blocker").writeText("file blocks directory creation")
+        assertThrows(IOException::class.java) { host.writeText("blocker/child.txt", "value") }
+        assertEquals("original", host.readText("keep.txt"))
+        assertTrue(dir.walkTopDown().none { it.name.endsWith(".tmp") })
     }
 
     @Test

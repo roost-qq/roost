@@ -4,6 +4,7 @@ package io.github.roostqq.hostandroid
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -154,6 +155,54 @@ class HostLifecycleTest {
         assertEquals(1, report.getInt("bootCount"))
         assertEquals(0, report.getInt("restoredFromPrevious"))
         assertNotNull(lifecycle.stop())
+    }
+
+    @Test
+    fun futureVersionStoreStartsReadOnlyAndStopDoesNotFail() {
+        val dir = temp.newFolder("data")
+        val stateFile = File(dir, HostLifecycle.STATE_FILE)
+        val original = "{\"version\":2,\"entries\":{\"boots\":\"9\"}}"
+        stateFile.writeText(original)
+        val logs = mutableListOf<String>()
+        val lifecycle = HostLifecycle(
+            dataDir = dir,
+            engineFactory = { QuickJsKernelEngine(TestSupport.realSources()) },
+            logger = { logs += it },
+        )
+        val report = JSONObject(lifecycle.start())
+        assertTrue(report.getBoolean("ok"))
+        assertEquals("FUTURE_VERSION", report.getJSONObject("storage").getString("status"))
+        assertTrue(report.getJSONObject("storage").getBoolean("readOnly"))
+        assertEquals(0, report.getInt("bootCount"))
+        assertFalse(report.getJSONObject("lastFlush").getBoolean("ok"))
+        assertEquals(original, stateFile.readText())
+        assertTrue(logs.any { it.startsWith("HOST-ANDROID-STORE") && it.contains("readOnly=true") })
+
+        val stopped = lifecycle.stop()
+        assertNotNull(stopped)
+        assertTrue(JSONObject(stopped!!).getBoolean("ok"))
+        assertTrue(logs.any { it.startsWith("HOST-ANDROID-STORE read-only skip flush") })
+        assertEquals(original, stateFile.readText())
+    }
+
+    @Test
+    fun failedProbeBlocksStartupAndCleansUp() {
+        val dir = temp.newFolder("data")
+        File(dir, "probe").writeText("blocks probe directory")
+        val logs = mutableListOf<String>()
+        var createdStore: StateStore? = null
+        val lifecycle = HostLifecycle(
+            dataDir = dir,
+            engineFactory = { QuickJsKernelEngine(TestSupport.realSources()) },
+            logger = { logs += it },
+            storeFactory = { file -> StateStore(file).also { createdStore = it } },
+        )
+        val error = assertThrows(IllegalStateException::class.java) { lifecycle.start() }
+        assertTrue(error.message!!.contains("failed start"))
+        assertTrue(createdStore!!.isClosed)
+        assertEquals(HostLifecycle.State.STOPPED, lifecycle.state)
+        assertTrue(logs.any { it.startsWith("HOST-ANDROID-ERROR") })
+        assertTrue(logs.none { it.startsWith("HOST-ANDROID-READY") })
     }
 
     @Test

@@ -2,6 +2,7 @@
 package io.github.roostqq.hostandroid
 
 import java.io.File
+import org.json.JSONObject
 
 /**
  * Lifecycle controller: start() opens storage, creates the QuickJS engine and
@@ -37,11 +38,15 @@ class HostLifecycle(
             val newStore = storeFactory(File(dataDir, STATE_FILE))
             createdStore = newStore
             val load = newStore.open()
-            logger("HOST-ANDROID-STORE status=${load.status} entries=${load.entries} degraded=${load.degraded}")
+            logger(
+                "HOST-ANDROID-STORE status=${load.status} entries=${load.entries} degraded=${load.degraded} " +
+                    "readOnly=${load.readOnly} reason=${load.reason ?: "-"}",
+            )
             val newBridge = HostBridge(dataDir, arch = arch, logger = { message -> logger("HOST-ANDROID-JS $message") })
             val newEngine = engineFactory()
             createdEngine = newEngine
             val report = newEngine.start(newStore, newBridge)
+            ensureStartReportOk(report)
             store = newStore
             bridge = newBridge
             engine = newEngine
@@ -115,15 +120,33 @@ class HostLifecycle(
 
     private fun releaseStore(outcome: StopOutcome, activeStore: StateStore?) {
         if (activeStore == null) return
-        try {
-            outcome.storageInfo = activeStore.flush()
-        } catch (error: Throwable) {
-            recordFailure(outcome, error, "store flush")
+        if (activeStore.isReadOnly) {
+            outcome.storageInfo = "read-only(${activeStore.loadStatus.name})"
+            logger("HOST-ANDROID-STORE read-only skip flush status=${activeStore.loadStatus.name} reason=${activeStore.readOnlyReason ?: "-"}")
+        } else {
+            try {
+                outcome.storageInfo = activeStore.flush()
+            } catch (error: Throwable) {
+                recordFailure(outcome, error, "store flush")
+            }
         }
         try {
             activeStore.close()
         } catch (error: Throwable) {
             recordFailure(outcome, error, "store close")
+        }
+    }
+
+    private fun ensureStartReportOk(report: String) {
+        val parsed = try {
+            JSONObject(report)
+        } catch (error: Exception) {
+            throw IllegalStateException("host lifecycle: start report is not valid JSON")
+        }
+        if (!parsed.optBoolean("ok", false)) {
+            val probeReason = parsed.optJSONObject("probe")?.optString("reason").orEmpty()
+            val suffix = if (probeReason.isEmpty()) "" else ": $probeReason"
+            throw IllegalStateException("host lifecycle: engine reported failed start$suffix")
         }
     }
 

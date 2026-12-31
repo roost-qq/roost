@@ -4,7 +4,7 @@ title: host-android minimal Android shell
 lang: en
 type: package-readme
 status: draft
-updated: 2026-12-30
+updated: 2026-12-31
 summary: Runs the same @roost/kernel in QuickJS-ng and verifies service injection, event roundtrip, reversible cleanup, storage persistence and lifecycle.
 ---
 
@@ -17,10 +17,10 @@ This package is the minimal implementation of phase-0 verification item `T-08` (
 ## Structure
 
 - `scripts/prepare-kernel.mjs`: zero-dependency Node script. It rebuilds `packages/kernel` with the repository's local `tsc`, strips ESM `export` syntax from `dist/index.js`, wraps the code in a single classic script that assigns `globalThis.RoostKernel`, and writes `android/app/src/main/assets/roost/kernel.bundle.js` (generated, not committed). Kernel logic is neither copied nor rewritten.
-- `android/app/src/main/assets/roost/shell.js`: bootstrap evaluated inside QuickJS. It turns the `__roost_*` native bridge functions registered by Kotlin into the Host API and a versioned storage service, mounts the minimal module `roost.minimal`, and exposes `RoostShell.start/ping/stop`.
+- `android/app/src/main/assets/roost/shell.js`: bootstrap evaluated inside QuickJS. It turns the `__roost_*` native bridge functions registered by Kotlin into the Host API and a versioned storage service, validates nested state JSON (invalid values are treated as corrupt and reset to defaults without blocking startup), mounts the minimal module `roost.minimal`, and exposes `RoostShell.start/ping/stop`.
 - `android/app/src/main/kotlin/io/github/roostqq/hostandroid/`:
-  - `HostBridge.kt`: minimal Host API (file access confined to the data directory, `now`, `uuid`, `sha256`); pure JVM so JVM tests and Android share it.
-  - `StateStore.kt`: versioned JSON key/value store (`state.json`, format version 1) with temp-file + `fsync` + atomic rename and a `.bak` copy; missing or corrupt primary degrades gracefully (corrupt primary is quarantined as `.corrupt`, backup is used when valid).
+  - `HostBridge.kt`: minimal Host API (file access confined to the data directory, `now`, `uuid`, `sha256`); file writes use a unique temp file + `fsync` + atomic rename and clean up the temp file on failure; pure JVM so JVM tests and Android share it.
+  - `StateStore.kt`: versioned JSON key/value store (`state.json`, format version 1) with temp-file + `fsync` + atomic rename and a `.bak` copy; reads distinguish missing, loaded, corrupt, I/O error and future-version states, only corrupt state takes the backup-recovery path and the other states stay read-only to preserve the original file (see below).
   - `KernelEngine.kt` / `QuickJsKernelEngine.kt`: QuickJS-ng engine wrapper; registers the bridge, evaluates the kernel bundle and bootstrap, drives `RoostShell`, and closes the runtime on failure.
   - `HostLifecycle.kt`: lifecycle controller; `start()` opens storage, creates the engine and mounts the module; `stop()` disposes the kernel context, closes the engine, flushes and closes storage; `dispose()` finalizes the instance. All are idempotent, and failures clean up half-initialized resources before rethrowing.
   - `HostAndroidApp.kt` / `MainActivity.kt`: minimal Android wiring; `Activity.onCreate` starts and `onDestroy` stops, with Ping/Stop buttons.
@@ -61,6 +61,23 @@ cd packages/host-android/android
 
 APK output: `packages/host-android/android/app/build/outputs/apk/debug/app-debug.apk` (not committed).
 
+## State semantics and file probe
+
+`StateStore` read results (`LoadResult` / `statusJson`) carry `status`, `degraded`, `readOnly`, `reason` and `backupPath`:
+
+| Status | Trigger | Handling | Writes |
+|---|---|---|---|
+| `MISSING` | Neither primary nor backup exists (or backup is corrupt) | Start with empty state | Allowed |
+| `LOADED` | Version 1 with valid outer and nested structure | Load entries | Allowed |
+| `RECOVERED_FROM_BACKUP` | Primary missing or corrupt (already backed up) and `.bak` valid | Load backup entries | Allowed |
+| `CORRUPT` | JSON syntax error, non-object root, missing/lower version, non-object `entries` or non-string values, invalid nested JSON, wrong field types, empty/truncated/oversized file | Back up original to a unique `state.json.corrupt-<epochMillis>[-n]`, then fall back to `.bak` or defaults; if backup fails keep the original and switch to read-only | Only when backup succeeded and backup is neither future-version nor I/O error |
+| `IO_ERROR` | Read failure (permissions/disk/directory placeholder/oversized) | No backup, no overwrite; original preserved | Rejected (`IllegalStateException`, read-only) |
+| `FUTURE_VERSION` | Version greater than 1 (primary or backup) | No backup, no recovery, no downgrade overwrite; original preserved | Rejected (`IllegalStateException`, read-only) |
+
+- Nested validation: every entry value must be strict JSON; `boots` is a non-negative integer, `lastBoot` is `{at: non-negative number, uuid: non-empty string, bootCount: non-negative integer}`, `lastStop` is `{at: non-negative number, bootCount: non-negative integer}`, and unknown keys may hold any valid JSON. `put` rejects invalid JSON or field types; `flush` re-validates all entries and verifies the serialized output parses before writing. Writes use a unique temp file (`<name>.<uuid>.tmp`) + `fsync` + atomic rename, clean up the temp file on failure and leave the target untouched.
+- On startup `shell.js` validates `boots`/`lastBoot`/`lastStop` with the same rules: invalid values never throw, are reset to defaults and are reported as `stateStatus: "corrupt"` with `stateIssues` (key names only, no values). When storage is read-only, write failures are caught, the report shows `lastFlush.ok=false` and records `storage:write-failed`, never claiming success; `HostLifecycle` skips flushing read-only storage on stop and logs the reason.
+- File probe: `RoostShell.start()` writes `probe/last-boot.txt` (with a UTF-8 marker) in the private directory, reads it back and compares the exact content. Only an existing file with matching content yields `probe.ok`/report `ok: true`; missing file, non-persisted write, content mismatch or read/write exceptions return `ok: false` with a readable `reason`, and `HostLifecycle.start()` treats that as a failed start and cleans up half-initialized resources.
+
 ## Sample and verification results
 
 The minimal module `roost.minimal` declares `inject: ["host", "storage"]`. Once mounted it:
@@ -71,11 +88,12 @@ The minimal module `roost.minimal` declares `inject: ["host", "storage"]`. Once 
 4. persists a boot counter and a last-stop marker, then reads them back and increments the counter on cold start;
 5. writes a probe file in the private directory through the Host API and verifies its `sha256`.
 
-Results (2026-12-30):
+Results (2026-12-31):
 
-- **A. Gradle JVM unit tests**: `gradlew.bat testDebugUnitTest`, 4 test classes with 19 tests, all passing (HostBridge 3, StateStore 6, KernelEngine 4, HostLifecycle 6).
-- **B. APK build**: `gradlew.bat assembleDebug` succeeded; `app-debug.apk` is about 7.82 MiB and contains `assets/roost/kernel.bundle.js`, `assets/roost/shell.js` and `libquickjs.so` for four ABIs.
-- **C. MuMu runtime**: `adb connect 127.0.0.1:7555` online; after install and launch the log shows `HOST-ANDROID-READY` (`bootCount=1`); the back key triggers `HOST-ANDROID-STOP` (`fibersAfter=0`, `fiberState=DISPOSED`, `activeEffects=0`, `engineClosed=true`); after `am force-stop`, a cold start restores `bootCount=2`, `restoredFromPrevious=1`, `previousStop.bootCount=1` with storage status `LOADED`.
+- **A. Gradle JVM unit tests**: `gradlew.bat testDebugUnitTest`, 4 test classes with 37 tests, all passing (HostBridge 4, StateStore 20, KernelEngine 5, HostLifecycle 8).
+- **B. APK build**: `gradlew.bat assembleDebug` succeeded; `app-debug.apk` is about 7.84 MiB and contains `assets/roost/kernel.bundle.js`, `assets/roost/shell.js` and `libquickjs.so` for four ABIs.
+- **C. JS tests**: `node --test packages/host-android/test/*.test.mjs`, 17 tests passing (shell state validation, read-only store and positive/negative probe cases).
+- **D. MuMu runtime**: `adb connect 127.0.0.1:7555` online (Android 15); the old test package had a different signature, so it was uninstalled before installing this `app-debug.apk`. First cold start logged `HOST-ANDROID-READY` (`bootCount=1`, `stateStatus=ok`, `probe.ok=true`); the back key triggered `HOST-ANDROID-STOP` (`fibersAfter=0`, `fiberState=DISPOSED`, `activeEffects=0`); after `am force-stop`, a cold start restored `bootCount=2`, `restoredFromPrevious=1`, `previousStop.bootCount=1` with storage `LOADED`. Launching with injected nested invalid state (`boots=not-json`, `lastBoot={bad`) logged `status=RECOVERED_FROM_BACKUP`, `degraded=true`, created a `state.json.corrupt-<timestamp>` backup and continued with `bootCount=5`. Launching with a future version (`version=2`) logged `status=FUTURE_VERSION`, `readOnly=true`, `bootCount=0`, `lastFlush.ok=false`; stopping skipped flushing and the original file remained `{"version":2,"entries":{"boots":"9"}}`.
 
 ## Failure conditions and limitations
 
