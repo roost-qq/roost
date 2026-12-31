@@ -30,6 +30,14 @@ test("roost doctor --json reports runtime environment", () => {
   assert.equal(typeof out.platform.os, "string");
 });
 
+test("roost module list --json reports an empty module list", () => {
+  const res = run(["module", "list", "--json"]);
+  assert.equal(res.status, 0);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.modules, []);
+});
+
 test("unknown command exits with code 2 and structured error", () => {
   const res = run(["nope", "--json"]);
   assert.equal(res.status, 2);

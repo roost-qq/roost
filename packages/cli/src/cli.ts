@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createNodeHost } from "@roost/host-node";
+import { runAuditCli } from "./audit.js";
+import { renderHelpLines } from "./catalog.js";
 import { runDepsCli, runModulePinCli } from "./deps.js";
 import { runPackCli } from "./pack.js";
 
@@ -20,28 +22,8 @@ interface CliOptions {
   dryRun?: boolean;
   force?: boolean;
   retentionDays?: number;
+  tests?: boolean;
 }
-
-const HELP_LINES = [
-  "roost — modular, multi-platform bot runtime",
-  "",
-  "Usage: roost <command> [options]",
-  "",
-  "Commands:",
-  "  version            Print version (--json for machine-readable output)",
-  "  doctor             Check runtime environment (--json)",
-  "  echo               Start QQ official echo bot (env: ROOST_QQ_APP_ID, ROOST_QQ_CLIENT_SECRET)",
-  "  module list        List installed modules (--json)",
-  "  module pin <name>  Pin a module so cleanup keeps it (--json)",
-  "  module unpin <name> Remove a module pin (--json)",
-  "  deps why <name>    Show the reference chain for a module (--json)",
-  "  deps autoremove    Plan or remove orphaned modules (--dry-run, --force, --json)",
-  "  deps cleanup       Plan or remove expired installed entries (--dry-run, --force, --retention-days N, --json)",
-  "  pack list          List feature packs (--dir <dir>, --json)",
-  "  pack inspect <id>  Inspect a feature pack and check module refs (--dir <dir>, --json)",
-  "  test:scenario      Run scenario tests (--dir <dir>, --filter <id>, --json)",
-  "  help               Show this help",
-];
 
 function readInfo(): CliInfo {
   const url = new URL("../package.json", import.meta.url);
@@ -119,7 +101,7 @@ function printVersion(info: CliInfo, json: boolean): number {
 }
 
 function printHelp(): number {
-  print(HELP_LINES.join("\n"), false);
+  print(renderHelpLines().join("\n"), false);
   return 0;
 }
 
@@ -164,6 +146,17 @@ function dispatchPack(sub: string | undefined, arg: string | undefined, options:
   return runPackCli({ sub, arg, dir: options.dir, json: options.json });
 }
 
+function dispatchAudit(sub: string | undefined, options: CliOptions): number {
+  if (sub !== undefined) {
+    const message = `roost audit does not accept positional arguments: ${sub}`;
+    process.stderr.write(
+      options.json ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-003", message } })}\n` : `${message}\n`,
+    );
+    return 2;
+  }
+  return runAuditCli({ tests: options.tests, dir: options.dir, json: options.json });
+}
+
 function dispatch(
   command: string | undefined,
   rest: { sub?: string; arg?: string },
@@ -177,11 +170,12 @@ function dispatch(
   if (command === "deps") return dispatchDeps(sub, arg, options);
   if (command === "pack") return dispatchPack(sub, arg, options);
   if (command === "test:scenario") return runTestScenario(options);
+  if (command === "audit") return dispatchAudit(sub, options);
   return unknownCommand(command, sub, options.json);
 }
 
-export function runCli(argv: string[]): number | Promise<void> {
-  const { values, positionals } = parseArgs({
+function parseCliArgs(argv: string[]) {
+  return parseArgs({
     args: argv,
     allowPositionals: true,
     options: {
@@ -190,11 +184,27 @@ export function runCli(argv: string[]): number | Promise<void> {
       help: { type: "boolean", short: "h", default: false },
       dir: { type: "string" },
       filter: { type: "string" },
+      tests: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       force: { type: "boolean", default: false },
       "retention-days": { type: "string" },
     },
   });
+}
+
+export function runCli(argv: string[]): number | Promise<void> {
+  let parsed: ReturnType<typeof parseCliArgs>;
+  try {
+    parsed = parseCliArgs(argv);
+  } catch (error) {
+    const message = `invalid arguments: ${error instanceof Error ? error.message : String(error)}`;
+    const wantsJson = argv.includes("--json");
+    process.stderr.write(
+      wantsJson ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-003", message } })}\n` : `${message}\n`,
+    );
+    return 2;
+  }
+  const { values, positionals } = parsed;
   const info = readInfo();
   const json = values.json === true;
   const [command, sub, arg] = positionals;
@@ -208,6 +218,7 @@ export function runCli(argv: string[]): number | Promise<void> {
     dryRun: values["dry-run"] === true,
     force: values.force === true,
     retentionDays: retentionRaw === undefined ? undefined : Number(retentionRaw),
+    tests: values.tests === true,
   };
   return dispatch(command, { sub, arg }, info, options);
 }

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MPL-2.0
+# 负向来源隔离场景：非 qq-official 平台的消息必须被 echo 忽略（R-003/R-008）。
+id: SC-ADAPTER-QQ-008
+module: adapter-qq-official
+title: 非 qq-official 平台消息被忽略（来源隔离）
+given:
+  platform: other-platform
+  sessionType: private
+  appId: test-app
+  modules:
+    - echo
+when:
+  - event: message
+    type: c2c
+    id: m1
+    content: "foreign"
+    sender: u1
+    channel: g1
+expect:
+  silent: true

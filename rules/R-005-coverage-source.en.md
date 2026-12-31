@@ -16,11 +16,17 @@ Code coverage must be accounted against TypeScript source files (`packages/*/src
 
 ## Gate / Test
 
-`check:gates` (implemented in task 003) plus the Codecov patch check (required branch-protection check); compliance is verified when all `SF:` entries point to `packages/*/src/*.ts` with no `dist/` entries.
+`check:gates` (implemented in task 003) plus the Codecov patch check (required branch-protection check). Since task 023 an automated check `scripts/check-coverage-source.mjs` runs as the `coverage-source` item of `check:gates`:
+
+- the root `package.json` `scripts["test:coverage"]` must enable `--experimental-test-coverage`, include `--test-coverage-include="packages/*/src/**/*.ts"` (include entries must not mention `dist`), and emit an lcov report;
+- `codecov.yml` must exist, `coverage.status.patch.default.target` must be at least 85%, `ignore` must not contain `dist` paths or ignore TS sources, and coverage path filters (`paths` / `include`) must not point at `dist` and must point at `src`;
+- when `coverage/lcov.info` exists, every `SF:` entry must be a relative path matching `packages/<pkg>/src/**/*.ts` with no absolute path, `..` or `dist/`; when the file is absent the sub-check is skipped while configuration checks still run (no false failure).
+
+Violations report `file:line` and a reason and fail `check:gates`.
 
 ## Effective version
 
-0.1.0 (effective immediately; gate lands with task 003).
+0.1.0 (effective immediately; gate landed with task 003, the `coverage-source` automated check landed with task 023).
 
 ## Status
 

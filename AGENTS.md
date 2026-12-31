@@ -11,9 +11,10 @@
 | `pnpm test` | 对 TypeScript 源码（Node 原生类型剥离）运行 `node --test` 测试 |
 | `pnpm test:coverage` | 运行测试并同时产出 `test-report.junit.xml` 与 `coverage/lcov.info`（按 `src/*.ts` 统计） |
 | `pnpm typecheck` | 仅类型检查，不产出 |
-| `pnpm check:gen` | 校验生成物（`docs/CODEMAP.md`、`docs/index.json`）与重跑一致 |
+| `pnpm gen:commands` | 从 CLI 命令目录（`packages/cli/src/catalog.ts`）生成 `docs/commands.json`（需先 `pnpm build`） |
+| `pnpm check:gen` | 校验生成物（`docs/CODEMAP.md`、`docs/index.json`、`docs/commands.json`）与重跑一致 |
 | `pnpm test:scenario` | 运行 `scenarios/` 场景测试（需先 `pnpm build`） |
-| `pnpm check:gates` | 运行质量门禁（L1 依赖与导入、SPDX 与许可、单文件行数、文档配对与 front-matter、生成物一致性） |
+| `pnpm check:gates` | 运行质量门禁（L1 依赖与导入、SPDX 与许可、单文件行数、文档配对与 front-matter、生成物一致性、`tests-audit` 审计、`coverage-source` 覆盖率口径） |
 | `node packages/cli/dist/cli.js doctor --json` | 环境自检（机器可读） |
 
 ## 修改路由表
@@ -37,7 +38,7 @@
 - 模块规模预算：单包 `src` 行数 / 文件数 / 导出数受 `check:module-size` 约束（基础包 ≤ 1200 行，其余 ≤ 2000 行；文件 ≤ 12；导出 ≤ 30），超出须拆分。
 - 新文件带 SPDX 头：`// SPDX-License-Identifier: MPL-2.0`。
 - 文档中英配对（`foo.md` + `foo.en.md`），带 YAML front-matter；正式书面语。
-- 生成物（`docs/CODEMAP.md`、`docs/index.json`）不得手改，运行 `pnpm gen:codemap` / `pnpm gen:docs-index` 重生成。
+- 生成物（`docs/CODEMAP.md`、`docs/index.json`、`docs/commands.json`）不得手改，运行 `pnpm gen:codemap` / `pnpm gen:docs-index` / `pnpm gen:commands` 重生成。
 - 修改后运行 `pnpm build && pnpm test && pnpm check:gen`，全绿方可提交。
 - 命名遵循 `docs/conventions/naming.md`（中英配对）：包名、模块名、服务契约（`<domain>.<name>@<major>`）、事件（`<domain>.<past-tense-verb>`）、HTTP 路径、CLI、环境变量、错误码统一格式。
 - **边界与安全默认（规则 R-006–R-009，细则见 `docs/conventions/boundaries.md` 中英配对）**：
