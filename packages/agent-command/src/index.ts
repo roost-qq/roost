@@ -4,12 +4,13 @@
  */
 export { agentCommandModule, SERVICE_NAME, METRICS_SERVICE, AGENT_SERVICE } from "./plugin.js";
 export type { AgentCommandService } from "./plugin.js";
-export { resolveConfig, DEFAULT_SYSTEM_PROMPT, DEFAULT_ERROR_REPLY } from "./config.js";
+export { resolveConfig, DEFAULT_SYSTEM_PROMPT, DEFAULT_ERROR_REPLY, DEFAULT_SOURCE_CONTEXT_TEMPLATE } from "./config.js";
 export type {
   AgentCommandConfig,
   TriggerConfig,
   AccessConfig,
   OutputConfig,
+  SourceContextConfig,
   ResolvedConfig,
   ResolvedTriggerConfig,
   ResolvedAccessConfig,
@@ -17,6 +18,7 @@ export type {
   GroupPassthrough,
   OutputFormat,
 } from "./config.js";
+export { buildChatMessages, buildSourceContext, sanitizeSourceField, SOURCE_FIELD_MAX } from "./context.js";
 export { decideTrigger, extractMessageText, KNOWN_COMMANDS } from "./trigger.js";
 export type { TriggerResult, TriggerReason, BotIdentity } from "./trigger.js";
 export {
@@ -29,7 +31,8 @@ export {
   createGroupSwitchStore,
 } from "./access.js";
 export type { AccessResult, GroupSwitchStore, GroupSwitchStoreOptions } from "./access.js";
-export { toChatRef, resolveMessageScope, buildChatMessages } from "./context.js";
+export { toChatRef, resolveMessageScope } from "./context.js";
+export type { ChatContextOptions } from "./context.js";
 export { toPlainText, splitReply, truncateReply, redactSecrets, buildReplyMessage } from "@roost/agent-core";
 export type { ReplyMessageInput } from "@roost/agent-core";
 export { parseCommand, executeCommand, buildHelpText, describeTrigger } from "./commands.js";

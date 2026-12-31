@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createContext } from "@roost/kernel";
 import { CONTRACTS } from "@roost/sdk";
 import { AGENT_SERVICE, METRICS_SERVICE, agentCommandModule } from "../src/index.ts";
+import { DEFAULT_SYSTEM_PROMPT } from "../src/config.ts";
 import {
   createAgentEnv,
   createFakeAdapter,
@@ -30,6 +31,7 @@ test("basic private flow assembles system+user, stores assistant and replies", a
     assert.equal(ai.calls.length, 1);
     assert.deepEqual(ai.calls[0].request.messages, [
       { role: "system", content: "你是测试助手。" },
+      { role: "system", content: "[context] platform=qq-official session=private:c1 sender=u1 bot=app1 modality=text" },
       { role: "user", content: "hello" },
     ]);
     assert.equal(env.adapter.sent.length, 1);
@@ -72,17 +74,19 @@ test("multi-turn history accumulates with window trimming and current input once
     env.emit(textMessage("u2", { id: "m2" }));
     await env.settle();
     assert.deepEqual(ai.calls[1].request.messages, [
-      { role: "system", content: "你是 Roost 机器人，回答简洁、准确、有帮助。" },
+      { role: "system", content: DEFAULT_SYSTEM_PROMPT },
       { role: "user", content: "u1" },
       { role: "assistant", content: "answer:u1" },
+      { role: "system", content: "[context] platform=qq-official session=private:c1 sender=u1 bot=app1 modality=text" },
       { role: "user", content: "u2" },
     ]);
     env.emit(textMessage("u3", { id: "m3" }));
     await env.settle();
     assert.deepEqual(ai.calls[2].request.messages.map((m) => `${m.role}:${m.content}`), [
-      "system:你是 Roost 机器人，回答简洁、准确、有帮助。",
+      `system:${DEFAULT_SYSTEM_PROMPT}`,
       "user:u2",
       "assistant:answer:u2",
+      "system:[context] platform=qq-official session=private:c1 sender=u1 bot=app1 modality=text",
       "user:u3",
     ]);
     const history = await env.session.service.history(env.agent.resolveScope(textMessage("u1")));

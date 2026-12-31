@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * Converts unified messages into QQ official message payloads and declares
- * capabilities. Structured `face` segments render as `[face:<type>]`; any
- * residual raw `<faceType=...>` markup is normalized before sending.
+ * capabilities. Canonical `【表情: 名称】` markup encodes as `0x14 + faceId`
+ * through the injected QQ face codec; sticker marks, unknown names, legacy
+ * `[face:N]` placeholders and residual raw `<faceType=...>` markup are all
+ * removed so no placeholder text ever reaches the wire.
  */
-import type { AdapterCapabilities, Message } from "@roost/sdk";
+import type { AdapterCapabilities, FaceCodec, Message } from "@roost/sdk";
+import { renderFaceSegmentText, stripLegacyFacePlaceholders } from "@roost/face-markup";
+import { qqFaceCodec } from "@roost/qq-face";
 import { replaceFaceMarkers } from "./inbound.js";
 
 export interface QQOutboundPayload {
@@ -15,6 +19,10 @@ export interface QQOutboundPayload {
 }
 export interface QQOutboundOptions {
   maxTextLen?: number;
+  /** Strip face marks instead of encoding (markdown / control-char-unsafe channels). */
+  markdownSafe?: boolean;
+  /** Face codec; defaults to the QQ codec injected at the adapter boundary. */
+  faceCodec?: FaceCodec;
 }
 
 /** First-stage capability declaration; recall stays false until a recall API exists. */
@@ -65,14 +73,11 @@ export function truncateWellFormed(text: string, maxUnits: number): string {
   return safe.slice(0, cut);
 }
 
-function formatFacePlaceholder(faceType: unknown): string {
-  const valid = (typeof faceType === "number" && Number.isFinite(faceType)) || (typeof faceType === "string" && faceType.length > 0);
-  return valid ? `[face:${faceType}]` : "[face]";
-}
+const FACE_ENCODE_PREFIX = 0x14;
 
 function segmentText(segment: { type: string; [key: string]: unknown }): string {
   if (segment.type === "text" || segment.type === "markdown") return typeof segment.text === "string" ? segment.text : "";
-  if (segment.type === "face") return formatFacePlaceholder(segment.faceType);
+  if (segment.type === "face") return renderFaceSegmentText(segment);
   return "";
 }
 
@@ -81,15 +86,21 @@ function replyMessageId(segment: { type: string; [key: string]: unknown }): stri
   return typeof segment.messageId === "string" ? segment.messageId : undefined;
 }
 
-function sanitizeContent(content: string): string {
-  return replaceFaceMarkers({ text: content, placeholder: formatFacePlaceholder, malformed: () => "[face]" });
+function sanitizeContent(input: { content: string; codec: FaceCodec; markdownSafe: boolean }): string {
+  const replaced = replaceFaceMarkers({ text: input.content, placeholder: renderFaceSegmentText, malformed: () => "" });
+  const cleaned = stripLegacyFacePlaceholders({ text: replaced });
+  return input.markdownSafe ? input.codec.stripFaceMarks(cleaned) : input.codec.renderOutbound(cleaned);
 }
 
 function truncate(content: string, maxTextLen: number | undefined): string {
-  return typeof maxTextLen === "number" ? truncateWellFormed(content, maxTextLen) : replaceLoneSurrogates(content);
+  const safe = typeof maxTextLen === "number" ? truncateWellFormed(content, maxTextLen) : replaceLoneSurrogates(content);
+  if (safe.length > 0 && safe.charCodeAt(safe.length - 1) === FACE_ENCODE_PREFIX) return safe.slice(0, -1);
+  return safe;
 }
 
 export function toQQPayload(message: Message, options: QQOutboundOptions = {}): QQOutboundPayload {
+  const codec = options.faceCodec ?? qqFaceCodec;
+  const markdownSafe = options.markdownSafe ?? codec.markdownSafe === true;
   let content = "";
   let msgId: string | undefined;
   for (const segment of message.segments) {
@@ -101,7 +112,7 @@ export function toQQPayload(message: Message, options: QQOutboundOptions = {}): 
     content += segmentText(segment);
   }
   const payload: QQOutboundPayload = {
-    content: truncate(sanitizeContent(content), options.maxTextLen),
+    content: truncate(sanitizeContent({ content, codec, markdownSafe }), options.maxTextLen),
     msg_type: 0,
   };
   if (msgId !== undefined) payload.msg_id = msgId;

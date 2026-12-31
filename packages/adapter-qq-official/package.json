@@ -18,6 +18,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@roost/face-markup": "workspace:*",
+    "@roost/qq-face": "workspace:*",
     "@roost/sdk": "workspace:*"
   },
   "engines": { "node": ">=24" }

@@ -4,6 +4,7 @@
  * splitting that preserves every character, truncation and secret redaction.
  */
 import type { Message } from "@roost/sdk";
+import { scanFaceMarkRanges } from "@roost/face-markup";
 const PLACEHOLDER_START = "\uE000";
 const PLACEHOLDER_END = "\uE001";
 const TRUNCATE_MARKER = "\n…（内容过长，已截断）";
@@ -319,6 +320,7 @@ class ReplySplitter {
   private readonly chunks: string[] = [];
   private rest = "";
   private ranges: Array<[number, number]> = [];
+  private faceRanges: Array<[number, number]> = [];
   constructor(input: { limit: number }) {
     this.limit = input.limit;
   }
@@ -331,11 +333,15 @@ class ReplySplitter {
   }
   private takeChunk(): void {
     this.ranges = new FenceScanner({ text: this.rest }).scan();
+    this.faceRanges = scanFaceMarkRanges({ text: this.rest });
     let cut = this.chooseCut();
     if (cut <= 0) cut = this.hardCut();
     if (cut <= 0 || cut > this.rest.length) cut = Math.min(this.rest.length, this.limit);
     this.chunks.push(this.rest.slice(0, cut));
     this.rest = this.rest.slice(cut);
+  }
+  private splitsFaceMark(input: { cut: number }): boolean {
+    return this.faceRanges.some((range) => input.cut > range[0] && input.cut < range[1]);
   }
   private adjustCut(input: { cut: number }): number {
     if (input.cut <= 0 || input.cut >= this.rest.length) return 0;
@@ -351,6 +357,7 @@ class ReplySplitter {
     if (adjusted <= 0) return 0;
     if (adjusted > this.limit) return 0;
     if (isProtected({ cut: adjusted, ranges: this.ranges })) return 0;
+    if (this.splitsFaceMark({ cut: adjusted })) return 0;
     return adjusted;
   }
   private paragraphCut(): number {
@@ -412,12 +419,18 @@ class ReplySplitter {
     if (input.cut > 1) return input.cut - 1;
     return Math.min(this.rest.length, input.cut + 1);
   }
+  private adjustHardFaceMark(input: { cut: number }): number {
+    const range = this.faceRanges.find((r) => input.cut > r[0] && input.cut < r[1]);
+    if (range === undefined) return input.cut;
+    if (range[0] > 0) return range[0];
+    return Math.min(range[1], this.rest.length);
+  }
   private hardCut(): number {
     let cut = Math.min(this.limit, this.rest.length);
     if (cut <= 0) return 1;
     cut = this.adjustHardSurrogate({ cut });
     if (splitsCrlf({ text: this.rest, index: cut }) && cut > 1) cut -= 1;
-    return cut;
+    return this.adjustHardFaceMark({ cut });
   }
 }
 /**
@@ -435,6 +448,9 @@ function safeSlice(input: { text: string; limit: number }): string {
   let cut = input.limit;
   if (cut <= 0) return "";
   if (splitsSurrogate({ text: input.text, index: cut })) cut -= 1;
+  if (cut <= 0) return "";
+  const faceRange = scanFaceMarkRanges({ text: input.text }).find((range) => cut > range[0] && cut < range[1]);
+  if (faceRange !== undefined) cut = faceRange[0];
   if (cut <= 0) return "";
   return input.text.slice(0, cut);
 }

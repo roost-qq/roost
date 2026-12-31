@@ -40,7 +40,7 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 ## 事件与能力
 
 - 支持入站事件：`GROUP_AT_MESSAGE_CREATE`（群 @）与 `C2C_MESSAGE_CREATE`（私聊），归一后经 `message.received` 交给内核；其余事件忽略。
-- 入站 `content` 在适配器边界解析 `<faceType=...>` 表情标记为结构化 `{type:"face", faceType, faceId?, ext?}` 段，文本按原顺序保留为 `text` 段；纯文本消息结果与既有 `[{type:"text", text}]` 一致。
+- 入站 `content` 在适配器边界解析 `<faceType=...>` 表情标记为结构化 face 段（含 `faceType`/`faceId?`/`ext?` 原始字段与 `@roost/qq-face` 归一化的 `kind`/`name?`/`display`），文本按原顺序保留为 `text` 段；纯文本消息结果与既有 `[{type:"text", text}]` 一致。
 - 出站：按 `channel.type` 调用群消息或私聊消息接口，`reply` 段映射为 `msg_id`；群消息携带 `msg_id` 时同时带 `msg_seq`。
 - 能力声明服务 `adapter.qq-official.capabilities@1`：`markdown: false`、`buttons: false`、`recall: false`、`edit: false`、`mediaUpload: false`、`maxTextLen: 2000`、`rateLimit: 5`。
 - 服务名：`adapter.qq-official@1`（机器人实例）、`adapter.qq-official.capabilities@1`（能力声明）。
@@ -56,11 +56,14 @@ QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需�
 - 显式 `reply` 段指定的 `msg_id` 优先且不消耗自动回复额度，同样附带该 `msg_id` 对应的递增 `msg_seq`；显式目标不在跟踪状态时按既有行为透传并从 `msg_seq=1` 开始记录（状态有界）。
 - 私聊行为不变（不补 `msg_id`/`msg_seq`）；适配器 `close()` 清理跟踪器状态。跟踪器公开方法 `recordInbound({ groupId, msgId })`、`reserveAutoReply({ groupId })`、`reserveExplicitReply({ groupId, msgId })`、`clear()` 均使用结构化对象参数。
 
-## 表情标记规范化（R-004）
+## 表情语义（R-004）
 
-- 入站解析：`<faceType=4,faceId="",ext="...">` 解析为 `{type:"face", faceType: 4, faceId: "", ext: "..."}`；`faceType` 纯数字转为 `number`，否则保留字符串；支持单/双引号、引号内逗号与转义引号、任意属性顺序；未闭合或畸形标记（缺少 `>`、属性无 `=`、引号未闭合、标签内出现 `<` 等）原样保留为文本，不崩溃、不丢字。
-- 出站渲染：`face` 段输出规范占位文本 `[face:<faceType>]`（缺失时为 `[face]`）；拼接文本段后统一转换/剥离任何残留的合法原始 `<faceType=...>` 标记，畸形 `<faceType=` 前缀替换为 `[face]`，保证出站 `content` 永不包含原始表情标记串。
-- 文本截断（`toQQPayload` 的 `maxTextLen` 与 `openapi` 错误摘要）按码点/代理对边界裁剪并把孤立代理项替换为 U+FFFD，不残留代理码元。
+- 入站解析：`<faceType=1,faceId="187",ext="...">` 先做结构化解析（支持单/双引号、引号内逗号与转义引号、任意属性顺序），再经 `@roost/qq-face` 归一化：`faceType=1`（系统小黄脸）以 base64 `ext` 中的官方名称为权威，缺失时按协议 `faceId` 查表，仍未知时安全占位 `【表情】`；`faceType=4/6`（表情包/超级表情）仅从 `ext` 取名（`[表情包: 名称]`/`[表情包]`），**绝不查小黄脸表**；未知/畸形 `faceType` 归一为 `kind:"unknown"`（`[表情]`）。未闭合或畸形标记（缺少 `>`、属性无 `=`、引号未闭合、标签内出现 `<` 等）原样保留为文本，不崩溃、不丢字；`ext` 非法/超长/含控制字符或尖括号时拒绝取名且不回显原始串。
+- 模型可见语法：系统表情为 `【表情: 名称】`（全/半角冒号与空白容忍），表情包为 `[表情包: 名称]`/`[表情包]`（仅上下文，不可发送）。不再产生旧 `[face:<type>]` 占位；历史文本中的 `[face:N]` 在出站时清除。
+- 出站编码：拼接文本段后由注入的 QQ codec（`@roost/qq-face`）把 `【表情: 名称】`（含别名）映射为 QQ 原生表情字符 `String.fromCharCode(0x14, faceId)`（协议 `faceId`，不是 `faceType`）；未知名称、表情包标记与半截标记直接丢弃，不残留字面量；合法残留原始 `<faceType=...>` 标签转换为其规范显示文本，畸形 `<faceType=` 前缀丢弃，保证出站 `content` 永不包含原始表情标记串。结构化 face 段同样按 `display`/`kind` 走该管线。
+- Markdown / 不支持控制字符的通道：`toQQPayload` 传 `markdownSafe: true`（或 codec 声明 `markdownSafe`）时**剥离**全部表情标记而不注入 `0x14` 控制字符。
+- 截断与空内容：`maxTextLen` 截断不切开代理对，也不切开 `0x14+faceId` 码元对（尾部悬挂 `0x14` 一并去除）；清洗后 `content` 为空的消息在发送层拒绝发送（与 agent-command 交付空文本语义对齐），调用方收到明确的发送失败。
+- 文本截断（`toQQPayload` 的 `maxTextLen` 与 `openapi` 错误摘要）按码点/代理对边界裁剪并把孤立代理项替换为 U+FFFD，不残留代理码元。`0x14+faceId` 官方文档未作规定，标注为真机实测/社区口径（NapCat），待真机复测确认。
 
 ## 限制
 

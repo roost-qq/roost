@@ -11,11 +11,13 @@
 | `packages/ai-provider-openai-compatible` | `@roost/ai-provider-openai-compatible` | Roost AI provider for OpenAI-compatible /chat/completions endpoints (ai-provider-openai-compatible) | `./dist/index.js` |
 | `packages/cli` | `@roost/cli` | roost command line interface (host-node shell) | `./dist/cli.js` |
 | `packages/depot` | `@roost/depot` | Roost dependency resolution: semver constraints, content hashing, content-addressed store layout | `./dist/index.js` |
+| `packages/face-markup` | `@roost/face-markup` | Roost platform-neutral canonical face markup: parsing, stripping, rendering and codec fallback (no platform code tables) | `./dist/index.js` |
 | `packages/host-android` | `@roost/host-android` | Roost Host API and minimal Android shell (host-android): runs @roost/kernel in QuickJS-ng | `` |
 | `packages/host-dsh` | `@roost/host-dsh` | Roost Host API shell plugin for the DeepSeek Harness (DSH) host (host-dsh) | `./dist/index.js` |
 | `packages/host-node` | `@roost/host-node` | Roost Host API implementation for the Node shell (host-node) | `./dist/index.js` |
 | `packages/kernel` | `@roost/kernel` | Roost headless kernel: reversible effects, service injection, fiber lifecycle | `./dist/index.js` |
 | `packages/pack` | `@roost/pack` | Roost feature pack manifest validation and module reference checks | `./dist/index.js` |
+| `packages/qq-face` | `@roost/qq-face` | Roost QQ official face semantics: system face code table, ext decoding, inbound tag normalization and 0x14+faceId outbound codec | `./dist/index.js` |
 | `packages/runtime` | `@roost/runtime` | Roost shared runtime assembly and configuration layer (@roost/runtime) | `./dist/index.js` |
 | `packages/scenario-core` | `@roost/scenario-core` | Roost zero-dependency scenario YAML parser and expectation validator | `./dist/index.js` |
 | `packages/sdk` | `@roost/sdk` | Roost public contracts: module manifest, message model, service contracts | `./dist/index.js` |

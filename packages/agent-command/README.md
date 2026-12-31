@@ -26,7 +26,7 @@ related: [PKG-AGENT-COMMAND-EN, PKG-SESSION-BUILTIN, PKG-ADAPTER-QQ-OFFICIAL]
 | `sessionService` | `string` | `"session@1"` | 会话历史服务名（自定义名称同样生效） |
 | `adapterService` | `string` | 未设置 | 适配器服务名覆盖，可含 `{platform}`/`{botId}` 占位符；缺省按账户级 `adapter.<platform>.<botId>@1` → 通用 `adapter.<platform>@1` 回退 |
 | `capabilitiesService` | `string` | 未设置 | 能力服务名覆盖，可含 `{platform}`/`{botId}` 占位符；缺省按 `adapter.<platform>.<botId>.capabilities@1` → `adapter.<platform>.capabilities@1` 回退 |
-| `systemPrompt` | `string` | `"你是 Roost 机器人，回答简洁、准确、有帮助。"` | 系统提示，空串则不发送 system 消息 |
+| `systemPrompt` | `string` | `"你是 Roost 机器人，回答简洁、准确、有帮助。要表达系统表情时，可在正文中使用【表情: 名称】（如【表情: 微笑】），仅使用对方消息中出现过的表情名。"` | 系统提示，空串则不发送 system 消息 |
 | `maxMessages` | `number` | `40` | 历史消息条数预算（传给 `session.history`） |
 | `maxChars` | `number` | `8000` | 历史字符预算（按 `content.length`） |
 | `model` | `string` | 未设置 | 传给 `ChatRequest.model`，缺省由提供方决定 |
@@ -46,6 +46,8 @@ related: [PKG-AGENT-COMMAND-EN, PKG-SESSION-BUILTIN, PKG-ADAPTER-QQ-OFFICIAL]
 | `access.admins` | `string[]` | `[]` | 管理员，格式同上 |
 | `access.whitelist.users/groups` | `string[]` | `[]` | 白名单（非空才生效）；`users` 按发送者、`groups` 按群容器 |
 | `access.blacklist.users/groups` | `string[]` | `[]` | 黑名单，命中即静默忽略，优先于白名单与触发 |
+| `sourceContext.enabled` | `boolean` | `true` | 当前消息来源上下文开关；`false` 时不向模型请求注入来源行 |
+| `sourceContext.template` | `string` | `"[context] platform={platform} session={channelType}:{channelId} sender={senderId} bot={botId} modality={modality}"` | 来源上下文单行模板；支持 `{platform}`/`{channelType}`/`{channelId}`/`{senderId}`/`{senderRole}`/`{botId}`/`{messageId}`/`{modality}`/`{inputKind}`（后两者缺省为 `text`），含换行报错 |
 | `output.format` | `"plain"\|"markdown"` | `"plain"` | 仅当配置为 `markdown` 且能力服务声明 `markdown: true` 时保留 Markdown |
 | `output.maxTextLen` | `number` | 未设置 | 分片长度，缺省取能力 `maxTextLen`，否则 2000；配置值不超过能力上限 |
 | `output.quote` | `boolean` | `false` | 私聊/非群容器为真时首片加 `{type:"reply", messageId}`；群聊（`channel.type: group` 且入站 `id` 非空）无论该值如何，所有分片都携带指向本轮原始入站 `id` 的 `reply` 段 |
@@ -158,10 +160,22 @@ ctx.plugin(storageSqliteModule, { file: "storage.db" });
 // adapter.qq-official@1 与 ai.chat@1 由对应模块提供
 ctx.plugin(agentCommandModule, {
   model: "example-model",
-  systemPrompt: "你是 Roost 机器人，回答简洁、准确、有帮助。",
+  systemPrompt: "你是 Roost 机器人，回答简洁、准确、有帮助。要表达系统表情时，可在正文中使用【表情: 名称】（如【表情: 微笑】），仅使用对方消息中出现过的表情名。",
   trigger: { prefixes: ["!"], keywords: ["机器人"], groupPassthrough: "mention" },
   access: { owners: ["qq-official:owner-openid"], admins: [] },
   output: { format: "plain", quote: true, minIntervalMs: 300 },
   secrets: ["replace-with-real-secret"],
 });
 ```
+
+## QQ 表情语法
+
+默认系统提示词引导模型在正文中用 `【表情: 名称】` 表达 QQ 系统表情（全/半角冒号与空白容忍，支持别名），适配器出站时将其编码为 QQ 原生表情；`[表情包: 名称]`/`[表情包]` 仅表示对方发送过的图片表情，仅作上下文，出站时被剥离。旧 `[face:N]` 占位不再产生，历史文本中的该占位在出站时清除。
+## 当前消息来源上下文（sourceContext）
+
+每次发送给模型的请求，都会在当前用户消息之前以一条独立 `system` 消息注入平台中立的来源上下文（不混入用户正文、不写入 session 存储、历史消息不携带来源）：
+
+- 默认模板：`[context] platform={platform} session={channelType}:{channelId} sender={senderId} bot={botId} modality={modality}`
+- 支持的 token：`{platform}`、`{channelType}`、`{channelId}`、`{senderId}`、`{senderRole}`、`{botId}`、`{messageId}`、`{modality}`、`{inputKind}`；未知 token 原样保留，缺失字段渲染为空。`{modality}`/`{inputKind}` 为输入/输出扩展面预留（输入/输出扩展面预留契约）：缺省与非法值安全降级为 `text`，未来音频/图像/文件/传感器/事件输入经 adapter 归一后无需改动核心类型。
+- 配置：`sourceContext.enabled`（默认 `true`，设为 `false` 完全关闭）、`sourceContext.template`（单行模板覆盖，含换行将被拒绝）。
+- 安全：所有字段来自不可信的平台数据，注入前做控制字符（含换行）剥离、trim 与 64 字符上限截断，来源块不可被逃逸或撑爆。

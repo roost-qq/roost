@@ -9,9 +9,6 @@ export { toPlainText, splitReply, truncateReply, redactSecrets, buildReplyMessag
 export { replaceLoneSurrogates, truncateCodePoints } from "./output.js";
 export type { ReplyMessageInput } from "./output.js";
 export {
-  FACE_PLACEHOLDER_FALLBACK,
-  FACE_PLACEHOLDER_PREFIX,
-  formatFacePlaceholder,
   extractSegmentsText,
 } from "./segments.js";
 export { summarizeError, ERROR_SUMMARY_LIMIT } from "./error-summary.js";

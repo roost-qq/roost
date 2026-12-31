@@ -206,3 +206,45 @@ test("failed chunk delivery through the QQ adapter records status and leaves his
     }
   }
 });
+
+test("inbound face context reaches the model and a face-markup reply encodes natively outbound", async () => {
+  const flow = await createFlow({ aiHandler: () => "收到【表情: 幽灵】", config: { output: { maxTextLen: 200 } } });
+  try {
+    flow.emitGroup(
+      "in-face",
+      'hi <faceType=1,faceId="187",ext="eyJ0ZXh0Ijoi5bm954G1In0="> <faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+S8keaBr10ifQ==">',
+      "u1",
+    );
+    await flow.settle();
+    // Model input sees canonical markup, never raw tags or [face:N] placeholders.
+    const prompt = flow.ai.calls[0].request.messages.map((m) => m.content).join("\n");
+    assert.ok(prompt.includes("【表情: 幽灵】"));
+    assert.ok(prompt.includes("[表情包: 休息]"));
+    assert.equal(prompt.includes("<faceType="), false);
+    assert.equal(prompt.includes("[face:"), false);
+    // The model reply encodes as a native 0x14+faceId pair on the wire.
+    const messageCalls = flow.messageCalls();
+    assert.equal(messageCalls.length, 1);
+    const content = messageCalls[0].body.content;
+    assert.deepEqual(
+      [...content].map((c) => c.codePointAt(0)),
+      [...[..."收到"].map((c) => c.codePointAt(0)), 0x14, 187],
+    );
+    assert.equal(content.includes("【表情"), false);
+    assert.equal(content.includes("[face:"), false);
+    const history = await flow.session.service.history(
+      flow.ctx.get(AGENT_SERVICE).resolveScope({
+        platform: "qq-official",
+        botId: "app1",
+        channel: { id: "g1", type: "group" },
+        sender: { id: "u1" },
+      }),
+    );
+    assert.deepEqual(history.map((entry) => [entry.role, entry.content]), [
+      ["user", "hi 【表情: 幽灵】 [表情包: 休息]"],
+      ["assistant", "收到【表情: 幽灵】"],
+    ]);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});

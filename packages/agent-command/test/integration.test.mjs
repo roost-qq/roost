@@ -10,6 +10,7 @@ import { hostNodeModule } from "@roost/host-node";
 import { sessionBuiltinModule } from "@roost/session-builtin";
 import { storageSqliteModule } from "@roost/storage-sqlite";
 import { AGENT_SERVICE, METRICS_SERVICE, agentCommandModule } from "../src/index.ts";
+import { DEFAULT_SYSTEM_PROMPT } from "../src/config.ts";
 import { createFakeAdapter, createFakeAi, textMessage } from "./helpers.mjs";
 
 async function withTempDir(fn) {
@@ -67,9 +68,10 @@ test("real session-builtin + host-node integration preserves history across cold
       await second.settle();
       assert.equal(ai2.calls.length, 1);
       assert.deepEqual(ai2.calls[0].request.messages, [
-        { role: "system", content: "你是 Roost 机器人，回答简洁、准确、有帮助。" },
+        { role: "system", content: DEFAULT_SYSTEM_PROMPT },
         { role: "user", content: "first" },
         { role: "assistant", content: "reply:first" },
+        { role: "system", content: "[context] platform=qq-official session=private:c1 sender=u1 bot=app1 modality=text" },
         { role: "user", content: "second" },
       ]);
       assert.equal(second.adapter.sent.length, 1);

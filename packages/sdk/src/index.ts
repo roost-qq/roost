@@ -153,6 +153,8 @@ export const CONTRACTS = {
 } as const;
 
 export * from "./ai.js";
+export * from "./face.js";
+export * from "./modality.js";
 
 export interface MemoryService {
   recall(query: string, scope: { botId: string; channelId: string; userId?: string }): Promise<unknown[]>;

@@ -26,7 +26,7 @@ import { buildReplyMessage, splitReply, toPlainText, truncateReply } from "@roos
 import { resolveConfig, type AgentCommandConfig, type ResolvedConfig } from "./config.js";
 import { decideTrigger, type TriggerResult } from "./trigger.js";
 import { checkAccess, createGroupSwitchStore, isPrivileged, type ActorIdentity, type GroupSwitchStore, type GroupSwitchTarget } from "./access.js";
-import { buildChatMessages, resolveMessageScope } from "./context.js";
+import { buildChatMessages, buildSourceContext, resolveMessageScope } from "./context.js";
 import { executeCommand, parseCommand, type CommandContext, type CommandName } from "./commands.js";
 import { createLogSink, createMetrics, summarizeError, type AgentCommandMetrics, type LogSink } from "./metrics.js";
 export const SERVICE_NAME = "agent-command";
@@ -363,7 +363,11 @@ class AgentCommandRuntime {
   private async runTurn(turn: TurnContext): Promise<void> {
     const history = await this.readHistory(turn);
     if (!history) return;
-    const messages = buildChatMessages(this.config.systemPrompt, history, this.pendingUserEntry(turn));
+    const messages = buildChatMessages(this.config.systemPrompt, history, this.pendingUserEntry(turn), {
+      sourceContext: this.config.sourceContext.enabled
+        ? buildSourceContext({ message: turn.message, template: this.config.sourceContext.template })
+        : undefined,
+    });
     if (this.disposed) {
       this.ignore({ reason: "disposed", message: turn.message });
       return;

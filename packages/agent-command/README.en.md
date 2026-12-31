@@ -26,7 +26,7 @@ The module declares no hardcoded `inject` and becomes `ACTIVE` right after `appl
 | `sessionService` | `string` | `"session@1"` | Session history service name (custom names work too) |
 | `adapterService` | `string` | unset | Adapter service override, may contain `{platform}`/`{botId}`; defaults to account-level `adapter.<platform>.<botId>@1` → `adapter.<platform>@1` fallback |
 | `capabilitiesService` | `string` | unset | Capability service override, may contain `{platform}`/`{botId}`; defaults to `adapter.<platform>.<botId>.capabilities@1` → `adapter.<platform>.capabilities@1` fallback |
-| `systemPrompt` | `string` | `"你是 Roost 机器人，回答简洁、准确、有帮助。"` | System prompt; empty string omits the system message |
+| `systemPrompt` | `string` | `"你是 Roost 机器人，回答简洁、准确、有帮助。要表达系统表情时，可在正文中使用【表情: 名称】（如【表情: 微笑】），仅使用对方消息中出现过的表情名。"` | System prompt; empty string omits the system message |
 | `maxMessages` | `number` | `40` | History message budget passed to `session.history` |
 | `maxChars` | `number` | `8000` | History character budget (`content.length`) |
 | `model` | `string` | unset | Forwarded as `ChatRequest.model`; provider default when unset |
@@ -46,6 +46,8 @@ The module declares no hardcoded `inject` and becomes `ACTIVE` right after `appl
 | `access.admins` | `string[]` | `[]` | Admins in the same format |
 | `access.whitelist.users/groups` | `string[]` | `[]` | Whitelist (active only when non-empty); `users` checks sender, `groups` checks group container |
 | `access.blacklist.users/groups` | `string[]` | `[]` | Blacklist; matches are ignored silently and take precedence over whitelist and triggers |
+| `sourceContext.enabled` | `boolean` | `true` | Current-message source context switch; when `false` no source line is injected into model requests |
+| `sourceContext.template` | `string` | `"[context] platform={platform} session={channelType}:{channelId} sender={senderId} bot={botId} modality={modality}"` | Single-line source context template; tokens `{platform}`/`{channelType}`/`{channelId}`/`{senderId}`/`{senderRole}`/`{botId}`/`{messageId}`/`{modality}`/`{inputKind}` (the latter two default to `text`); line breaks rejected |
 | `output.format` | `"plain"\|"markdown"` | `"plain"` | Markdown is kept only when configured as `markdown` and capabilities declare `markdown: true` |
 | `output.maxTextLen` | `number` | unset | Chunk length; defaults to capability `maxTextLen` or 2000; never exceeds the capability limit |
 | `output.quote` | `boolean` | `false` | In private/non-group containers, the first chunk starts with `{type:"reply", messageId}` when true; in groups (`channel.type: group` with non-empty inbound `id`) every chunk carries a `reply` segment pointing to the original inbound `id` regardless of this flag |
@@ -157,10 +159,22 @@ ctx.plugin(storageSqliteModule, { file: "storage.db" });
 // adapter.qq-official@1 and ai.chat@1 are provided by their modules
 ctx.plugin(agentCommandModule, {
   model: "example-model",
-  systemPrompt: "你是 Roost 机器人，回答简洁、准确、有帮助。",
+  systemPrompt: "你是 Roost 机器人，回答简洁、准确、有帮助。要表达系统表情时，可在正文中使用【表情: 名称】（如【表情: 微笑】），仅使用对方消息中出现过的表情名。",
   trigger: { prefixes: ["!"], keywords: ["机器人"], groupPassthrough: "mention" },
   access: { owners: ["qq-official:owner-openid"], admins: [] },
   output: { format: "plain", quote: true, minIntervalMs: 300 },
   secrets: ["replace-with-real-secret"],
 });
 ```
+
+## QQ face syntax
+
+The default system prompt teaches the model to express QQ system faces as `【表情: 名称】` in the body (full/half-width colon and whitespace tolerated, aliases supported); the adapter encodes them into native QQ faces on outbound. `[表情包: 名称]`/`[表情包]` only marks sticker messages the counterpart sent — context only, stripped on outbound. Legacy `[face:N]` placeholders are no longer produced and are removed from historical text on outbound.
+## Current-message source context (sourceContext)
+
+Every model request injects the platform-neutral source context as a separate `system` message right before the current user turn (never mixed into user content, never written to session storage, history entries carry no source):
+
+- Default template: `[context] platform={platform} session={channelType}:{channelId} sender={senderId} bot={botId} modality={modality}`
+- Supported tokens: `{platform}`, `{channelType}`, `{channelId}`, `{senderId}`, `{senderRole}`, `{botId}`, `{messageId}`, `{modality}`, `{inputKind}`; unknown tokens stay literal, missing fields render empty. `{modality}`/`{inputKind}` reserve the input/output extension surface: absent or invalid values degrade safely to `text`, and future audio/image/file/sensor/event inputs flow through adapter normalization without core-type changes.
+- Configuration: `sourceContext.enabled` (default `true`; set to `false` to disable entirely), `sourceContext.template` (single-line template override; templates containing line breaks are rejected).
+- Safety: all fields come from untrusted platform data and are control-char-stripped (including newlines), trimmed and capped at 64 characters before substitution, so the context block can never be escaped or grown unbounded.
