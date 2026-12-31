@@ -237,6 +237,24 @@ function checkSpecialCatalogDispatch(entry, rootDir) {
     assert.equal(JSON.parse(res.stderr).error.code, "ROOST-E-CLI-002");
     return true;
   }
+  if (entry.command === "serve") {
+    const res = runRoost(["serve", "--json"], rootDir, {
+      ...process.env,
+      ROOST_AI_BASE_URL: "",
+      ROOST_AI_API_KEY: "",
+      ROOST_AI_MODEL: "",
+    });
+    assert.equal(res.status, 1);
+    assert.equal(JSON.parse(res.stderr).error.code, "ROOST-E-RUNTIME-001");
+    return true;
+  }
+  if (entry.command === "sandbox") {
+    // headless sandbox is fully isolated (fake provider, no real env) and
+    // exits 0 on stdin EOF without listening or touching the network.
+    const res = runRoost(["sandbox", "--headless", "--json"], rootDir, { ...process.env });
+    assert.equal(res.status, 0);
+    return true;
+  }
   if (entry.command !== "run" && entry.command !== "chat") return false;
   const res = runRoost([entry.command, "--json"], rootDir, {
     ...process.env,

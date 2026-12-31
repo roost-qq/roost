@@ -87,6 +87,14 @@ function copyRuntimePackage(entry, outDir) {
   writeFileSync(join(target, "package.json"), `${JSON.stringify(entry.pkg, null, 2)}\n`, "utf8");
   const manifest = join(entry.dir, "manifest.json");
   if (existsSync(manifest)) writeFileSync(join(target, "manifest.json"), readFileSync(manifest));
+  const assets = join(entry.dir, "assets");
+  if (existsSync(assets) && statSync(assets).isDirectory()) {
+    for (const file of listFiles(assets)) {
+      const dest = join(target, "assets", relative(assets, file));
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, readFileSync(file));
+    }
+  }
   return jsFiles.length;
 }
 
@@ -119,6 +127,8 @@ function readmeText(packages) {
     "  node roost.mjs audit --tests [--json]   (run from repository root for catalog audit)",
     "  node roost.mjs chat [--json]            (local terminal chat)",
     "  node roost.mjs run [--json]             (full QQ conversation bot)",
+    "  node roost.mjs serve [--port <n>]       (local WebUI chat server)",
+    "  node roost.mjs sandbox --headless       (isolated sandbox, JSON protocol)",
     "",
     "Environment configuration:",
     "  AI (required for chat and run): ROOST_AI_BASE_URL, ROOST_AI_API_KEY, ROOST_AI_MODEL",

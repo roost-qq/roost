@@ -45,3 +45,34 @@ test("unknown command exits with code 2 and structured error", () => {
   assert.equal(out.ok, false);
   assert.equal(out.error.code, "ROOST-E-CLI-001");
 });
+
+test("roost serve rejects an invalid --port with ROOST-E-CLI-003 exit 2", () => {
+  const res = run(["serve", "--port", "not-a-port", "--json"]);
+  assert.equal(res.status, 2);
+  const out = JSON.parse(res.stderr);
+  assert.equal(out.ok, false);
+  assert.equal(out.error.code, "ROOST-E-CLI-003");
+  assert.match(out.error.message, /--port/);
+
+  const overflow = run(["serve", "--port", "70000"]);
+  assert.equal(overflow.status, 2);
+  assert.match(overflow.stderr, /--port/);
+});
+
+test("roost sandbox rejects an invalid --port and unknown options exit 2", () => {
+  const res = run(["sandbox", "--port", "-1", "--json"]);
+  assert.equal(res.status, 2);
+  const out = JSON.parse(res.stderr);
+  assert.equal(out.error.code, "ROOST-E-CLI-003");
+
+  const unknown = run(["serve", "--host", "0.0.0.0"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /invalid arguments|--host|unknown/i);
+});
+
+test("roost help lists serve and sandbox commands", () => {
+  const res = run(["help"]);
+  assert.equal(res.status, 0);
+  assert.match(res.stdout, /serve/);
+  assert.match(res.stdout, /sandbox/);
+});

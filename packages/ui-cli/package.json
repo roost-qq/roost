@@ -20,7 +20,8 @@
   "dependencies": {
     "@roost/runtime": "workspace:*",
     "@roost/sdk": "workspace:*",
-    "@roost/test-kit": "workspace:*"
+    "@roost/test-kit": "workspace:*",
+    "@roost/ui-web": "workspace:*"
   },
   "engines": { "node": ">=24" }
 }

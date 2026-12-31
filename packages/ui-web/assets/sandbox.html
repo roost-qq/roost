@@ -1,0 +1,53 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Roost 沙箱</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+  <script src="/assets/sandbox.js" type="module" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Roost 沙箱</h1>
+    <div class="topbar-actions">
+      <span id="connection" class="connection" role="status" aria-live="polite">连接中…</span>
+      <a class="nav-link" href="/">返回对话</a>
+    </div>
+  </header>
+  <main class="sandbox-layout">
+    <section class="chat-panel" id="chat-page" aria-label="模拟对话">
+      <ul id="messages" class="messages" aria-live="polite" aria-label="消息列表"></ul>
+      <form id="chat-form" class="composer" autocomplete="off">
+        <label class="visually-hidden" for="chat-input">消息内容</label>
+        <textarea id="chat-input" rows="2" maxlength="4000" placeholder="发送模拟消息，Enter 发送"></textarea>
+        <div class="composer-actions">
+          <button id="send-button" type="submit">发送</button>
+          <button id="reset-button" type="button">重置会话</button>
+        </div>
+      </form>
+      <p id="chat-error" class="error" role="alert" hidden></p>
+    </section>
+    <aside class="sandbox-side">
+      <section class="status-panel" id="status-panel" aria-label="运行状态">
+        <h2>运行状态</h2>
+        <dl id="status-list"></dl>
+      </section>
+      <section class="side-block" aria-label="事件日志">
+        <h2>事件</h2>
+        <ul id="event-log" class="event-log" aria-live="polite"></ul>
+      </section>
+      <section class="side-block" aria-label="场景运行">
+        <h2>场景</h2>
+        <div class="scenario-row">
+          <label class="visually-hidden" for="scenario-select">选择场景</label>
+          <select id="scenario-select"></select>
+          <button id="scenario-run" type="button">运行</button>
+        </div>
+        <pre id="scenario-result" class="scenario-result" tabindex="0">尚未运行场景。</pre>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>
