@@ -373,21 +373,47 @@ process.stdout.write(JSON.stringify({ disposed }) + "\\n");`;
   assert.match(res.stderr, /roost echo: listening as app-ready/);
 });
 
-test("echo reply and QQ payload never forward raw face markup", () => {
-  const withFaceSegment = makeMessage({
+test("echo reply encodes real faces natively and never forwards raw markup or legacy placeholders", () => {
+  const withSystemFace = makeMessage({
+    segments: [
+      { type: "text", text: "hi " },
+      { type: "face", faceType: 1, faceId: "187", ext: "eyJ0ZXh0Ijoi5bm954G1In0=", kind: "system", name: "幽灵", display: "【表情: 幽灵】" },
+      { type: "text", text: " ok" },
+    ],
+  });
+  const reply = buildEchoReply(withSystemFace, "app");
+  assert.equal(reply.segments[0].text, "hi 【表情: 幽灵】 ok");
+  const payload = toQQPayload(reply);
+  assert.deepEqual([...payload.content].map((c) => c.codePointAt(0)), [104, 105, 32, 0x14, 187, 32, 111, 107]);
+  assert.equal(payload.content.includes("【表情"), false);
+  assert.equal(payload.content.includes("[face:"), false);
+
+  const withSticker = makeMessage({
+    segments: [
+      { type: "text", text: "hi " },
+      { type: "face", faceType: 4, faceId: "", kind: "sticker", display: "[表情包]" },
+      { type: "text", text: " ok" },
+    ],
+  });
+  const stickerReply = buildEchoReply(withSticker, "app");
+  assert.equal(stickerReply.segments[0].text, "hi [表情包] ok");
+  const stickerPayload = toQQPayload(stickerReply);
+  assert.equal(stickerPayload.content, "hi  ok");
+  assert.equal(stickerPayload.content.includes("[表情包]"), false);
+
+  const legacyFace = makeMessage({
     segments: [
       { type: "text", text: "hi " },
       { type: "face", faceType: 4 },
       { type: "text", text: " ok" },
     ],
   });
-  const reply = buildEchoReply(withFaceSegment, "app");
-  const payload = toQQPayload(reply);
-  assert.equal(payload.content.includes("<faceType="), false);
-  assert.equal(payload.content, "hi  ok");
+  const legacyReply = buildEchoReply(legacyFace, "app");
+  assert.equal(legacyReply.segments[0].text.includes("[face:"), false);
+  assert.equal(toQQPayload(legacyReply).content.includes("[face:"), false);
 
-  const rawMarkerText = makeMessage({ segments: [{ type: "text", text: "raw <faceType=4,faceId=\"\"> text" }] });
+  const rawMarkerText = makeMessage({ segments: [{ type: "text", text: "raw <faceType=1,faceId=\"187\",ext=\"eyJ0ZXh0Ijoi5bm954G1In0=\"> text" }] });
   const sanitized = toQQPayload(buildEchoReply(rawMarkerText, "app"));
   assert.equal(sanitized.content.includes("<faceType="), false);
-  assert.equal(sanitized.content, "raw [face:4] text");
+  assert.deepEqual([...sanitized.content].map((c) => c.codePointAt(0)), [114, 97, 119, 32, 0x14, 187, 32, 116, 101, 120, 116]);
 });

@@ -26,6 +26,11 @@ export interface OutputConfig {
   minIntervalMs?: number;
   maxReplyChars?: number;
 }
+/** Current-message source context block: on/off and template override. */
+export interface SourceContextConfig {
+  enabled?: boolean;
+  template?: string;
+}
 export interface AgentCommandConfig {
   aiService?: string;
   sessionService?: string;
@@ -44,6 +49,7 @@ export interface AgentCommandConfig {
   trigger?: TriggerConfig;
   access?: AccessConfig;
   output?: OutputConfig;
+  sourceContext?: SourceContextConfig;
   logger?: (line: string) => void;
   secrets?: string[];
   scopePolicy?: ScopePolicy;
@@ -64,6 +70,10 @@ export interface ResolvedAccessConfig {
   admins: string[];
   whitelist: { users: string[]; groups: string[] };
   blacklist: { users: string[]; groups: string[] };
+}
+export interface ResolvedSourceContextConfig {
+  enabled: boolean;
+  template: string;
 }
 export interface ResolvedOutputConfig {
   format: OutputFormat;
@@ -90,6 +100,7 @@ export interface ResolvedConfig {
   trigger: ResolvedTriggerConfig;
   access: ResolvedAccessConfig;
   output: ResolvedOutputConfig;
+  sourceContext: ResolvedSourceContextConfig;
   logger?: (line: string) => void;
   secrets: string[];
   scopePolicy: ScopePolicy;
@@ -97,8 +108,18 @@ export interface ResolvedConfig {
   sleep: (ms: number) => Promise<void>;
   uuid: () => string;
 }
-export const DEFAULT_SYSTEM_PROMPT = "你是 Roost 机器人，回答简洁、准确、有帮助。";
+export const DEFAULT_SYSTEM_PROMPT =
+  "你是 Roost 机器人，回答简洁、准确、有帮助。要表达系统表情时，可在正文中使用【表情: 名称】（如【表情: 微笑】），仅使用对方消息中出现过的表情名。";
 export const DEFAULT_ERROR_REPLY = "抱歉，模型调用失败，请稍后再试。";
+/**
+ * Default platform-neutral current-message source context. Single line;
+ * supported tokens: {platform} {channelType} {channelId} {senderId}
+ * {senderRole} {botId} {messageId} {modality} {inputKind}; every field is
+ * control-char-stripped and length-capped before substitution, and
+ * modality/inputKind default to "text" (reserved input surface, task §1.9).
+ */
+export const DEFAULT_SOURCE_CONTEXT_TEMPLATE =
+  "[context] platform={platform} session={channelType}:{channelId} sender={senderId} bot={botId} modality={modality}";
 interface ArraySpec {
   value: unknown;
   field: string;
@@ -204,6 +225,19 @@ function resolveAccess(value: unknown): ResolvedAccessConfig {
     blacklist: listObject({ value: raw.blacklist, field: "access.blacklist" }),
   };
 }
+function resolveSourceContext(value: unknown): ResolvedSourceContextConfig {
+  const raw = objectValue({ value, field: "sourceContext" });
+  const template = stringValue({
+    value: raw.template,
+    field: "sourceContext.template",
+    fallback: DEFAULT_SOURCE_CONTEXT_TEMPLATE,
+  });
+  if (/[\r\n]/.test(template)) fail("sourceContext.template must be a single line without line breaks");
+  return {
+    enabled: boolValue({ value: raw.enabled, field: "sourceContext.enabled", fallback: true }),
+    template,
+  };
+}
 function resolveOutput(value: unknown): ResolvedOutputConfig {
   const raw = objectValue({ value, field: "output" });
   const format = raw.format ?? "plain";
@@ -262,6 +296,7 @@ function resolveBehavior(config: AgentCommandConfig): Pick<
   | "trigger"
   | "access"
   | "output"
+  | "sourceContext"
 > {
   return {
     systemPrompt: stringValue({ value: config.systemPrompt, field: "systemPrompt", fallback: DEFAULT_SYSTEM_PROMPT }),
@@ -280,6 +315,7 @@ function resolveBehavior(config: AgentCommandConfig): Pick<
     trigger: resolveTrigger(config.trigger),
     access: resolveAccess(config.access),
     output: resolveOutput(config.output),
+    sourceContext: resolveSourceContext(config.sourceContext),
   };
 }
 function resolveHooks(config: AgentCommandConfig): Pick<

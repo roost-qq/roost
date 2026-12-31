@@ -87,11 +87,82 @@ test("normalizeDispatch parses face markup into ordered structured segments", ()
   );
   assert.deepEqual(message.segments, [
     { type: "text", text: "hi " },
-    { type: "face", faceType: 4, faceId: "", ext: "a,b" },
+    { type: "face", faceType: 4, faceId: "", ext: "a,b", kind: "sticker", display: "[表情包]" },
     { type: "text", text: " mid " },
-    { type: "face", faceType: 5 },
+    { type: "face", faceType: 5, kind: "unknown", display: "[表情]" },
     { type: "text", text: " end " },
-    { type: "face", faceType: "smile" },
+    { type: "face", faceType: "smile", kind: "unknown", display: "[表情]" },
+  ]);
+});
+
+test("system faces resolve the authoritative ext name and never leak raw markup into text", () => {
+  const message = normalizeDispatch(
+    "GROUP_AT_MESSAGE_CREATE",
+    {
+      id: "msg-face-3",
+      group_openid: "g1",
+      content: 'hi <faceType=1,faceId="187",ext="eyJ0ZXh0Ijoi5bm954G1In0=">!',
+      author: { member_openid: "m1" },
+    },
+    CTX,
+  );
+  assert.deepEqual(message.segments, [
+    { type: "text", text: "hi " },
+    {
+      type: "face",
+      faceType: 1,
+      faceId: "187",
+      ext: "eyJ0ZXh0Ijoi5bm954G1In0=",
+      kind: "system",
+      name: "幽灵",
+      display: "【表情: 幽灵】",
+    },
+    { type: "text", text: "!" },
+  ]);
+  assert.equal(JSON.stringify(message.segments).includes("<faceType="), false);
+});
+
+test("sticker faces take the ext name and never consult the system face table", () => {
+  const message = normalizeDispatch(
+    "C2C_MESSAGE_CREATE",
+    {
+      id: "msg-face-4",
+      content: '<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+S8keaBr10ifQ=="> <faceType=6,faceId="0">',
+      author: { user_openid: "u1" },
+    },
+    CTX,
+  );
+  assert.deepEqual(message.segments, [
+    {
+      type: "face",
+      faceType: 4,
+      faceId: "",
+      ext: "eyJ0ZXh0IjoiW+S8keaBr10ifQ==",
+      kind: "sticker",
+      name: "休息",
+      display: "[表情包: 休息]",
+    },
+    { type: "text", text: " " },
+    { type: "face", faceType: 6, faceId: "0", kind: "sticker", display: "[表情包]" },
+  ]);
+  // faceId="0" on a sticker must not degrade into 惊讶
+  assert.equal(JSON.stringify(message.segments).includes("惊讶"), false);
+});
+
+test("adversarial ext payloads degrade without echoing the raw string", () => {
+  const longExt = "e30=".repeat(200);
+  const message = normalizeDispatch(
+    "C2C_MESSAGE_CREATE",
+    {
+      id: "msg-face-5",
+      content: `<faceType=1,faceId="187",ext="${longExt}"><faceType=4,faceId="",ext="not-base64!!">`,
+      author: { user_openid: "u1" },
+    },
+    CTX,
+  );
+  assert.deepEqual(message.segments, [
+    { type: "face", faceType: 1, faceId: "187", ext: longExt, kind: "system", name: "幽灵", display: "【表情: 幽灵】" },
+    { type: "face", faceType: 4, faceId: "", ext: "not-base64!!", kind: "sticker", display: "[表情包]" },
   ]);
 });
 
@@ -106,7 +177,7 @@ test("face parser supports quotes with commas, escaped quotes, single quotes and
     CTX,
   );
   assert.deepEqual(message.segments, [
-    { type: "face", faceType: 7, ext: 'x,"y",z', faceId: "id-1" },
+    { type: "face", faceType: 7, ext: 'x,"y",z', faceId: "id-1", kind: "unknown", display: "[表情]" },
     { type: "text", text: "tail" },
   ]);
 });
@@ -128,7 +199,7 @@ test("malformed and unclosed face markup is preserved as text without crashing o
     if (content === "<faceType=4,<faceType=5>") {
       assert.deepEqual(message.segments, [
         { type: "text", text: "<faceType=4," },
-        { type: "face", faceType: 5 },
+        { type: "face", faceType: 5, kind: "unknown", display: "[表情]" },
       ]);
     } else {
       assert.deepEqual(message.segments, [{ type: "text", text: content }]);

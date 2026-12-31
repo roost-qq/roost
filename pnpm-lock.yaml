@@ -184,6 +184,12 @@ importers:
 
   packages/adapter-qq-official:
     dependencies:
+      '@roost/face-markup':
+        specifier: workspace:*
+        version: link:../face-markup
+      '@roost/qq-face':
+        specifier: workspace:*
+        version: link:../qq-face
       '@roost/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -212,6 +218,9 @@ importers:
 
   packages/agent-core:
     dependencies:
+      '@roost/face-markup':
+        specifier: workspace:*
+        version: link:../face-markup
       '@roost/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -236,6 +245,9 @@ importers:
       '@roost/depot':
         specifier: workspace:*
         version: link:../depot
+      '@roost/face-markup':
+        specifier: workspace:*
+        version: link:../face-markup
       '@roost/host-node':
         specifier: workspace:*
         version: link:../host-node
@@ -253,6 +265,12 @@ importers:
         version: link:../ui-cli
 
   packages/depot: {}
+
+  packages/face-markup:
+    dependencies:
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
 
   packages/host-android: {}
 
@@ -281,6 +299,15 @@ importers:
       '@roost/depot':
         specifier: workspace:*
         version: link:../depot
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
+  packages/qq-face:
+    dependencies:
+      '@roost/face-markup':
+        specifier: workspace:*
+        version: link:../face-markup
       '@roost/sdk':
         specifier: workspace:*
         version: link:../sdk

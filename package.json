@@ -2,7 +2,7 @@
   "name": "roost",
   "private": true,
   "version": "0.0.0",
-  "description": "Roost — modular, multi-platform, multimodal agent runtime (kernel + modules)",
+  "description": "Roost — modular, multi-platform bot runtime (kernel + modules)",
   "license": "MPL-2.0",
   "type": "module",
   "packageManager": "pnpm@12.15.0",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createContext, type ModuleDefinition } from "@roost/kernel";
+import { renderFaceSegmentText } from "@roost/face-markup";
 import { qqOfficialModule, type QQOfficialOptions } from "@roost/adapter-qq-official";
 const ADAPTER_SERVICE = "adapter.qq-official@1";
 const ECHO_PLATFORM = "qq-official";
@@ -11,7 +12,7 @@ export interface Message {
   botId: string;
   channel: { id: string; type: "group" | "private" | "channel" };
   sender: { id: string; role?: "owner" | "admin" | "member" };
-  segments: Array<{ type: string; text?: unknown }>;
+  segments: Array<{ type: string; [key: string]: unknown }>;
   timestamp: number;
 }
 interface EchoBot {
@@ -36,7 +37,9 @@ export function buildEchoReply(message: Message, appId: string, now: () => numbe
   for (const segment of message.segments) {
     if (segment.type === "text" || segment.type === "markdown") {
       if (typeof segment.text === "string") parts.push(segment.text);
+      continue;
     }
+    if (segment.type === "face") parts.push(renderFaceSegmentText(segment));
   }
   return {
     id: globalThis.crypto.randomUUID(),

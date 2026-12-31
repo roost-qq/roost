@@ -93,26 +93,32 @@ test("mention can be disabled and mention segments for other users do not trigge
   assert.equal(extractMessageText(makeMessage({ segments: [{ type: "image", url: "x" }] })), "");
 });
 
-test("extractMessageText renders face segments with the outbound placeholder", () => {
+test("extractMessageText renders face segments as canonical markup without legacy placeholders", () => {
   assert.equal(
     extractMessageText(
       makeMessage({
         segments: [
           { type: "text", text: "hi " },
-          { type: "face", faceType: 4 },
+          { type: "face", faceType: 1, faceId: "187", kind: "system", name: "幽灵", display: "【表情: 幽灵】" },
+          { type: "face", kind: "sticker", name: "休息", display: "[表情包: 休息]" },
           { type: "mention", userId: "u2" },
           { type: "markdown", text: " **x**" },
         ],
       }),
     ),
-    "hi [face:4] **x**",
+    "hi 【表情: 幽灵】[表情包: 休息] **x**",
   );
+  assert.equal(
+    extractMessageText(makeMessage({ segments: [{ type: "face", faceType: 4 }] })),
+    "[表情]",
+  );
+  assert.equal(extractMessageText(makeMessage({ segments: [{ type: "face", faceType: 4 }] })).includes("[face:"), false);
   const triggered = decideTrigger(
     textMessage("x", {
       channel: { id: "g1", type: "group" },
-      segments: [{ type: "face", faceType: 4 }, { type: "text", text: " 你好" }],
+      segments: [{ type: "face", kind: "system", name: "微笑", display: "【表情: 微笑】" }, { type: "text", text: " 你好" }],
     }),
     {},
   );
-  assert.deepEqual(triggered, { triggered: true, reason: "mention", content: "[face:4] 你好" });
+  assert.deepEqual(triggered, { triggered: true, reason: "mention", content: "【表情: 微笑】 你好" });
 });

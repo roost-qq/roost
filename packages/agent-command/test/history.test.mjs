@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DEFAULT_SYSTEM_PROMPT } from "../src/config.ts";
 import {
   createAgentEnv,
   createFakeAdapter,
@@ -28,7 +29,8 @@ test("model failure leaves history empty and next prompt omits the failed user m
     env.emit(textMessage("next", { id: "m2" }));
     await env.settle();
     assert.deepEqual(ai.calls[1].request.messages, [
-      { role: "system", content: "你是 Roost 机器人，回答简洁、准确、有帮助。" },
+      { role: "system", content: DEFAULT_SYSTEM_PROMPT },
+{ role: "system", content: "[context] platform=qq-official session=private:c1 sender=u1 bot=app1 modality=text" },
       { role: "user", content: "next" },
     ]);
   } finally {

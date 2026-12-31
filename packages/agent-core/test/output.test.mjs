@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import {
   buildReplyMessage,
   extractSegmentsText,
-  formatFacePlaceholder,
   redactSecrets,
   replaceLoneSurrogates,
   splitReply,
@@ -179,21 +178,48 @@ test("buildReplyMessage builds structured reply and text segments and copies the
   assert.deepEqual(emptySource.segments, [{ type: "text", text: "hi" }]);
 });
 
-test("segment helpers render face placeholders consistently and ignore unsupported segments", () => {
-  assert.equal(formatFacePlaceholder(4), "[face:4]");
-  assert.equal(formatFacePlaceholder("smile"), "[face:smile]");
-  assert.equal(formatFacePlaceholder(""), "[face]");
-  assert.equal(formatFacePlaceholder(undefined), "[face]");
+test("segment helpers render face segments as canonical markup and ignore unsupported segments", () => {
   assert.equal(
     extractSegmentsText([
       { type: "text", text: "hi " },
-      { type: "face", faceType: 4 },
+      { type: "face", faceType: 1, faceId: "187", kind: "system", name: "幽灵", display: "【表情: 幽灵】" },
       { type: "mention", userId: "u2" },
       { type: "image", url: "https://example.test/a.png" },
       { type: "markdown", text: " **x**" },
     ]),
-    "hi [face:4] **x**",
+    "hi 【表情: 幽灵】 **x**",
+  );
+  assert.equal(
+    extractSegmentsText([
+      { type: "face", kind: "system", name: "微笑" },
+      { type: "face", kind: "sticker", name: "休息" },
+      { type: "face", kind: "sticker" },
+      { type: "face", kind: "unknown" },
+      { type: "face", faceType: 4 },
+    ]),
+    "【表情: 微笑】[表情包: 休息][表情包][表情][表情]",
   );
   assert.equal(extractSegmentsText(null), "");
   assert.equal(extractSegmentsText([null, 3, { type: "text", text: 5 }]), "");
+});
+
+test("splitReply never cuts a canonical face mark in half", () => {
+  const mark = "【表情: 幽灵】";
+  const text = `${"a".repeat(10)}${mark}${"b".repeat(10)}`;
+  for (const maxLen of [8, 12, 15, 16]) {
+    const chunks = splitReply(text, maxLen);
+    assert.equal(chunks.join(""), text);
+    for (const chunk of chunks) {
+      assert.equal(/【表情(?:(?!】)[\s\S])*$/.test(chunk), false, `chunk ${JSON.stringify(chunk)} ends with a cut mark`);
+    }
+  }
+  const tight = splitReply("abcdef【表情: 微笑】ghijkl", 8);
+  assert.deepEqual(tight, ["abcdef", "【表情: 微笑】", "ghijkl"]);
+  const leading = splitReply(`【表情: 幽灵】${"x".repeat(20)}`, 10);
+  assert.equal(leading.join("").startsWith("【表情: 幽灵】"), true);
+});
+
+test("truncateReply backs off to a mark boundary instead of cutting inside a mark", () => {
+  assert.equal(truncateReply("abc【表情: 微笑】def", 5), "abc");
+  assert.equal(truncateReply("abc【表情: 微笑】def", 100), "abc【表情: 微笑】def");
 });

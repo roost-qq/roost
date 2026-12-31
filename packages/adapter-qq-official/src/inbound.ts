@@ -4,18 +4,13 @@
  * and parses QQ `<faceType=...>` markup into structured face segments at the
  * adapter boundary.
  */
-import type { Message } from "@roost/sdk";
+import type { Message, NormalizedFaceSegment } from "@roost/sdk";
+import { normalizeFaceTag } from "@roost/qq-face";
 export interface InboundContext {
   appId: string;
   now?: () => number;
 }
-export interface FaceSegment {
-  type: "face";
-  faceType: number | string;
-  faceId?: string;
-  ext?: string;
-  [key: string]: unknown;
-}
+export type FaceSegment = NormalizedFaceSegment;
 const PLATFORM = "qq-official";
 const FACE_OPEN = "<faceType=";
 const MAX_FACE_TAG_LENGTH = 1024;
@@ -46,14 +41,14 @@ function unquoteToken(input: { raw: string }): string | undefined {
   if (value.length < 2 || value[value.length - 1] !== first) return undefined;
   return value.slice(1, -1).replace(/\\(["'\\])/g, "$1");
 }
-function parseFaceAttribute(input: { token: string; segment: FaceSegment }): boolean {
+function parseFaceAttribute(input: { token: string; raw: RawFaceFields }): boolean {
   const separator = input.token.indexOf("=");
   if (separator <= 0) return false;
   const key = input.token.slice(0, separator).trim().toLowerCase();
   const value = unquoteToken({ raw: input.token.slice(separator + 1) });
   if (value === undefined) return false;
-  if (key === "faceid") input.segment.faceId = value;
-  else if (key === "ext") input.segment.ext = value;
+  if (key === "faceid") input.raw.faceId = value;
+  else if (key === "ext") input.raw.ext = value;
   return true;
 }
 function parseFaceType(input: { raw: string }): number | string | undefined {
@@ -62,11 +57,16 @@ function parseFaceType(input: { raw: string }): number | string | undefined {
   const numeric = /^\d+$/.test(rawType) ? Number(rawType) : Number.NaN;
   return Number.isSafeInteger(numeric) ? numeric : rawType;
 }
-function parseFaceAttributes(input: { tokens: string[]; segment: FaceSegment }): boolean {
+interface RawFaceFields {
+  faceType: number | string;
+  faceId?: string;
+  ext?: string;
+}
+function parseFaceAttributes(input: { tokens: string[]; raw: RawFaceFields }): boolean {
   for (const token of input.tokens) {
     const trimmed = token.trim();
     if (trimmed.length === 0) continue;
-    if (!parseFaceAttribute({ token: trimmed, segment: input.segment })) return false;
+    if (!parseFaceAttribute({ token: trimmed, raw: input.raw })) return false;
   }
   return true;
 }
@@ -75,8 +75,8 @@ function parseFaceBody(input: { body: string }): FaceSegment | undefined {
   if (tokens.length === 0) return undefined;
   const faceType = parseFaceType({ raw: tokens[0]! });
   if (faceType === undefined) return undefined;
-  const segment: FaceSegment = { type: "face", faceType };
-  return parseFaceAttributes({ tokens: tokens.slice(1), segment }) ? segment : undefined;
+  const raw: RawFaceFields = { faceType };
+  return parseFaceAttributes({ tokens: tokens.slice(1), raw }) ? normalizeFaceTag(raw) : undefined;
 }
 function parseFaceMatch(match: RegExpExecArray): FaceSegment | undefined {
   if (match[0].length > MAX_FACE_TAG_LENGTH) return undefined;
@@ -115,11 +115,13 @@ function stripMalformed(input: { text: string; malformed: () => string }): strin
 }
 /**
  * Replace every raw `<faceType=...>` marker (including malformed prefixes) in
- * outbound text so raw markup never reaches the platform payload.
+ * outbound text so raw markup never reaches the platform payload. Parsed tags
+ * are handed to `placeholder` (rendered canonically); malformed prefixes are
+ * handed to `malformed` (dropped by the current pipeline).
  */
 export function replaceFaceMarkers(input: {
   text: string;
-  placeholder: (faceType: number | string) => string;
+  placeholder: (segment: FaceSegment) => string;
   malformed: () => string;
 }): string {
   const text = input.text;
@@ -131,7 +133,7 @@ export function replaceFaceMarkers(input: {
   while (match) {
     out += stripMalformed({ text: text.slice(last, match.index), malformed: input.malformed });
     const segment = parseFaceMatch(match);
-    out += segment ? input.placeholder(segment.faceType) : input.malformed();
+    out += segment ? input.placeholder(segment) : input.malformed();
     last = match.index + match[0].length;
     match = FACE_TAG_PATTERN.exec(text);
   }

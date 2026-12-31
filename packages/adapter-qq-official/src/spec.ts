@@ -84,6 +84,11 @@ function sendBotMessage(
   tracker: GroupReplyTracker,
 ): Promise<{ id: string }> {
   const payload: QQOutboundPayload = toQQPayload(message);
+  if (payload.content.trim().length === 0) {
+    // Aligned with the agent-command delivery semantics: sanitized-empty text
+    // is never sent as an empty QQ message; the caller sees a send failure.
+    return Promise.reject(new Error("adapter-qq-official: empty content after face sanitization; message not sent"));
+  }
   const reservation = message.channel.type === "group"
     ? applyGroupPassiveReply(payload, message.channel.id, tracker)
     : undefined;
