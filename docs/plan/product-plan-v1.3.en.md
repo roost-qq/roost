@@ -11,9 +11,9 @@ related: [ROOST-PLAN-001]
 translationOf: ROOST-PLAN-001
 ---
 
-# Roost Product Line Plan (English Edition)
+# Roost Product Line Plan (English Summary)
 
-> This English edition is a summary and key-table companion to the Chinese main text (`Roost产品线规划-v1.0.md`, ROOST-PLAN-001, v1.5). Where the two differ, the Chinese main text prevails.
+> This English edition is a summary and key-table companion to the Chinese main text ([product-plan-v1.3.md](./product-plan-v1.3.md), ROOST-PLAN-001, v1.5). Where the two differ, the Chinese main text prevails.
 
 | Document | Value |
 |---|---|
@@ -21,7 +21,7 @@ translationOf: ROOST-PLAN-001
 | Version | v1.5 (adds module granularity, packs and dependency cleanup, cross-platform identity and unified sessions, session scopes and compatibility modules; summary) |
 | Release date | 2026-12-30 |
 | Scope | Roost kernel, module system, marketplace and distributions |
-| Companion | Chinese edition: `Roost产品线规划-v1.0.md` |
+| Companion | Chinese edition: [product-plan-v1.3.md](./product-plan-v1.3.md) |
 | Maintained by | Roost core maintainers |
 
 ## 1. Overview
