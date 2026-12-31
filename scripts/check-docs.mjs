@@ -3,8 +3,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lintDocs } from "./lib-docs-lint.mjs";
 
-const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const defaultRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const REQUIRED_FIELDS = ["id", "title", "lang", "type", "status", "updated", "summary"];
 const ROOT_PAIRS = [
   ["README.md", "README.en.md"],
@@ -21,7 +22,7 @@ function walk(dir, predicate, out = []) {
   return out;
 }
 
-function rel(file) {
+function rel(root, file) {
   return relative(root, file).replace(/\\/g, "/");
 }
 
@@ -50,17 +51,17 @@ function fieldLine(text, field) {
   return index === -1 ? 1 : index + 1;
 }
 
-function checkRootPairs(violations) {
+function checkRootPairs(ctx) {
   for (const [zh, en] of ROOT_PAIRS) {
     for (const name of [zh, en]) {
-      if (!existsSync(join(root, name))) {
-        violations.push(`${name}:1 缺少根文档配对文件（${zh} ↔ ${en}）`);
+      if (!existsSync(join(ctx.root, name))) {
+        ctx.violations.push(`${name}:1 缺少根文档配对文件（${zh} ↔ ${en}）`);
       }
     }
   }
 }
 
-function checkPairing(files, violations) {
+function checkPairing(ctx, files) {
   const set = new Set(files);
   for (const file of files) {
     const counterpart = isEnglish(file)
@@ -68,25 +69,25 @@ function checkPairing(files, violations) {
       : file.slice(0, -".md".length) + ".en.md";
     if (set.has(counterpart) || existsSync(counterpart)) continue;
     const missing = isEnglish(file) ? "中文" : "英文";
-    violations.push(`${rel(file)}:1 缺少配对的${missing}文档 ${rel(counterpart)}`);
+    ctx.violations.push(`${rel(ctx.root, file)}:1 缺少配对的${missing}文档 ${rel(ctx.root, counterpart)}`);
   }
 }
 
-function validateFields(file, fm, violations) {
+function validateFields(ctx, file, fm) {
   const missing = REQUIRED_FIELDS.filter((field) => !fm[field]);
   if (missing.length > 0) {
-    violations.push(`${rel(file)}:1 front-matter 缺少必填字段: ${missing.join(", ")}`);
+    ctx.violations.push(`${rel(ctx.root, file)}:1 front-matter 缺少必填字段: ${missing.join(", ")}`);
   }
 }
 
-function validateLang(file, text, fm, violations) {
+function validateLang(ctx, file, text, fm) {
   const expected = isEnglish(file) ? "en" : "zh-CN";
   if (fm.lang !== expected) {
-    violations.push(`${rel(file)}:${fieldLine(text, "lang")} lang 必须为 ${expected}（当前 ${JSON.stringify(fm.lang)}）`);
+    ctx.violations.push(`${rel(ctx.root, file)}:${fieldLine(text, "lang")} lang 必须为 ${expected}（当前 ${JSON.stringify(fm.lang)}）`);
   }
 }
 
-function validateEnglishId(file, text, fm, violations) {
+function validateEnglishId(ctx, file, text, fm) {
   if (!isEnglish(file)) return;
   const zhFile = file.slice(0, -".en.md".length) + ".md";
   if (!existsSync(zhFile)) return;
@@ -94,45 +95,46 @@ function validateEnglishId(file, text, fm, violations) {
   if (!zhFm?.id) return;
   if (fm.id === zhFm.id) return;
   if (fm.id === `${zhFm.id}-EN`) return;
-  violations.push(
-    `${rel(file)}:${fieldLine(text, "id")} 英文文档 id 必须为中文 id "${zhFm.id}" 或 "${zhFm.id}-EN"（当前 ${JSON.stringify(fm.id)}）`,
+  ctx.violations.push(
+    `${rel(ctx.root, file)}:${fieldLine(text, "id")} 英文文档 id 必须为中文 id "${zhFm.id}" 或 "${zhFm.id}-EN"（当前 ${JSON.stringify(fm.id)}）`,
   );
 }
 
-function checkDocFrontMatter(files, violations) {
+function checkDocFrontMatter(ctx, files) {
   for (const file of files) {
     const text = readFileSync(file, "utf8");
     const fm = parseFrontMatter(text);
     if (!fm) {
-      violations.push(`${rel(file)}:1 缺少 YAML front-matter`);
+      ctx.violations.push(`${rel(ctx.root, file)}:1 缺少 YAML front-matter`);
       continue;
     }
-    validateFields(file, fm, violations);
-    validateLang(file, text, fm, violations);
-    validateEnglishId(file, text, fm, violations);
+    validateFields(ctx, file, fm);
+    validateLang(ctx, file, text, fm);
+    validateEnglishId(ctx, file, text, fm);
   }
 }
 
-function collectDocFiles() {
+function collectDocFiles(root) {
   const docsDir = join(root, "docs");
   const codemap = join(docsDir, "CODEMAP.md");
   return walk(docsDir, (full) => full.endsWith(".md") && full !== codemap);
 }
 
-function collectRuleFiles() {
+function collectRuleFiles(root) {
   const rulesDir = join(root, "rules");
   const rulesReadme = join(rulesDir, "README.md");
   return walk(rulesDir, (full) => full.endsWith(".md") && full !== rulesReadme);
 }
 
-export function run() {
-  const violations = [];
-  checkRootPairs(violations);
-  const docs = collectDocFiles();
-  const paired = [...docs, ...collectRuleFiles()];
-  checkPairing(paired, violations);
-  checkDocFrontMatter(docs, violations);
-  return { name: "docs", ok: violations.length === 0, violations };
+export function run(root = defaultRoot) {
+  const ctx = { root, violations: [] };
+  checkRootPairs(ctx);
+  const docs = collectDocFiles(root);
+  const paired = [...docs, ...collectRuleFiles(root)];
+  checkPairing(ctx, paired);
+  checkDocFrontMatter(ctx, docs);
+  ctx.violations.push(...lintDocs(root));
+  return { name: "docs", ok: ctx.violations.length === 0, violations: ctx.violations };
 }
 
 function main() {

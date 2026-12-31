@@ -15,7 +15,7 @@
 | `pnpm build:lite` | 生成零安装 `lite-cli` 产物到 `dist/lite-cli`（可用 `-- --out <dir>` 指定目录；需先 `pnpm build`） |
 | `pnpm check:gen` | 校验生成物（`docs/CODEMAP.md`、`docs/index.json`、`docs/commands.json`）与重跑一致 |
 | `pnpm test:scenario` | 运行 `scenarios/` 场景测试（需先 `pnpm build`） |
-| `pnpm check:gates` | 运行质量门禁（L1 依赖与导入、SPDX 与许可、单文件行数、文档配对与 front-matter、生成物一致性、`tests-audit` 审计、`coverage-source` 覆盖率口径） |
+| `pnpm check:gates` | 运行质量门禁（L1 依赖与导入、SPDX 与许可、单文件行数、文档配对与 front-matter、文档相对链接/锚点、禁词与过程痕迹、规划版本与术语表一致性、README 动态徽章、生成物一致性、`tests-audit` 审计、`coverage-source` 覆盖率口径） |
 | `node packages/cli/dist/cli.js doctor --json` | 环境自检（机器可读） |
 
 ## 修改路由表
