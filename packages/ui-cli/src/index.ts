@@ -7,3 +7,4 @@ export * from "./catalog.js";
 export * from "./audit.js";
 export * from "./module.js";
 export * from "./agent-cli.js";
+export * from "./web-cli.js";

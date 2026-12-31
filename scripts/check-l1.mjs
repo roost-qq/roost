@@ -31,11 +31,23 @@ function findLine(text, needle) {
   return index === -1 ? 1 : lineAt(text, index);
 }
 
+const NODE_ALLOWLIST = {
+  "host-node": "all",
+  cli: "all",
+  depot: new Set(["node:crypto"]),
+  "ui-cli": new Set(["node:fs", "node:path"]),
+  // ui-web (030): HTTP/SSE/static server needs a minimal Node built-ins allowlist
+  // (node:http server, node:fs static assets, node:path sandboxing, node:url
+  // import.meta URL resolution, node:os sandbox temp dirs). Everything else
+  // keeps going through @roost/runtime.
+  "ui-web": new Set(["node:http", "node:fs", "node:path", "node:url", "node:os"]),
+};
+
 function isNodeAllowed(packageDir, specifier) {
-  if (packageDir === "host-node" || packageDir === "cli") return true;
-  if (packageDir === "depot") return specifier === "node:crypto";
-  if (packageDir === "ui-cli") return specifier === "node:fs" || specifier === "node:path";
-  return false;
+  const allowlist = NODE_ALLOWLIST[packageDir];
+  if (allowlist === undefined) return false;
+  if (allowlist === "all") return true;
+  return allowlist.has(specifier);
 }
 
 function checkSpecifier(packageDir, specifier) {

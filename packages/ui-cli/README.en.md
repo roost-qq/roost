@@ -14,13 +14,14 @@ related: [PKG-UI-CLI, PKG-RUNTIME-EN, PKG-ADAPTER-LOCAL-EN]
 
 ## Responsibilities
 
-`@roost/ui-cli` is the Roost command-line UI module (`kind: ui`, L1). It owns the CLI command catalog (`catalog.ts`), the test and scenario audit (`audit.ts`) and the `run`/`chat` command implementations (`agent-cli.ts`). `@roost/cli` only runs `parseArgs` and thin dispatch. `uiCliModule` (`name: "ui-cli"`) is a minimal kernel module surface that registers no services and no listeners, with an empty `provides` list and size limits from `manifest.json` `budget`.
+`@roost/ui-cli` is the Roost command-line UI module (`kind: ui`, L1). It owns the CLI command catalog (`catalog.ts`), the test and scenario audit (`audit.ts`), the `run`/`chat` command implementations (`agent-cli.ts`) and the `serve`/`sandbox` web command implementations (`web-cli.ts`). `@roost/cli` only runs `parseArgs` and thin dispatch. `uiCliModule` (`name: "ui-cli"`) is a minimal kernel module surface that registers no services and no listeners, with an empty `provides` list and size limits from `manifest.json` `budget`.
 
 ## Public exports
 
 - Catalog: `CLI_COMMANDS`, `SCENARIO_IDS`, `buildCommandsDocument`, `renderCommandsJson`, `renderHelpLines`.
 - Audit: `runAudit(options)`, `runAuditCli(options)` (`--tests` required, failure exit 1, usage errors 2).
 - Run commands: `runRunCommand(options)`, `runChatCommand(options)`, `runAgentCli(command, options)`.
+- Web commands: `runServeCommand(options)`, `runSandboxCommand(options)`, `createScenarioTools(options)` (serve/sandbox plus sandbox scenario discovery and running; see the `@roost/ui-web` README).
 - Module: `uiCliModule`.
 
 ## `roost run`

@@ -14,13 +14,14 @@ related: [PKG-UI-CLI-EN, PKG-RUNTIME, PKG-ADAPTER-LOCAL]
 
 ## 职责
 
-`@roost/ui-cli` 是 Roost 的命令行界面模块（`kind: ui`，L1）：承载 CLI 命令目录（`catalog.ts`）、测试与场景审计（`audit.ts`）以及 `run`/`chat` 两个运行命令的实现（`agent-cli.ts`）。`@roost/cli` 仅负责 `parseArgs` 参数解析与薄分发；`uiCliModule`（`name: "ui-cli"`）为最小内核模块表面，不注册服务、不监听事件，`provides` 为空，规模受 `manifest.json` `budget` 约束。
+`@roost/ui-cli` 是 Roost 的命令行界面模块（`kind: ui`，L1）：承载 CLI 命令目录（`catalog.ts`）、测试与场景审计（`audit.ts`）、`run`/`chat` 两个运行命令的实现（`agent-cli.ts`）以及 `serve`/`sandbox` 两个 Web 命令的实现（`web-cli.ts`）。`@roost/cli` 仅负责 `parseArgs` 参数解析与薄分发；`uiCliModule`（`name: "ui-cli"`）为最小内核模块表面，不注册服务、不监听事件，`provides` 为空，规模受 `manifest.json` `budget` 约束。
 
 ## 公开导出
 
 - 目录：`CLI_COMMANDS`、`SCENARIO_IDS`、`buildCommandsDocument`、`renderCommandsJson`、`renderHelpLines`。
 - 审计：`runAudit(options)`、`runAuditCli(options)`（`--tests` 必需，失败退出码 1，参数错误 2）。
 - 运行命令：`runRunCommand(options)`、`runChatCommand(options)`、`runAgentCli(command, options)`。
+- Web 命令：`runServeCommand(options)`、`runSandboxCommand(options)`、`createScenarioTools(options)`（serve/sandbox 与 sandbox 场景发现/运行，见 `@roost/ui-web` README）。
 - 模块：`uiCliModule`。
 
 ## `roost run`

@@ -197,6 +197,47 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
     ],
   },
   {
+    command: "serve",
+    summary: "Start the local WebUI chat server over the shared runtime (--port <n>, --json)",
+    usage: "roost serve [--port <n>] [--json]",
+    options: ["--port <n>", "--json"],
+    tests: [
+      {
+        file: "packages/ui-cli/test/web-cli.test.mjs",
+        name: "roost serve --json emits listening on an ephemeral port and cleans up on abort",
+      },
+      {
+        file: "packages/ui-cli/test/web-cli.test.mjs",
+        name: "roost serve reports missing AI configuration as structured error exit 1 without listening",
+      },
+      {
+        file: "packages/cli/test/cli.test.mjs",
+        name: "roost serve rejects an invalid --port with ROOST-E-CLI-003 exit 2",
+      },
+    ],
+  },
+  {
+    command: "sandbox",
+    summary: "Run the isolated sandbox WebUI or headless protocol (fake provider, no network)",
+    usage: "roost sandbox [--port <n>] [--headless] [--scenario <id|path>] [--data-dir <dir>] [--json]",
+    options: ["--port <n>", "--headless", "--scenario <id|path>", "--data-dir <dir>", "--json"],
+    tests: [
+      {
+        file: "packages/ui-cli/test/web-cli.test.mjs",
+        name: "roost sandbox --headless answers line-delimited JSON commands without reading real credentials",
+      },
+      {
+        file: "packages/ui-cli/test/web-cli.test.mjs",
+        name: "roost sandbox runs a scenario by id via the same runner as test:scenario",
+      },
+      {
+        file: "packages/ui-web/test/sandbox.test.mjs",
+        name: "headless unknown, malformed and invalid commands produce structured errors and continue",
+      },
+    ],
+    scenarios: SCENARIO_IDS,
+  },
+  {
     command: "help",
     summary: "Show this help",
     usage: "roost help",

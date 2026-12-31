@@ -1,0 +1,15 @@
+{
+  "name": "ui-web",
+  "version": "0.1.0",
+  "kind": "ui",
+  "description": "Roost Web UI module: static frontend + Node http/SSE server (serve) and sandbox host",
+  "license": "MPL-2.0",
+  "api": 1,
+  "engines": { "kernel": "^0.1.0" },
+  "platforms": ["node"],
+  "permissions": [],
+  "isolation": "in-process",
+  "provides": [],
+  "maintainers": ["tdcq9594"],
+  "budget": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 }
+}

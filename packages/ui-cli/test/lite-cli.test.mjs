@@ -178,3 +178,42 @@ test("lite-cli chat/run config errors and offline mock chat work in isolated art
     rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   }
 });
+
+test("lite-cli bundles @roost/ui-web with copied static assets for serve/sandbox", { skip: !hasBuild && "dist not built" }, () => {
+  const out = mkdtempSync(join(tmpdir(), "roost-lite-uiweb-"));
+  try {
+    const result = buildLiteCli(join(out, "lite"));
+    assert.ok(result.packages.includes("@roost/ui-web"), "ui-web must be in the dependency closure");
+    assert.ok(result.packages.includes("@roost/ui-cli"));
+    const uiWebAssets = join(out, "lite", "node_modules", "@roost", "ui-web", "assets");
+    assert.equal(existsSync(join(uiWebAssets, "index.html")), true, "index.html copied");
+    assert.equal(existsSync(join(uiWebAssets, "sandbox.html")), true, "sandbox.html copied");
+    assert.equal(existsSync(join(uiWebAssets, "app.js")), true, "app.js copied");
+    assert.equal(existsSync(join(out, "lite", "node_modules", "@roost", "ui-web", "manifest.json")), true, "manifest copied");
+    assert.equal(existsSync(join(out, "lite", "node_modules", "@roost", "ui-web", "dist", "server.js")), true, "server dist copied");
+  } finally {
+    rmSync(out, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  }
+});
+
+test("lite-cli sandbox --headless answers send_message offline from isolated artifact", { skip: !hasBuild && "dist not built" }, () => {
+  const base = mkdtempSync(join(tmpdir(), "roost-lite-sandbox-"));
+  const cwd = mkdtempSync(join(tmpdir(), "roost-lite-sandbox-cwd-"));
+  try {
+    const result = buildLiteCli(join(base, "lite"));
+    const entry = join(result.out, "roost.mjs");
+    const run = execNode([entry, "sandbox", "--headless"], {
+      cwd,
+      input: `${JSON.stringify({ command: "send_message", text: "lite sandbox" })}\n${JSON.stringify({ command: "inspect_store" })}\n`,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const events = run.stdout.trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(events[0].ok, true);
+    assert.match(events[0].replies[0], /回声: lite sandbox/);
+    assert.equal(events[1].store.dbFile, "roost.db");
+    assert.ok(!run.stdout.includes("sk-lite-fake"), "no real credentials in sandbox output");
+  } finally {
+    rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  }
+});

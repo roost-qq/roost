@@ -22,5 +22,6 @@
 | `packages/storage-sqlite` | `@roost/storage-sqlite` | Roost SQLite-backed key/value storage module implementing storage.kv@1 (storage-sqlite) | `./dist/index.js` |
 | `packages/test-kit` | `@roost/test-kit` | Roost test kit: virtual clock, in-memory host, sandbox adapter, scenario parser and runner | `./dist/index.js` |
 | `packages/ui-cli` | `@roost/ui-cli` | Roost command line UI module and command catalog (ui-cli) | `./dist/index.js` |
+| `packages/ui-web` | `@roost/ui-web` | Roost Web UI module: zero-dependency static frontend plus Node http/SSE server over the shared runtime (ui-web) | `./dist/index.js` |
 
 Generated from packages.

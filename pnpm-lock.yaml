@@ -363,6 +363,18 @@ importers:
       '@roost/test-kit':
         specifier: workspace:*
         version: link:../test-kit
+      '@roost/ui-web':
+        specifier: workspace:*
+        version: link:../ui-web
+
+  packages/ui-web:
+    dependencies:
+      '@roost/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
 
 packages:
 

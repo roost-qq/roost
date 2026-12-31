@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createNodeHost } from "@roost/host-node";
-import { runAuditCli, renderHelpLines, runChatCommand, runRunCommand } from "@roost/ui-cli";
+import { runAuditCli, renderHelpLines, runChatCommand, runRunCommand, runServeCommand, runSandboxCommand } from "@roost/ui-cli";
 import { runDepsCli, runModulePinCli } from "./deps.js";
 import { runPackCli } from "./pack.js";
 interface CliInfo {
@@ -20,6 +20,10 @@ interface CliOptions {
   force?: boolean;
   retentionDays?: number;
   tests?: boolean;
+  port?: string;
+  headless?: boolean;
+  scenario?: string;
+  dataDir?: string;
 }
 function readInfo(): CliInfo {
   const url = new URL("../package.json", import.meta.url);
@@ -109,6 +113,51 @@ async function runConversationCommand(command: "run" | "chat", sub: string | und
   const code = command === "run" ? await runRunCommand({ json: options.json }) : await runChatCommand({ json: options.json });
   process.exitCode = code;
 }
+
+function isValidPort(port: number): boolean {
+  if (!Number.isSafeInteger(port)) return false;
+  if (port < 0) return false;
+  return port <= 65535;
+}
+
+function writeUsageError(message: string, json: boolean): void {
+  process.stderr.write(json ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-003", message } })}\n` : `${message}\n`);
+}
+
+function parsePort(raw: string | undefined): number | undefined | "invalid" {
+  if (raw === undefined) return undefined;
+  const port = Number(raw);
+  if (!isValidPort(port)) return "invalid";
+  return port;
+}
+
+async function dispatchServe(options: CliOptions): Promise<void> {
+  const port = parsePort(options.port);
+  if (port === "invalid") {
+    writeUsageError("roost serve: --port must be an integer between 0 and 65535", options.json);
+    process.exitCode = 2;
+    return;
+  }
+  process.exitCode = await runServeCommand({ json: options.json, port });
+}
+
+async function dispatchSandbox(options: CliOptions): Promise<void> {
+  const port = parsePort(options.port);
+  if (port === "invalid") {
+    writeUsageError("roost sandbox: --port must be an integer between 0 and 65535", options.json);
+    process.exitCode = 2;
+    return;
+  }
+  const scenarioModules = { echo: (await import("./echo.js")).createEchoModule };
+  process.exitCode = await runSandboxCommand({
+    json: options.json,
+    port,
+    headless: options.headless === true,
+    scenario: options.scenario,
+    dataDir: options.dataDir,
+    scenarioModules,
+  });
+}
 function printVersion(info: CliInfo, json: boolean): number {
   print(json ? { name: info.name, version: info.version } : `${info.name} ${info.version}`, json);
   return 0;
@@ -171,6 +220,8 @@ function dispatchGroupCommand(
   if (command === "deps") return dispatchDeps(rest.sub, rest.arg, options);
   if (command === "pack") return dispatchPack(rest.sub, rest.arg, options);
   if (command === "audit") return dispatchAudit(rest.sub, options);
+  if (command === "serve") return dispatchServe(options);
+  if (command === "sandbox") return dispatchSandbox(options);
   return undefined;
 }
 function dispatch(
@@ -201,6 +252,10 @@ function parseCliArgs(argv: string[]) {
       "dry-run": { type: "boolean", default: false },
       force: { type: "boolean", default: false },
       "retention-days": { type: "string" },
+      port: { type: "string" },
+      headless: { type: "boolean", default: false },
+      scenario: { type: "string" },
+      "data-dir": { type: "string" },
     },
   });
 }
@@ -231,6 +286,10 @@ export function runCli(argv: string[]): number | Promise<void> {
     force: values.force === true,
     retentionDays: retentionRaw === undefined ? undefined : Number(retentionRaw),
     tests: values.tests === true,
+    port: values.port,
+    headless: values.headless === true,
+    scenario: values.scenario,
+    dataDir: values["data-dir"],
   };
   return dispatch(command, { sub, arg }, info, options);
 }

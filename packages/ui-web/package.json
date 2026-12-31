@@ -1,0 +1,25 @@
+{
+  "name": "@roost/ui-web",
+  "version": "0.1.0",
+  "description": "Roost Web UI module: zero-dependency static frontend plus Node http/SSE server over the shared runtime (ui-web)",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "assets", "manifest.json", "README.md", "README.en.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@roost/runtime": "workspace:*",
+    "@roost/sdk": "workspace:*"
+  },
+  "engines": { "node": ">=24" }
+}
