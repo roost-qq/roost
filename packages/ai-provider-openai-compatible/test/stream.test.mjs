@@ -106,6 +106,26 @@ test("chatStream rejects with parse errors on malformed SSE JSON without retryin
   assert.equal(calls, 1);
 });
 
+test("stream error events redact quoted JSON credentials", async () => {
+  const payload = JSON.stringify({ error: { message: 'auth failed {"password":"hunter2"}' } });
+  const service = createOpenAiCompatibleService(
+    baseConfig({
+      fetchImpl: async () => sseResponse([`data: ${payload}\n\n`]),
+      maxRetries: 0,
+    }),
+  );
+  await assert.rejects(
+    () => service.chatStream({ messages: [{ role: "user", content: "hi" }] }, () => {}),
+    (error) => {
+      assert.equal(error.code, "parse");
+      assert.match(error.message, /stream error/);
+      assert.equal(error.message.includes("hunter2"), false);
+      assert.match(error.message, /"password":"\*\*\*"/);
+      return true;
+    },
+  );
+});
+
 test("chatStream retries before the response stream starts and reports HTTP errors", async () => {
   const sleeps = [];
   let calls = 0;

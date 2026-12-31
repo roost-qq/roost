@@ -167,9 +167,48 @@ function readFunction<T>(value: T | undefined, fallback: T, name: string): T {
   return resolved;
 }
 
+const SLEEP_CANCEL = Symbol("roost.sleepCancel");
+
+interface SleepPromise extends Promise<void> {
+  readonly [SLEEP_CANCEL]?: () => void;
+}
+
+/**
+ * Attach a cancel hook to a sleep promise so a pending backoff timer can be
+ * cleared synchronously when the wait is aborted (R-009: bounded cleanup).
+ */
+export function withSleepCancel(promise: Promise<void>, cancel: () => void): Promise<void> {
+  try {
+    Object.defineProperty(promise, SLEEP_CANCEL, { value: cancel, enumerable: false, configurable: true });
+  } catch {
+    /* frozen/non-extensible promise: the timer then simply runs to completion */
+  }
+  return promise;
+}
+
+/** Clear the pending sleep timer behind `promise` if it has not settled yet. */
+export function cancelSleep(promise: Promise<void> | undefined): void {
+  if (promise === undefined) return;
+  const cancel = (promise as SleepPromise)[SLEEP_CANCEL];
+  if (typeof cancel === "function") cancel();
+}
+
 function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  let resolvePromise!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    resolvePromise = resolve;
+    timer = setTimeout(() => {
+      settled = true;
+      resolve();
+    }, ms);
+  });
+  return withSleepCancel(promise, () => {
+    if (settled) return;
+    settled = true;
+    if (timer !== undefined) clearTimeout(timer);
+    resolvePromise();
   });
 }
 

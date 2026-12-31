@@ -408,3 +408,182 @@ test("ready resolves on sync and async success", async () => {
   assert.equal(ctx.has("async.svc"), true);
   await ctx.dispose();
 });
+
+test("consumer activation failure during provide rolls back the providing service and fiber", async () => {
+  const ctx = createContext();
+  const order = [];
+  const consumer = ctx.plugin({
+    name: "consumer",
+    inject: ["up"],
+    apply(c) {
+      c.provide("consumer.svc", 1);
+      c.on("evt", () => order.push("listener"));
+      c.effect(() => () => order.push("cleanup"));
+      throw new Error("consumer boom");
+    },
+  });
+  assert.equal(consumer.state, "PENDING");
+  let caught;
+  try {
+    ctx.plugin({
+      name: "provider",
+      apply(c) {
+        c.provide("up", 42);
+        throw new Error("provider boom");
+      },
+    });
+    assert.fail("expected provider install to throw");
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof Error);
+  assert.match(caught.message, /consumer boom/);
+  assert.equal(consumer.state, "DISPOSED");
+  assert.equal(ctx.fibers.length, 0);
+  assert.equal(ctx.has("up"), false);
+  assert.equal(ctx.get("up"), undefined);
+  ctx.emit("evt");
+  assert.deepEqual(order, ["cleanup"]);
+  await assert.rejects(consumer.ready, /consumer boom/);
+  await ctx.dispose();
+});
+
+test("pending fiber activated by nested activation is not started twice", async () => {
+  const ctx = createContext();
+  let xStarts = 0;
+  const y = ctx.plugin({
+    name: "y",
+    inject: ["a"],
+    apply(c) {
+      c.provide("b", 1);
+    },
+  });
+  const x = ctx.plugin({
+    name: "x",
+    inject: ["a", "b"],
+    apply() {
+      xStarts += 1;
+    },
+  });
+  assert.equal(y.state, "PENDING");
+  assert.equal(x.state, "PENDING");
+  ctx.provide("a", 1);
+  assert.equal(y.state, "ACTIVE");
+  assert.equal(x.state, "ACTIVE");
+  assert.equal(xStarts, 1);
+  await ctx.dispose();
+});
+
+test("dispose during async apply blocks late registration and rejects ready", async () => {
+  const ctx = createContext();
+  const order = [];
+  const rejections = [];
+  const onUnhandled = (reason) => rejections.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const fiber = ctx.plugin({
+      name: "late",
+      async apply(c) {
+        await gate;
+        c.provide("late.svc", 123);
+        c.on("evt", () => order.push("listener"));
+        c.effect(() => () => order.push("effect-cleanup"));
+      },
+    });
+    assert.equal(fiber.state, "LOADING");
+    await fiber.dispose();
+    assert.equal(fiber.state, "DISPOSED");
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(ctx.has("late.svc"), false);
+    ctx.emit("evt");
+    assert.deepEqual(order, []);
+    assert.equal(rejections.length, 0);
+    await assert.rejects(fiber.ready, /disposed/);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  await ctx.dispose();
+});
+
+test("async apply completing after dispose releases its cleanup and rejects ready", async () => {
+  const ctx = createContext();
+  const order = [];
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const fiber = ctx.plugin({
+    name: "late-cleanup",
+    async apply() {
+      await gate;
+      return () => order.push("apply-cleanup");
+    },
+  });
+  assert.equal(fiber.state, "LOADING");
+  await fiber.dispose();
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(order, ["apply-cleanup"]);
+  await assert.rejects(fiber.ready, /disposed/);
+  await ctx.dispose();
+});
+
+test("disposing a pending fiber settles ready instead of hanging", async () => {
+  const ctx = createContext();
+  const fiber = ctx.plugin({ name: "waiter", inject: ["never-provided"], apply() {} });
+  assert.equal(fiber.state, "PENDING");
+  await fiber.dispose();
+  const outcome = await Promise.race([
+    fiber.ready.then(
+      () => "resolved",
+      (error) => `rejected: ${error instanceof Error ? error.message : String(error)}`,
+    ),
+    new Promise((resolve) => setTimeout(() => resolve("hung"), 50)),
+  ]);
+  assert.match(outcome, /^rejected: .*disposed/);
+  assert.equal(ctx.has("never-provided"), false);
+  await ctx.dispose();
+});
+
+test("repeat install after failed install succeeds without dirty state", async () => {
+  const ctx = createContext();
+  assert.throws(
+    () =>
+      ctx.plugin({
+        name: "bad",
+        apply(c) {
+          c.provide("svc", 1);
+          c.on("evt", () => {});
+          throw new Error("boom");
+        },
+      }),
+    /boom/,
+  );
+  assert.equal(ctx.has("svc"), false);
+  assert.equal(ctx.fibers.length, 0);
+  const good = ctx.plugin({
+    name: "good",
+    apply(c) {
+      c.provide("svc", 2);
+    },
+  });
+  assert.equal(good.state, "ACTIVE");
+  assert.equal(ctx.get("svc"), 2);
+  let hits = 0;
+  ctx.plugin({
+    name: "second",
+    apply(c) {
+      c.on("evt", () => {
+        hits += 1;
+      });
+    },
+  });
+  ctx.emit("evt");
+  assert.equal(hits, 1);
+  await ctx.dispose();
+});
