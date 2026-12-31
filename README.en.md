@@ -57,6 +57,8 @@ pnpm build:lite
 node dist/lite-cli/roost.mjs --help
 ```
 
+Use `pnpm build:lite -- --out <dir>` to target a new or empty directory; non-empty external directories are refused by default. Pass `--force` only when you explicitly confirm replacing their contents.
+
 Common commands (`--json` for machine-readable output):
 
 ```bash

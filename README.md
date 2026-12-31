@@ -57,6 +57,8 @@ pnpm build:lite
 node dist/lite-cli/roost.mjs --help
 ```
 
+可用 `pnpm build:lite -- --out <dir>` 指定新的或空的输出目录；非空外部目录默认拒绝覆盖，仅当确认可替换时追加 `--force`（将清空目标目录原有内容）。
+
 常用命令（`--json` 提供机器可读输出）：
 
 ```bash
