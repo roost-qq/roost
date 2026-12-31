@@ -16,7 +16,7 @@ R-003
 
 ## 对应门禁 / 测试
 
-`roost audit --tests` 已落地并作为 `check:gates` 的 `tests-audit` 检查执行（`scripts/check-gates.mjs` 调用 `packages/cli/dist/audit.js`），逐项审计：
+`roost audit --tests` 已落地并作为 `check:gates` 的 `tests-audit` 检查执行（`scripts/check-gates.mjs` 调用 `packages/ui-cli/dist/audit.js`），逐项审计：
 
 - `commands-catalog`：`docs/commands.json` 与 CLI 命令目录一致（不得手改，由 `pnpm gen:commands` 生成），每个命令至少一条有效测试引用（文件存在、不越界、测试名命中）且场景引用存在；
 - `scenarios`：场景 YAML 可解析、id 必填且唯一、`expect` 为非空对象且满足非空 `replies` 或 `silent:true`（拒绝 `{}`、`replies: []`、仅 `silent:false`、非布尔 `silent`、缺失/非对象 `expect`）；

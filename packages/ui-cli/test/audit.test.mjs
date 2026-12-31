@@ -8,13 +8,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runAudit, runAuditCli } from "../src/audit.ts";
 import { CLI_COMMANDS, renderCommandsJson } from "../src/catalog.ts";
-import { runCli } from "../src/cli.ts";
+import { runCli } from "../../cli/src/cli.ts";
 import { run as runCoverageSource } from "../../../scripts/check-coverage-source.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..");
 const loader = new URL("../../kernel/test/ts-loader.mjs", import.meta.url).href;
-const cli = join(here, "..", "src", "cli.ts");
+const cli = join(here, "..", "..", "cli", "src", "cli.ts");
 
 const DEFAULT_WHEN = [
   "when:",
@@ -211,48 +211,65 @@ test("roost audit without --tests or with unknown option exits 2 with structured
   assert.equal(JSON.parse(positional.stderr).error.code, "ROOST-E-CLI-003");
 });
 
-test("roost help is generated from the command catalog and every command is dispatched", async () => {
-  const help = runRoost(["help"], root);
-  assert.equal(help.status, 0);
-  const lines = help.stdout.split(/\r?\n/);
+function labelMatchesCommand(label, command) {
+  return label === command || label.startsWith(`${command} `);
+}
+
+function assertHelpMatchesCatalog(helpStdout) {
+  const lines = helpStdout.split(/\r?\n/);
   const start = lines.indexOf("Commands:") + 1;
   const labels = lines
     .slice(start)
     .filter((line) => line.startsWith("  "))
     .map((line) => line.slice(2, 21).trim());
   for (const entry of CLI_COMMANDS) {
-    assert.ok(
-      labels.some((label) => label === entry.command || label.startsWith(`${entry.command} `)),
-      `help should list ${entry.command}`,
-    );
+    assert.ok(labels.some((label) => labelMatchesCommand(label, entry.command)), `help should list ${entry.command}`);
   }
   for (const label of labels) {
-    assert.ok(
-      CLI_COMMANDS.some((entry) => label === entry.command || label.startsWith(`${entry.command} `)),
-      `help should not list unknown command ${label}`,
-    );
+    assert.ok(CLI_COMMANDS.some((entry) => labelMatchesCommand(label, entry.command)), `help should not list unknown command ${label}`);
   }
+}
+
+function checkSpecialCatalogDispatch(entry, rootDir) {
+  if (entry.command === "echo") {
+    const res = runRoost(["echo", "--json"], rootDir, { ...process.env, ROOST_QQ_APP_ID: "", ROOST_QQ_CLIENT_SECRET: "" });
+    assert.equal(res.status, 2);
+    assert.equal(JSON.parse(res.stderr).error.code, "ROOST-E-CLI-002");
+    return true;
+  }
+  if (entry.command !== "run" && entry.command !== "chat") return false;
+  const res = runRoost([entry.command, "--json"], rootDir, {
+    ...process.env,
+    ROOST_AI_BASE_URL: "",
+    ROOST_AI_API_KEY: "",
+    ROOST_AI_MODEL: "",
+    ROOST_QQ_APP_ID: "",
+    ROOST_QQ_CLIENT_SECRET: "",
+  });
+  assert.equal(res.status, 1);
+  assert.equal(JSON.parse(res.stderr).error.code, "ROOST-E-RUNTIME-001");
+  return true;
+}
+
+async function assertCatalogEntryDispatched(entry, rootDir) {
+  if (checkSpecialCatalogDispatch(entry, rootDir)) return;
+  const parts = entry.command.split(" ");
+  const args = entry.command === "audit" ? [...parts, "--tests", "--json"] : [...parts, "--json"];
+  const result = await captureIo(() => runCli(args));
+  assert.ok(!result.err.includes("ROOST-E-CLI-001"), `${entry.command} should be dispatched`);
+}
+
+test("roost help is generated from the command catalog and every command is dispatched", async () => {
+  const help = runRoost(["help"], root);
+  assert.equal(help.status, 0);
+  assertHelpMatchesCatalog(help.stdout);
   const dataDir = mkdtempSync(join(tmpdir(), "roost-audit-data-"));
   const previous = process.env.ROOST_DATA_DIR;
   process.env.ROOST_DATA_DIR = dataDir;
   try {
-    for (const entry of CLI_COMMANDS) {
-      if (entry.command === "echo") {
-        const res = runRoost(["echo", "--json"], root, {
-          ...process.env,
-          ROOST_QQ_APP_ID: "",
-          ROOST_QQ_CLIENT_SECRET: "",
-        });
-        assert.equal(res.status, 2);
-        assert.equal(JSON.parse(res.stderr).error.code, "ROOST-E-CLI-002");
-        continue;
-      }
-      const parts = entry.command.split(" ");
-      const args = entry.command === "audit" ? [...parts, "--tests", "--json"] : [...parts, "--json"];
-      const result = await captureIo(() => runCli(args));
-      assert.ok(!result.err.includes("ROOST-E-CLI-001"), `${entry.command} should be dispatched`);
-    }
+    for (const entry of CLI_COMMANDS) await assertCatalogEntryDispatched(entry, root);
   } finally {
+    process.exitCode = 0;
     if (previous === undefined) delete process.env.ROOST_DATA_DIR;
     else process.env.ROOST_DATA_DIR = previous;
     rmSync(dataDir, { recursive: true, force: true });

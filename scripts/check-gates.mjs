@@ -21,12 +21,12 @@ function runGenerated(name, script) {
 }
 
 async function runTestsAudit() {
-  const auditFile = join(root, "packages", "cli", "dist", "audit.js");
+  const auditFile = join(root, "packages", "ui-cli", "dist", "audit.js");
   if (!existsSync(auditFile)) {
     return {
       name: "tests-audit",
       ok: false,
-      violations: ["packages/cli/dist/audit.js 不存在，请先 pnpm build"],
+      violations: ["packages/ui-cli/dist/audit.js 不存在，请先 pnpm build"],
     };
   }
   try {
@@ -40,7 +40,7 @@ async function runTestsAudit() {
     return { name: "tests-audit", ok: report.ok, violations };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { name: "tests-audit", ok: false, violations: [`packages/cli/dist/audit.js 运行失败: ${message}`] };
+    return { name: "tests-audit", ok: false, violations: [`packages/ui-cli/dist/audit.js 运行失败: ${message}`] };
   }
 }
 

@@ -173,6 +173,15 @@ importers:
         specifier: 7.1.2
         version: 7.1.2
 
+  packages/adapter-local:
+    dependencies:
+      '@roost/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
   packages/adapter-qq-official:
     dependencies:
       '@roost/sdk':
@@ -236,6 +245,9 @@ importers:
       '@roost/test-kit':
         specifier: workspace:*
         version: link:../test-kit
+      '@roost/ui-cli':
+        specifier: workspace:*
+        version: link:../ui-cli
 
   packages/depot: {}
 
@@ -269,6 +281,39 @@ importers:
       '@roost/sdk':
         specifier: workspace:*
         version: link:../sdk
+
+  packages/runtime:
+    dependencies:
+      '@roost/adapter-local':
+        specifier: workspace:*
+        version: link:../adapter-local
+      '@roost/adapter-qq-official':
+        specifier: workspace:*
+        version: link:../adapter-qq-official
+      '@roost/agent-command':
+        specifier: workspace:*
+        version: link:../agent-command
+      '@roost/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
+      '@roost/ai-provider-openai-compatible':
+        specifier: workspace:*
+        version: link:../ai-provider-openai-compatible
+      '@roost/host-node':
+        specifier: workspace:*
+        version: link:../host-node
+      '@roost/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      '@roost/session-builtin':
+        specifier: workspace:*
+        version: link:../session-builtin
+      '@roost/storage-sqlite':
+        specifier: workspace:*
+        version: link:../storage-sqlite
 
   packages/sdk: {}
 
@@ -306,6 +351,18 @@ importers:
       '@roost/sdk':
         specifier: workspace:*
         version: link:../sdk
+
+  packages/ui-cli:
+    dependencies:
+      '@roost/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      '@roost/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
 
 packages:
 

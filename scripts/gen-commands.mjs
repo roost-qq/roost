@@ -5,17 +5,17 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const catalogFile = join(root, "packages", "cli", "dist", "catalog.js");
+const catalogFile = join(root, "packages", "ui-cli", "dist", "catalog.js");
 const outFile = join(root, "docs", "commands.json");
 
 async function loadCatalog() {
   if (!existsSync(catalogFile)) {
-    console.error("gen:commands failed: packages/cli/dist/catalog.js 不存在，请先运行 `pnpm build`");
+    console.error("gen:commands failed: packages/ui-cli/dist/catalog.js 不存在，请先运行 `pnpm build`");
     process.exit(1);
   }
   const mod = await import(pathToFileURL(catalogFile).href);
   if (typeof mod.renderCommandsJson !== "function") {
-    console.error("gen:commands failed: packages/cli/dist/catalog.js 未导出 renderCommandsJson");
+    console.error("gen:commands failed: packages/ui-cli/dist/catalog.js 未导出 renderCommandsJson");
     process.exit(1);
   }
   return mod.renderCommandsJson();
