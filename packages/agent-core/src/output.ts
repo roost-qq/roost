@@ -433,8 +433,10 @@ export function splitReply(text: string, maxLen: number): string[] {
 }
 function safeSlice(input: { text: string; limit: number }): string {
   let cut = input.limit;
+  if (cut <= 0) return "";
   if (splitsSurrogate({ text: input.text, index: cut })) cut -= 1;
-  return input.text.slice(0, Math.max(1, cut));
+  if (cut <= 0) return "";
+  return input.text.slice(0, cut);
 }
 /** Truncate to at most `maxChars` code units and append a marker when cut. */
 export function truncateReply(text: string, maxChars: number): string {
@@ -442,6 +444,42 @@ export function truncateReply(text: string, maxChars: number): string {
   if (text.length <= limit) return text;
   if (limit <= TRUNCATE_MARKER.length) return safeSlice({ text, limit });
   return `${safeSlice({ text, limit: limit - TRUNCATE_MARKER.length })}${TRUNCATE_MARKER}`;
+}
+/** Replace lone UTF-16 surrogate code units with U+FFFD without touching valid pairs. */
+export function replaceLoneSurrogates(text: string): string {
+  if (typeof text !== "string" || text.length === 0) return "";
+  let out = "";
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (isHighSurrogate({ code })) {
+      const next = text.charCodeAt(index + 1);
+      if (isLowSurrogate({ code: next })) {
+        out += text.slice(index, index + 2);
+        index += 1;
+      } else {
+        out += "\uFFFD";
+      }
+    } else if (isLowSurrogate({ code })) {
+      out += "\uFFFD";
+    } else {
+      out += text[index];
+    }
+  }
+  return out;
+}
+/** Truncate to at most `maxChars` Unicode code points; never splits surrogate pairs. */
+export function truncateCodePoints(text: string, maxChars: number): string {
+  const limit = normalizeLimit({ value: maxChars, fallback: 1 });
+  const safe = replaceLoneSurrogates(text);
+  if (safe.length <= limit) return safe;
+  let count = 0;
+  let index = 0;
+  while (index < safe.length && count < limit) {
+    const code = safe.codePointAt(index) ?? 0;
+    index += code > 0xffff ? 2 : 1;
+    count += 1;
+  }
+  return safe.slice(0, index);
 }
 /** Redact configured secrets and common credential shapes from text. */
 export function redactSecrets(text: string, secrets: readonly string[] = []): string {

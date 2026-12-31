@@ -4,7 +4,7 @@ title: "@roost/agent-command command and conversation agent module"
 lang: en
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [agent, command, trigger, session, output]
 summary: AstrBot-style command and conversation agent module (kind agent, L1) covering trigger routing, per-scope context, ai.chat calls, Markdown downgrade and splitting, permission and group-switch commands, redacted logging and metrics.
 related: [PKG-AGENT-COMMAND, PKG-SESSION-BUILTIN, PKG-ADAPTER-QQ-OFFICIAL]
@@ -14,18 +14,18 @@ related: [PKG-AGENT-COMMAND, PKG-SESSION-BUILTIN, PKG-ADAPTER-QQ-OFFICIAL]
 
 ## Purpose
 
-`@roost/agent-command` is the 0.1 basic conversation orchestration module (`kind: agent`, L1, zero third-party dependencies, no `node:*` imports in `src`). It listens to the kernel `message.received` event and runs access control, command parsing, group switch and trigger routing, session context assembly, `ai.chat@1` calls, output downgrade and splitting, and paced sending. It provides the `agent@1` and `agent-command.metrics@1` services.
+`@roost/agent-command` is the 0.1 basic conversation orchestration module (`kind: agent`, L1, zero third-party dependencies, no `node:*` imports in `src`). It listens to the kernel `message.received` event and runs access control, command parsing, group switch and trigger routing, session context assembly, `ai.chat@1` calls, output downgrade and splitting, and paced sending. It provides the `agent@1` and `agent-command.metrics@1` services. Text downgrade, splitting, truncation, redaction, reply message construction, structured segment text extraction and bounded error summaries live in the shared `@roost/agent-core` library, and this package re-exports the original named API.
 
-The module declares `inject: ["session@1", "ai.chat@1"]`. The adapter `adapter.<platform>@1`, capability service `adapter.<platform>.capabilities@1` and optional `storage.kv@1` are resolved at runtime. `manifest.json` declares `platforms: ["node", "dsh", "android", "ios"]`, `permissions: ["storage", "net"]`, `isolation: "in-process"` and `provides: ["agent@1"]`.
+The module declares no hardcoded `inject` and becomes `ACTIVE` right after `apply`; `sessionService`, `aiService`, adapter and capability services are resolved at runtime from configuration, so custom service names no longer leave the module `PENDING` and missing services keep the existing error-reply/metrics/log behavior. Adapter resolution order: if `adapterService` contains `{platform}`/`{botId}` placeholders they are substituted; otherwise the account-level `adapter.<platform>.<botId>@1` is tried first and falls back to `adapter.<platform>@1` (capabilities likewise: `adapter.<platform>.<botId>.capabilities@1` → `adapter.<platform>.capabilities@1`). Before sending, a non-empty `message.botId` must equal `adapter.id`; otherwise nothing is sent and `ignored:adapter-account-mismatch` is recorded. Optional `storage.kv@1` is resolved at runtime. `manifest.json` declares `platforms: ["node", "dsh", "android", "ios"]`, `permissions: ["storage", "net"]`, `isolation: "in-process"` and `provides: ["agent@1"]`.
 
 ## Configuration and defaults
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `aiService` | `string` | `"ai.chat@1"` | AI chat service name |
-| `sessionService` | `string` | `"session@1"` | Session history service name |
-| `adapterService` | `string` | unset | Adapter service name override, may contain `{platform}`; defaults to `adapter.<platform>@1` |
-| `capabilitiesService` | `string` | unset | Capability service override, may contain `{platform}`; defaults to `adapter.<platform>.capabilities@1` |
+| `aiService` | `string` | `"ai.chat@1"` | AI chat service name (custom names work too) |
+| `sessionService` | `string` | `"session@1"` | Session history service name (custom names work too) |
+| `adapterService` | `string` | unset | Adapter service override, may contain `{platform}`/`{botId}`; defaults to account-level `adapter.<platform>.<botId>@1` → `adapter.<platform>@1` fallback |
+| `capabilitiesService` | `string` | unset | Capability service override, may contain `{platform}`/`{botId}`; defaults to `adapter.<platform>.<botId>.capabilities@1` → `adapter.<platform>.capabilities@1` fallback |
 | `systemPrompt` | `string` | `"你是 Roost 机器人，回答简洁、准确、有帮助。"` | System prompt; empty string omits the system message |
 | `maxMessages` | `number` | `40` | History message budget passed to `session.history` |
 | `maxChars` | `number` | `8000` | History character budget (`content.length`) |
@@ -48,7 +48,7 @@ The module declares `inject: ["session@1", "ai.chat@1"]`. The adapter `adapter.<
 | `access.blacklist.users/groups` | `string[]` | `[]` | Blacklist; matches are ignored silently and take precedence over whitelist and triggers |
 | `output.format` | `"plain"\|"markdown"` | `"plain"` | Markdown is kept only when configured as `markdown` and capabilities declare `markdown: true` |
 | `output.maxTextLen` | `number` | unset | Chunk length; defaults to capability `maxTextLen` or 2000; never exceeds the capability limit |
-| `output.quote` | `boolean` | `false` | When true, the first chunk starts with `{type:"reply", messageId}` (mapped to `msg_id` by the adapter) |
+| `output.quote` | `boolean` | `false` | In private/non-group containers, the first chunk starts with `{type:"reply", messageId}` when true; in groups (`channel.type: group` with non-empty inbound `id`) every chunk carries a `reply` segment pointing to the original inbound `id` regardless of this flag |
 | `output.minIntervalMs` | `number` | `0` | Minimum interval between sends in the same scope |
 | `output.maxReplyChars` | `number` | `10000` | Reply safety limit; excess is truncated with a marker |
 | `logger` | `(line: string) => void` | unset (silent) | Structured single-line log callback; never logs full bodies or credentials |
@@ -79,20 +79,23 @@ message.received
   -> decideTrigger: command branch executes commands (no history, no model call)
   -> group switch check (group-like containers only; disabled groups ignore non-command messages)
   -> per-scope in-process serial queue (serial within a scope, parallel across scopes)
-  -> adapter presence check (missing => ignored:no-adapter, no history write)
-  -> session.append(user) -> session.history(maxMessages, maxChars)
-  -> buildChatMessages(systemPrompt + non-system history + current user exactly once)
+  -> resolve adapter/capabilities and verify account (missing => ignored:no-adapter, mismatch => ignored:adapter-account-mismatch, no send)
+  -> session.history(maxMessages, maxChars)
+  -> build prompt from history + current user message (systemPrompt + non-system history + current user exactly once)
   -> ai.chat (or chatStream internally collected when stream=true)
-  -> session.append(assistant) -> format downgrade -> truncate -> split -> paced send
+  -> format downgrade -> truncate -> split -> paced send (history committed only after all chunks are delivered)
+  -> session.append([user, assistant]) once
 ```
 
-- Model failure: increments `modelErrors`, logs a redacted summary, does not append assistant history, sends `errorReply`.
-- Empty model output: counts `ignored:empty-model`, does not append assistant history, sends nothing.
-- User append or history read failure: increments `sessionErrors`, sends `errorReply`, does not call the model.
-- Assistant append failure: increments `sessionErrors` and logs; the generated reply is still delivered.
-- Mid-send failure: increments `sendErrors`, stops remaining chunks, counts unsent chunks as `dropped`, never throws unhandled, and the queue keeps processing later messages.
-- Missing adapter: counts `ignored:no-adapter`; missing capabilities degrade to `markdown: false` and `maxTextLen: 2000`.
-- `dispose`: removes the `message.received` listener and the `agent@1`/metrics services, clears queues and pacing state, and is idempotent; in-flight work checks the disposed flag after the model returns and before sending.
+- Model failure: increments `modelErrors`, logs a redacted summary, writes no user/assistant history, sends `errorReply`.
+- Empty model output: counts `ignored:empty-model`, writes no history, sends nothing.
+- History read failure: increments `sessionErrors`, sends `errorReply`, does not call the model.
+- After a successful delivery the turn appends `[user, assistant]` once; append failure increments `sessionErrors` and logs `session-append-turn` without affecting the delivered reply.
+- Send failure (first chunk, mid-chunk failure, dropped during `dispose`/pacing, partial delivery): increments `sendErrors`/`dropped`/`replyFailed`, logs `reply-failed` with `deliveredChunks`/`totalChunks`/`status` and no body, stops remaining chunks and writes **no history**; later messages keep processing.
+- Missing adapter: counts `ignored:no-adapter`; account mismatch: counts `ignored:adapter-account-mismatch` and sends nothing; missing capabilities degrade to `markdown: false` and `maxTextLen: 2000`.
+- `dispose`: removes the `message.received` listener and the `agent@1`/metrics services, clears queues and pacing state, and is idempotent; in-flight work checks the disposed flag after the model returns and before sending, and incomplete turns write no history.
+- Every chunk of a group reply carries a `reply` segment pointing to the original inbound `id`; newer group inbounds cannot reattach later chunks to a different `msg_id`.
+- `extractMessageText` renders `face` segments with the same placeholder as the adapter outbound path, `[face:<faceType>]` (`[face]` when missing), safely ignores mention/image and other non-text segments, and `buildReplyMessage` keeps structured `reply` + `text` segments.
 
 ## Markdown downgrade and splitting rules
 
@@ -107,7 +110,7 @@ message.received
 - GFM tables drop the delimiter row, strip outer pipes, split on unescaped `|` and join cells with ` | `.
 - HTML comments and tags are removed; plain text input is returned unchanged (idempotency baseline).
 
-`splitReply(text, maxLen)` is pure: `text.length <= maxLen` returns one chunk and empty text returns `[]`. Boundary priority is paragraph blank line → newline → sentence punctuation (`。！？.!?;；`, including trailing closing quotes/brackets) → space/tab → hard cut. Cuts never split surrogate pairs or CRLF; cuts inside fenced code block ranges are skipped when a valid boundary exists, while a fence longer than the limit is hard-cut at the limit. Chunk concatenation strictly equals the original text. `truncateReply` counts its truncation marker within `maxReplyChars`, so the result never exceeds the limit.
+`splitReply(text, maxLen)` is pure: `text.length <= maxLen` returns one chunk and empty text returns `[]`. Boundary priority is paragraph blank line → newline → sentence punctuation (`。！？.!?;；`, including trailing closing quotes/brackets) → space/tab → hard cut. Cuts never split surrogate pairs or CRLF; cuts inside fenced code block ranges are skipped when a valid boundary exists, while a fence longer than the limit is hard-cut at the limit. Chunk concatenation strictly equals the original text. `truncateReply` counts its truncation marker within `maxReplyChars`, so the result never exceeds the limit; truncation is Unicode-boundary safe and an extremely small limit that cannot fit a full character returns an empty string, never a lone surrogate. `@roost/agent-core` also provides `replaceLoneSurrogates`/`truncateCodePoints` for error summaries and log fields.
 
 ## Command and permission matrix
 
@@ -121,20 +124,22 @@ message.received
 
 Permissions rely only on the current message's `sender.id` and configured lists; `sender.role`, quoted messages and history never grant authority. Entries fall into two forms: entries containing `:` are platform-qualified `platform:id`, split at the first colon (later colons belong to the id), and match only when both platform and id equal the target exactly; entries with an empty platform or empty id never match, and qualified entries are never compared against the raw `sender.id`. Entries without `:` are platform-agnostic plain ids and match the same raw id on any platform (`platform:id` is recommended for cross-platform disambiguation). Matching is exact: no trimming and no case folding; the same rules apply to owners, admins, user/group whitelist and blacklist. Blacklist always rejects (including owners/admins). When a group is disabled all normal messages are ignored; only owners/admins can restore it with `/on`.
 
-The group switch key is `group-switch:<platform>:<botAccount>:<channelId>` stored in `storage.kv@1` as `"1"`/`"0"`. `/on` and `/off` write to `storage.kv@1` first and only update in-memory state and report success after persistence succeeds; a write failure throws and the command replies `开启群对话失败，未生效，请稍后再试。` or `关闭群对话失败，未生效，请稍后再试。` without changing in-memory state. On reads, `"1"`/`"0"` updates the last-known value and any other value uses `groupDefaultEnabled`; if KV exists but reading fails, the last-known value is used when available, otherwise the switch fails closed as disabled and logs one `storage-fallback` event — it never falls back to `groupDefaultEnabled` to re-open a group. When `storage.kv@1` is missing the store degrades to an instance-local `Map` with one `storage-fallback` log; that fallback is not shared across instances, and production deployments should configure `storage.kv@1`.
+The group switch key v2 is `group-switch:v2:` + `JSON.stringify([platform, botAccount, channelId])` (an unambiguous structured encoding that avoids collisions when fields contain `:`, `/`, U+001F or Unicode), stored in `storage.kv@1` as `"1"`/`"0"`; all three fields must be non-empty strings, and empty/malformed targets fail closed as disabled with a warning on read and throw on write. Reads check the v2 key first and fall back to the legacy key `group-switch:<platform>:<botAccount>:<channelId>` (legacy keys are read-only, never written); writes only write the v2 key. `/on` and `/off` write to `storage.kv@1` first and only update in-memory state and report success after persistence succeeds; a write failure throws and the command replies `开启群对话失败，未生效，请稍后再试。` or `关闭群对话失败，未生效，请稍后再试。` without changing in-memory state. On reads, `"1"`/`"0"` updates the last-known value and any other value uses `groupDefaultEnabled`; if KV exists but reading fails, the last-known value is used when available, otherwise the switch fails closed as disabled and logs one `storage-fallback` event — it never falls back to `groupDefaultEnabled` to re-open a group. When `storage.kv@1` is missing the store degrades to an instance-local `Map` with one `storage-fallback` log; that fallback is not shared across instances, and production deployments should configure `storage.kv@1`.
 
 ## Logging, redaction and metrics
 
-Logs are single-line `[agent-command] event=... key="value"` entries with `messageId`, `scopeId`, `reason`, `contentLength`, `durationMs`, `chunks` and similar fields; user/model bodies are never logged. Strings pass through `redactSecrets`, which masks configured `secrets`, `Bearer …`, `sk-…` and `api_key/token/secret/password/authorization` assignments; errors record only type and message summary capped at 300 characters.
+Logs are single-line `[agent-command] event=... key="value"` entries with `messageId`, `scopeId`, `reason`, `contentLength`, `durationMs`, `chunks`, `deliveredChunks`, `totalChunks`, `status` and similar fields; user/model bodies are never logged. Strings pass through `redactSecrets`, which masks configured `secrets`, `Bearer …`, `sk-…` and `api_key/token/secret/password/authorization` assignments, then are truncated on Unicode code-point boundaries. `summarizeError` keeps only error name/category, optional `code`/`status`/`statusCode` and a redacted summary, collapses whitespace, walks a bounded `cause` chain, replaces lone surrogates and truncates to ≤200 code points; model error logs add the current user body as an extra redaction term so short bodies or server echoes are never logged in full.
 
-The `agent-command.metrics@1` service exposes `snapshot()` (defensive copy): `received`, `triggered`, `ignored` with `ignoredByReason` (`self`, `blacklist-user`, `blacklist-group`, `whitelist-user`, `whitelist-group`, `group-disabled`, `group-off`, `not-triggered`, `empty`, `empty-model`, `no-adapter`, `invalid`, `disposed`), `modelCalls`, `modelErrors`, `replies`, `chunks` (planned chunks), `sent` (successful sends), `dropped` (unsent chunks), `rateLimited` (waits caused by `minIntervalMs`), `commandHandled`, `sendErrors`, `sessionErrors`.
+The `agent-command.metrics@1` service exposes `snapshot()` (defensive copy): `received`, `triggered`, `ignored` with `ignoredByReason` (`self`, `blacklist-user`, `blacklist-group`, `whitelist-user`, `whitelist-group`, `group-disabled`, `group-off`, `not-triggered`, `empty`, `empty-model`, `no-adapter`, `adapter-account-mismatch`, `invalid`, `disposed`), `modelCalls`, `modelErrors`, `replies`, `chunks` (planned chunks), `sent` (successful sends), `dropped` (unsent chunks), `rateLimited` (waits caused by `minIntervalMs`), `commandHandled`, `sendErrors`, `sessionErrors`, `replyFailed` (turns not fully delivered).
 
 ## Failure conditions and limitations
 
 - 0.1 does not include tool calls/MCP, persona/memory/mood, direct platform streaming or legacy migration; `ScopePolicy` supports only `per-chat`, the two `dmScope` modes and `group: "group-shared"`; other explicit values (`per-member`, `hybrid`, `memoryScope`, `threadInherit`) are rejected by `resolveScopeId`.
 - Without `storage.kv@1`, group switches are process-local only; write failures report an explicit error and read failures use the last-known value or fail closed as disabled.
 - With `maxMessages: 0`, the current user input is still appended to the model messages so the active question is never trimmed away.
-- Without an adapter all replies are ignored and counted as `no-adapter`.
+- Without an adapter all replies are ignored and counted as `no-adapter`; account verification mismatches are counted as `adapter-account-mismatch` and nothing is sent.
+- Missing custom `aiService`/`sessionService` still returns an error reply and keeps the module disposable instead of staying `PENDING`.
+- Legacy group switch keys are read-only; new writes only use the v2 key, and empty-field targets fail closed.
 
 ## Example
 

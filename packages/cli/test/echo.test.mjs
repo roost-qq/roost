@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createContext } from "@roost/kernel";
+import { toQQPayload } from "@roost/adapter-qq-official";
 import { buildEchoReply, createEchoModule, startEcho } from "../src/echo.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -205,4 +206,23 @@ test("roost help lists the echo subcommand", () => {
   const res = spawnSync(process.execPath, ["--import", loader, cli, "help"], { encoding: "utf8" });
   assert.equal(res.status, 0);
   assert.match(res.stdout, /echo\s+Start QQ official echo bot/);
+});
+
+test("echo reply and QQ payload never forward raw face markup", () => {
+  const withFaceSegment = makeMessage({
+    segments: [
+      { type: "text", text: "hi " },
+      { type: "face", faceType: 4 },
+      { type: "text", text: " ok" },
+    ],
+  });
+  const reply = buildEchoReply(withFaceSegment, "app");
+  const payload = toQQPayload(reply);
+  assert.equal(payload.content.includes("<faceType="), false);
+  assert.equal(payload.content, "hi  ok");
+
+  const rawMarkerText = makeMessage({ segments: [{ type: "text", text: "raw <faceType=4,faceId=\"\"> text" }] });
+  const sanitized = toQQPayload(buildEchoReply(rawMarkerText, "app"));
+  assert.equal(sanitized.content.includes("<faceType="), false);
+  assert.equal(sanitized.content, "raw [face:4] text");
 });

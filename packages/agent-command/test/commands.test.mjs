@@ -22,6 +22,17 @@ function groupMsg(text, sender = "u1", overrides = {}) {
   });
 }
 
+function replyText(message) {
+  return message.segments.find((segment) => segment.type === "text")?.text;
+}
+
+function groupReply(id, text) {
+  return [
+    { type: "reply", messageId: id },
+    { type: "text", text },
+  ];
+}
+
 test("/help is available to members and never enters history or calls the model", async () => {
   const ai = createFakeAi(() => "should not run");
   const env = createAgentEnv({ ai });
@@ -30,8 +41,9 @@ test("/help is available to members and never enters history or calls the model"
     await env.settle();
     assert.equal(ai.calls.length, 0);
     assert.equal(env.adapter.sent.length, 1);
-    const text = env.adapter.sent[0].segments[0].text;
+    const text = replyText(env.adapter.sent[0]);
     assert.ok(text.includes("/reset"));
+    assert.deepEqual(env.adapter.sent[0].segments[0], { type: "reply", messageId: "m1" });
     assert.ok(text.includes("/status"));
     assert.ok(text.includes("/on"));
     assert.ok(text.includes("/off"));
@@ -82,11 +94,11 @@ test("/reset in group requires owner/admin; allowSelfReset=false restricts priva
     assert.equal((await env.session.service.history(scope)).length, 2);
     env.emit(groupMsg("/reset", "u1", { id: "m2" }));
     await env.settle();
-    assert.ok(env.adapter.sent.at(-1).segments[0].text.includes("无权限"));
+    assert.ok(replyText(env.adapter.sent.at(-1)).includes("无权限"));
     assert.equal((await env.session.service.history(scope)).length, 2);
     env.emit(groupMsg("/reset", "owner1", { id: "m3" }));
     await env.settle();
-    assert.deepEqual(env.adapter.sent.at(-1).segments, [{ type: "text", text: "已重置当前会话历史。" }]);
+    assert.deepEqual(env.adapter.sent.at(-1).segments, groupReply("m3", "已重置当前会话历史。"));
     assert.equal((await env.session.service.history(scope)).length, 0);
   } finally {
     await env.ctx.dispose();
@@ -96,7 +108,7 @@ test("/reset in group requires owner/admin; allowSelfReset=false restricts priva
   try {
     strict.emit(textMessage("/reset", { sender: { id: "u1" }, channel: { id: "u1", type: "private" } }));
     await strict.settle();
-    assert.ok(strict.adapter.sent.at(-1).segments[0].text.includes("无权限"));
+    assert.ok(replyText(strict.adapter.sent.at(-1)).includes("无权限"));
   } finally {
     await strict.ctx.dispose();
   }
@@ -118,11 +130,11 @@ test("/status is owner/admin only, shows scope/state and redacts secrets", async
     await env.settle();
     env.emit(groupMsg("/status", "u1", { id: "m2" }));
     await env.settle();
-    assert.ok(env.adapter.sent.at(-1).segments[0].text.includes("无权限"));
+    assert.ok(replyText(env.adapter.sent.at(-1)).includes("无权限"));
 
     env.emit(groupMsg("/status", "admin1", { id: "m3" }));
     await env.settle();
-    const text = env.adapter.sent.at(-1).segments[0].text;
+    const text = replyText(env.adapter.sent.at(-1));
     assert.ok(text.includes("作用域: scp_"));
     assert.ok(text.includes("maxMessages=12"));
     assert.ok(text.includes("maxChars=900"));
@@ -142,14 +154,14 @@ test("/on and /off toggle group switch, require privileges and gate normal repli
   try {
     env.emit(groupMsg("/off", "u1", { id: "m1" }));
     await env.settle();
-    assert.ok(env.adapter.sent.at(-1).segments[0].text.includes("无权限"));
+    assert.ok(replyText(env.adapter.sent.at(-1)).includes("无权限"));
     env.emit(groupMsg("still on", "u1", { id: "m2" }));
     await env.settle();
     assert.equal(ai.calls.length, 1);
 
     env.emit(groupMsg("/off", "owner1", { id: "m3" }));
     await env.settle();
-    assert.deepEqual(env.adapter.sent.at(-1).segments, [{ type: "text", text: "本群对话已关闭。" }]);
+    assert.deepEqual(env.adapter.sent.at(-1).segments, groupReply("m3", "本群对话已关闭。"));
 
     const callsBefore = ai.calls.length;
     env.emit(groupMsg("blocked member", "u1", { id: "m4" }));
@@ -160,7 +172,7 @@ test("/on and /off toggle group switch, require privileges and gate normal repli
 
     env.emit(groupMsg("/on", "owner1", { id: "m6" }));
     await env.settle();
-    assert.deepEqual(env.adapter.sent.at(-1).segments, [{ type: "text", text: "本群对话已开启。" }]);
+    assert.deepEqual(env.adapter.sent.at(-1).segments, groupReply("m6", "本群对话已开启。"));
     env.emit(groupMsg("back", "u1", { id: "m7" }));
     await env.settle();
     assert.equal(ai.calls.length, callsBefore + 1);
@@ -185,7 +197,7 @@ test("group switch persists through storage.kv across module instances", async (
   try {
     first.emit(groupMsg("/off", "owner1", { id: "m1" }));
     await first.settle();
-    assert.deepEqual(first.adapter.sent.at(-1).segments, [{ type: "text", text: "本群对话已关闭。" }]);
+    assert.deepEqual(first.adapter.sent.at(-1).segments, groupReply("m1", "本群对话已关闭。"));
   } finally {
     await first.ctx.dispose();
   }
@@ -217,7 +229,7 @@ test("/off and /on report explicit failure without claiming success when kv pers
   try {
     env.emit(groupMsg("/off", "owner1", { id: "m1" }));
     await env.settle();
-    const offText = env.adapter.sent.at(-1).segments[0].text;
+    const offText = replyText(env.adapter.sent.at(-1));
     assert.ok(offText.includes("关闭群对话失败"));
     assert.ok(offText.includes("未生效"));
     assert.equal(offText.includes("已关闭"), false);
@@ -227,7 +239,7 @@ test("/off and /on report explicit failure without claiming success when kv pers
 
     env.emit(groupMsg("/on", "owner1", { id: "m3" }));
     await env.settle();
-    const onText = env.adapter.sent.at(-1).segments[0].text;
+    const onText = replyText(env.adapter.sent.at(-1));
     assert.ok(onText.includes("开启群对话失败"));
     assert.ok(onText.includes("未生效"));
     assert.equal(onText.includes("已开启"), false);
@@ -243,8 +255,8 @@ test("group disabled via /off stays disabled when kv reads later fail", async ()
   try {
     env.emit(groupMsg("/off", "owner1", { id: "m1" }));
     await env.settle();
-    assert.deepEqual(env.adapter.sent.at(-1).segments, [{ type: "text", text: "本群对话已关闭。" }]);
-    assert.equal(kv.store.get("agent-command\u001fgroup-switch:qq-official:app1:g1"), "0");
+    assert.deepEqual(env.adapter.sent.at(-1).segments, groupReply("m1", "本群对话已关闭。"));
+    assert.equal(kv.store.get('agent-command\u001fgroup-switch:v2:["qq-official","app1","g1"]'), "0");
     kv.get = async () => {
       throw new Error("kv get failed");
     };
@@ -297,7 +309,7 @@ test("another platform cannot spoof a qualified owner identity to run /off", asy
       }),
     );
     await env.settle();
-    const text = env.adapter.sent.at(-1).segments[0].text;
+    const text = replyText(env.adapter.sent.at(-1));
     assert.ok(text.includes("无权限"));
     assert.equal(text.includes("已关闭"), false);
     assert.equal(kv.store.size, 0);
@@ -329,8 +341,8 @@ test("plain-id owner keeps cross-platform /off behavior", async () => {
       }),
     );
     await env.settle();
-    assert.deepEqual(env.adapter.sent.at(-1).segments, [{ type: "text", text: "本群对话已关闭。" }]);
-    assert.equal(kv.store.get("agent-command\u001fgroup-switch:web:app1:g1"), "0");
+    assert.deepEqual(env.adapter.sent.at(-1).segments, groupReply("m1", "本群对话已关闭。"));
+    assert.equal(kv.store.get('agent-command\u001fgroup-switch:v2:["web","app1","g1"]'), "0");
   } finally {
     await env.ctx.dispose();
   }
@@ -404,7 +416,7 @@ test("command failures are reported without crashing and /status tolerates stats
     session.service.failures.stats = 1;
     env.emit(groupMsg("/status", "owner1", { id: "m2" }));
     await env.settle();
-    assert.ok(env.adapter.sent.at(-1).segments[0].text.includes("历史 未知 条"));
+    assert.ok(replyText(env.adapter.sent.at(-1)).includes("历史 未知 条"));
   } finally {
     await env.ctx.dispose();
   }

@@ -92,3 +92,27 @@ test("mention can be disabled and mention segments for other users do not trigge
   assert.equal(extractMessageText({ segments: [{ type: "text", text: "a" }, { type: "markdown", text: "b" }] }), "ab");
   assert.equal(extractMessageText(makeMessage({ segments: [{ type: "image", url: "x" }] })), "");
 });
+
+test("extractMessageText renders face segments with the outbound placeholder", () => {
+  assert.equal(
+    extractMessageText(
+      makeMessage({
+        segments: [
+          { type: "text", text: "hi " },
+          { type: "face", faceType: 4 },
+          { type: "mention", userId: "u2" },
+          { type: "markdown", text: " **x**" },
+        ],
+      }),
+    ),
+    "hi [face:4] **x**",
+  );
+  const triggered = decideTrigger(
+    textMessage("x", {
+      channel: { id: "g1", type: "group" },
+      segments: [{ type: "face", faceType: 4 }, { type: "text", text: " 你好" }],
+    }),
+    {},
+  );
+  assert.deepEqual(triggered, { triggered: true, reason: "mention", content: "[face:4] 你好" });
+});

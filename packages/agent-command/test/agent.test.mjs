@@ -73,6 +73,7 @@ test("multi-turn history accumulates with window trimming and current input once
     await env.settle();
     assert.deepEqual(ai.calls[1].request.messages, [
       { role: "system", content: "你是 Roost 机器人，回答简洁、准确、有帮助。" },
+      { role: "user", content: "u1" },
       { role: "assistant", content: "answer:u1" },
       { role: "user", content: "u2" },
     ]);
@@ -80,6 +81,7 @@ test("multi-turn history accumulates with window trimming and current input once
     await env.settle();
     assert.deepEqual(ai.calls[2].request.messages.map((m) => `${m.role}:${m.content}`), [
       "system:你是 Roost 机器人，回答简洁、准确、有帮助。",
+      "user:u2",
       "assistant:answer:u2",
       "user:u3",
     ]);
@@ -99,7 +101,7 @@ test("model error keeps history clean, redacts logs and sends readable error rep
     assert.equal(env.adapter.sent.length, 1);
     assert.deepEqual(env.adapter.sent[0].segments, [{ type: "text", text: "模型开小差了" }]);
     const history = await env.session.service.history(env.agent.resolveScope(textMessage("x")));
-    assert.deepEqual(history.map((entry) => entry.role), ["user"]);
+    assert.deepEqual(history, []);
     const snapshot = env.metrics.snapshot();
     assert.equal(snapshot.modelCalls, 1);
     assert.equal(snapshot.modelErrors, 1);
@@ -389,13 +391,13 @@ test("maxReplyChars truncates with marker and empty model output is ignored", as
     assert.equal(emptyEnv.adapter.sent.length, 0);
     assert.equal(emptyEnv.metrics.snapshot().ignoredByReason["empty-model"], 1);
     const history = await emptyEnv.session.service.history(emptyEnv.agent.resolveScope(textMessage("x")));
-    assert.deepEqual(history.map((entry) => entry.role), ["user"]);
+    assert.deepEqual(history, []);
   } finally {
     await emptyEnv.ctx.dispose();
   }
 });
 
-test("session failures send error reply and record sessionErrors", async () => {
+test("session failures send error reply on history error and append failures keep delivered replies", async () => {
   const session = createMemorySession();
   const env = createAgentEnv({ session, aiHandler: () => "ok" });
   try {
@@ -403,14 +405,17 @@ test("session failures send error reply and record sessionErrors", async () => {
     env.emit(textMessage("one", { id: "m1" }));
     await env.settle();
     assert.equal(env.metrics.snapshot().sessionErrors, 1);
-    assert.equal(env.metrics.snapshot().modelCalls, 0);
-    assert.deepEqual(env.adapter.sent[0].segments, [{ type: "text", text: "抱歉，模型调用失败，请稍后再试。" }]);
+    assert.equal(env.metrics.snapshot().modelCalls, 1);
+    assert.deepEqual(env.adapter.sent[0].segments, [{ type: "text", text: "ok" }]);
+    assert.deepEqual(await session.service.history(env.agent.resolveScope(textMessage("x"))), []);
+    assert.ok(env.logs.some((line) => line.includes("session-append-turn")));
 
     session.service.failures.history = 1;
     env.emit(textMessage("two", { id: "m2" }));
     await env.settle();
     assert.equal(env.metrics.snapshot().sessionErrors, 2);
-    assert.equal(env.metrics.snapshot().modelCalls, 0);
+    assert.equal(env.metrics.snapshot().modelCalls, 1);
+    assert.deepEqual(env.adapter.sent[1].segments, [{ type: "text", text: "抱歉，模型调用失败，请稍后再试。" }]);
   } finally {
     await env.ctx.dispose();
   }

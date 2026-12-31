@@ -3,6 +3,8 @@
  * Minimal QQ Open Platform REST client (gateway URL and text message endpoints).
  */
 
+import { truncateWellFormed } from "./outbound.js";
+
 export interface QQOpenApiOptions {
   token: () => Promise<string> | string;
   baseUrl?: string;
@@ -13,6 +15,7 @@ export interface QQMessagePayload {
   content: string;
   msg_type: number;
   msg_id?: string;
+  msg_seq?: number;
 }
 
 export interface QQMessageReceipt {
@@ -25,7 +28,8 @@ const SUMMARY_LIMIT = 300;
 
 function summarize(text: string): string {
   if (text.length === 0) return "(empty body)";
-  return text.length > SUMMARY_LIMIT ? `${text.slice(0, SUMMARY_LIMIT)}...` : text;
+  const safe = truncateWellFormed(text, SUMMARY_LIMIT);
+  return text.length > SUMMARY_LIMIT ? `${safe}...` : safe;
 }
 
 function parseBody(text: string): unknown {
@@ -33,7 +37,7 @@ function parseBody(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    return { raw: text.slice(0, SUMMARY_LIMIT) };
+    return { raw: truncateWellFormed(text, SUMMARY_LIMIT) };
   }
 }
 

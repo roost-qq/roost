@@ -45,7 +45,7 @@ test("package metadata uses workspace dependencies only", () => {
 test("public API exports expected pure functions and module with no default export", () => {
   assert.equal(pkg.default, undefined);
   assert.equal(pkg.agentCommandModule.name, "agent-command");
-  assert.deepEqual(pkg.agentCommandModule.inject, ["session@1", "ai.chat@1"]);
+  assert.equal(pkg.agentCommandModule.inject, undefined);
   for (const name of [
     "decideTrigger",
     "extractMessageText",

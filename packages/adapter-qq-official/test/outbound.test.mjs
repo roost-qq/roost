@@ -55,3 +55,51 @@ test("QQ_OFFICIAL_CAPABILITIES declares first-stage text capabilities", () => {
     rateLimit: 5,
   });
 });
+
+test("toQQPayload renders structured face segments with a stable placeholder", () => {
+  const payload = toQQPayload(
+    message([
+      { type: "text", text: "hi " },
+      { type: "face", faceType: 4, faceId: "", ext: "a,b" },
+      { type: "text", text: " and " },
+      { type: "face", faceType: "smile" },
+      { type: "face", faceType: undefined },
+    ]),
+  );
+  assert.equal(payload.content, "hi [face:4] and [face:smile][face]");
+  assert.equal(payload.content.includes("<faceType="), false);
+});
+
+test("toQQPayload strips or converts residual raw face markers in outbound text", () => {
+  const valid = toQQPayload(
+    message([
+      { type: "text", text: 'model <faceType=9,ext="a,b"> output' },
+      { type: "markdown", text: " **bold**" },
+    ]),
+  );
+  assert.equal(valid.content, "model [face:9] output **bold**");
+  assert.equal(valid.content.includes("<faceType="), false);
+  const malformed = toQQPayload(
+    message([{ type: "text", text: "bad <faceType= unclosed <faceType=2" }]),
+  );
+  assert.equal(malformed.content.includes("<faceType="), false);
+  assert.ok(malformed.content.includes("[face]"));
+  const adversarial = toQQPayload(
+    message([
+      { type: "face", faceType: "<faceType=4>" },
+      { type: "text", text: "<faceType=" },
+    ]),
+  );
+  assert.equal(adversarial.content.includes("<faceType="), false);
+});
+
+test("toQQPayload truncation is surrogate-safe and sanitizes lone surrogates", () => {
+  const emoji = toQQPayload(message([{ type: "text", text: "😀😀" }]), { maxTextLen: 3 });
+  assert.equal(emoji.content, "😀");
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emoji.content), false);
+  assert.equal(toQQPayload(message([{ type: "text", text: "😀abc" }]), { maxTextLen: 1 }).content, "");
+  assert.equal(toQQPayload(message([{ type: "text", text: "a😀bc" }]), { maxTextLen: 2 }).content, "a");
+  const lone = toQQPayload(message([{ type: "text", text: "x\uD800y" }]));
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(lone.content), false);
+  assert.ok(lone.content.includes("\uFFFD"));
+});
