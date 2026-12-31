@@ -6,7 +6,7 @@ type: postmortem
 status: active
 updated: 2026-12-30
 tags: [postmortem, qq-official, testing]
-summary: Records three legacy gaps found in task 001/002 delivery and real-device validation—QQ face markup passthrough, unverified group @ echo, and missing gateway fault-injection coverage—and their closure plan.
+summary: Records three legacy gaps found in the first delivery round and real-device validation—QQ face markup passthrough, unverified group @ echo, and missing gateway fault-injection coverage—and their closure plan.
 related: [PM-0001]
 translationOf: PM-0001
 ---
@@ -80,7 +80,7 @@ Introduce a unified face-markup parser and message rendering layer at the adapte
 
 ### 1. Symptom and reproduction
 
-During task 001/002 acceptance, private echo passed on a real device (2 inbound events both returned `SENT-OK`), while group @ echo was not executed; only `test/inbound.test.mjs` covered `GROUP_AT_MESSAGE_CREATE` field normalization with synthetic events. Minimal reproduction: mention the test bot in a test group, start a diagnostic instance as the main session, and observe whether the gateway receives `GROUP_AT_MESSAGE_CREATE` and sends a request to `/v2/groups/{id}/messages`.
+During the first-delivery acceptance round, private echo passed on a real device (2 inbound events both returned `SENT-OK`), while group @ echo was not executed; only `test/inbound.test.mjs` covered `GROUP_AT_MESSAGE_CREATE` field normalization with synthetic events. Minimal reproduction: mention the test bot in a test group, start a diagnostic instance as the acceptor, and observe whether the gateway receives `GROUP_AT_MESSAGE_CREATE` and sends a request to `/v2/groups/{id}/messages`.
 
 ### 2. Root cause analysis
 
@@ -174,7 +174,7 @@ Plan a fault-injection layer supporting socket drops, missing heartbeat acks, du
 ## Metrics and status
 
 - Status: **Open**. All three gaps require scenario completion, mechanism fixes, and real-device or fault-injection review before closure.
-- Ownership: maintainers (rule review, gate implementation, postmortem review and closure); the main session performs real-device verification and records results.
+- Ownership: maintainers (rule review, gate implementation, postmortem review and closure); the acceptor performs real-device verification and records results.
 - Next review: 2026-01-06.
 
 | Legacy gap | Problem category | Root-cause type | Linked rules | Recurrence-prevention vehicle | Status | Recurrence count | Fix effort |

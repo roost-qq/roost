@@ -7,18 +7,18 @@
       "lang": "zh-CN",
       "type": "adr",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "adr",
         "monorepo",
         "kernel"
       ],
-      "summary": "Roost 采用单仓多包结构；内核零运行时依赖，仅通过 Host API 访问平台能力；包产物以 tsc 生成的 JS 发布。",
+      "summary": "Roost 采用单仓多包结构；内核零运行时依赖，node:* 直接导入按 L1 白名单约束；TS 为唯一源码真相，测试直接运行 TS 源，tsc 生成 dist/ 发布产物。",
       "related": [
         "ADR-0001-EN"
       ],
       "path": "docs/adr/0001-monorepo-and-kernel-contract.md",
-      "hash": "33fee33c448b771af4d89a4e54593747fd4bbe7044af9d408e70b78636444445"
+      "hash": "2ad8219dde5cd8b89f3c28f9ae52177c560193bfb40d2beb1a8d1091df337485"
     },
     {
       "id": "ADR-0001-EN",
@@ -26,18 +26,18 @@
       "lang": "en",
       "type": "adr",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "adr",
         "monorepo",
         "kernel"
       ],
-      "summary": "Roost uses a single-repo multi-package layout; the kernel has zero runtime dependencies and reaches platform capabilities only through the Host API; packages ship tsc-emitted JS.",
+      "summary": "Roost uses a single-repo multi-package layout; the kernel has zero runtime dependencies; direct node:* imports follow the L1 allowlist; TypeScript is the single source of truth, tests run TS sources and tsc emits dist/ release artifacts.",
       "related": [
         "ADR-0001"
       ],
       "path": "docs/adr/0001-monorepo-and-kernel-contract.en.md",
-      "hash": "6d2650a5b1ac83db5a58ae40852b9111b23294fdf4fa6683bbe59982f6d4baae"
+      "hash": "d69bca91ef2a51a670613bfab9c90215edf8fb8be4180f4c5c96e4e94270401a"
     },
     {
       "id": "ADR-0002",
@@ -56,7 +56,7 @@
         "ADR-0002-EN"
       ],
       "path": "docs/adr/0002-official-qq-adapter.md",
-      "hash": "7dd929a827ef28d119350227c011aa320ba901d5cae93719c739f18eb17440c3"
+      "hash": "fa83f67bd95a1477a93a37e0ca159faee47a723278f2484ecb944ab7ec95a9fe"
     },
     {
       "id": "ADR-0002-EN",
@@ -75,7 +75,7 @@
         "ADR-0002"
       ],
       "path": "docs/adr/0002-official-qq-adapter.en.md",
-      "hash": "ae659aebc2a0da813b173ec18e2b64318feda7db161043b1f999aa3aa7f8616a"
+      "hash": "e65b7e250dec7d6a14d9aaada578c3917a87938e00558776767a80d44e44ba98"
     },
     {
       "id": "CONV-BOUNDARIES",
@@ -94,7 +94,7 @@
         "CONV-BOUNDARIES-EN"
       ],
       "path": "docs/conventions/boundaries.md",
-      "hash": "2762ffaf9c85a1c8997703f729c31eadefd78a59057ff67a617aaa15fd65f832"
+      "hash": "2babe2d1c8cc9eb37c855f2de74be01dd55035c69a68a7567ca23347a1ee7c39"
     },
     {
       "id": "CONV-BOUNDARIES-EN",
@@ -113,7 +113,7 @@
         "CONV-BOUNDARIES"
       ],
       "path": "docs/conventions/boundaries.en.md",
-      "hash": "2d368ea69719ae4898a3b9f676f417019c75127688492a82767d58ceb9b3f895"
+      "hash": "27d52f46d760c1596721d0b1e9e45d82e87a3633e75a871b3e0e275a5e9b0f37"
     },
     {
       "id": "CONV-NAMING",
@@ -133,7 +133,7 @@
         "CONV-NAMING-EN"
       ],
       "path": "docs/conventions/naming.md",
-      "hash": "348ddc470b09a2692f20a6104af786b9d50163b53366a2f17e6164ce6bb7a362"
+      "hash": "b69b4306373b69341a4168fbd8d25684a6714a5e99cf77ee5e33bd70a54890a2"
     },
     {
       "id": "CONV-NAMING-EN",
@@ -153,7 +153,7 @@
         "CONV-NAMING"
       ],
       "path": "docs/conventions/naming.en.md",
-      "hash": "da6e7d3cf3b5c07fb7c9573e2ad83889bf10757c5c5af09fa58afc606687348e"
+      "hash": "8fb659dad4804140fc04958c8201602af81d3ea68d7314f205bebe0cc9a18f05"
     },
     {
       "id": "GLOSSARY",
@@ -161,7 +161,7 @@
       "lang": "zh-CN",
       "type": "reference",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "glossary",
         "terminology"
@@ -171,7 +171,7 @@
         "GLOSSARY-EN"
       ],
       "path": "docs/GLOSSARY.md",
-      "hash": "3b3d03da9b0f3b8387d7668db68b2da7713e160c9d515891c3102276d06f8f0e"
+      "hash": "0e288ff845a418bffb827662430319c3fcde36291fcedc55f05c38ecd4b09041"
     },
     {
       "id": "GLOSSARY-EN",
@@ -179,7 +179,7 @@
       "lang": "en",
       "type": "reference",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "glossary",
         "terminology"
@@ -189,7 +189,7 @@
         "GLOSSARY"
       ],
       "path": "docs/GLOSSARY.en.md",
-      "hash": "df6979868810dc5f381941f16ba6658855ccdb808453e87be02648a600b4b616"
+      "hash": "113457337a1a06bd9b6e243c808edd9f3ec28b40767e37d3426e8887ee14558f"
     },
     {
       "id": "PM-0001",
@@ -203,12 +203,12 @@
         "qq-official",
         "testing"
       ],
-      "summary": "记录 001/002 交付与真机验收中遗留的 QQ 表情文本透传、群 @ 未补测与 gateway 故障注入覆盖不足三项问题及其闭环安排。",
+      "summary": "记录首轮交付与真机验收中遗留的 QQ 表情文本透传、群 @ 未补测与 gateway 故障注入覆盖不足三项问题及其闭环安排。",
       "related": [
         "PM-0001-EN"
       ],
       "path": "docs/postmortems/0001-qq-echo-legacy-gaps.md",
-      "hash": "0456eb960841c9715b524b1b0551eaa80b774c7a8f1a91a3c1b6040bf9953861"
+      "hash": "89b7bb5f885fe26e8393f4d720b177bd038dea8558c05b5f8da67c8cfe899b0a"
     },
     {
       "id": "PM-0001-EN",
@@ -222,12 +222,12 @@
         "qq-official",
         "testing"
       ],
-      "summary": "Records three legacy gaps found in task 001/002 delivery and real-device validation—QQ face markup passthrough, unverified group @ echo, and missing gateway fault-injection coverage—and their closure plan.",
+      "summary": "Records three legacy gaps found in the first delivery round and real-device validation—QQ face markup passthrough, unverified group @ echo, and missing gateway fault-injection coverage—and their closure plan.",
       "related": [
         "PM-0001"
       ],
       "path": "docs/postmortems/0001-qq-echo-legacy-gaps.en.md",
-      "hash": "6554481a6c6025dad6cd8c7f32a703cd38dd08e5eab23cd467c7533a2b378bee"
+      "hash": "56caf593cecaf42b2e68f049df77a9f897a52974f9395323a8aa641fa4bf0a4a"
     },
     {
       "id": "PM-0002",
@@ -247,7 +247,7 @@
         "PM-0002-EN"
       ],
       "path": "docs/postmortems/0002-first-review-p1-postmortem.md",
-      "hash": "c85ef746342893617410ae539be7dd485d26f5d584cd3df88912599e70c2c2e6"
+      "hash": "437187072b9d2eb5125a6bde44c855938d69dfc795fab3c401e689ade8e0e6a3"
     },
     {
       "id": "PM-0002-EN",
@@ -267,7 +267,7 @@
         "PM-0002"
       ],
       "path": "docs/postmortems/0002-first-review-p1-postmortem.en.md",
-      "hash": "85801e9b2c624c56a7b076eae69aac349f073f8bd152ed58a278d9deafd2b594"
+      "hash": "d486431ee66b0a4d27ac66fbbaf3553fa25d76203f2fa21cba14bdb3d5273b00"
     },
     {
       "id": "PM-0003",
@@ -321,39 +321,39 @@
       "lang": "zh-CN",
       "type": "plan",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "roost",
         "plan",
         "architecture",
         "governance"
       ],
-      "summary": "Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.5 增补模块粒度、功能包与依赖清理、跨平台身份与统一会话、会话作用域与兼容模块）。",
+      "summary": "Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.6 将定位升级为模块化、多平台、多模态智能体运行时，并补充输入/输出扩展面与演进预留原则）。",
       "related": [
         "ROOST-PLAN-001-EN"
       ],
-      "path": "docs/plan/product-plan-v1.3.md",
-      "hash": "b499d779bcd24d1d55b5aa93a659e0f5713784fcef2b9a8e809e1c267ed75b05"
+      "path": "docs/plan/product-plan-v1.6.md",
+      "hash": "d90ea65e8b1d71d068e18319d3a5b6291f534c1e90198188212632c22e2a5d10"
     },
     {
       "id": "ROOST-PLAN-001-EN",
-      "title": "Roost Product Line Plan (English Summary)",
+      "title": "Roost Product Plan (English Summary)",
       "lang": "en",
       "type": "plan-summary",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "roost",
         "plan",
         "architecture",
         "governance"
       ],
-      "summary": "English summary of the Roost product line plan (v1.5; adds module granularity, packs and dependency cleanup, cross-platform identity and unified sessions, session scopes and compatibility modules); the Chinese main text prevails on differences.",
+      "summary": "English summary of the Roost product plan (v1.6; positions Roost as a modular, multi-platform, multimodal agent runtime and adds input/output extensibility and evolution-headroom principles); the Chinese main text prevails on differences.",
       "related": [
         "ROOST-PLAN-001"
       ],
-      "path": "docs/plan/product-plan-v1.3.en.md",
-      "hash": "3e38ebfea0860cbf194c8e2b9937cb8095c6d09ffb1bae8ba64e64ad18f5292d"
+      "path": "docs/plan/product-plan-v1.6.en.md",
+      "hash": "0d831e440eeef9af3fc2708519cca8333f6a8de3f5fa19171da24dcdbc28655f"
     }
   ]
 }

@@ -31,7 +31,7 @@ Applies to all `roost-*` repositories, modules, interfaces, commands and documen
 | Tool `tool` | `@roost/tool-<name>` | `packages/tool-<name>` | `tool-<name>` | `tool-browser`, `tool-mcp-server` |
 
 - Lowercase kebab-case only; platform and implementation names use official lowercase forms (`qq-official`, `openai-compatible`, `deepseek`).
-- Short names in the plan (`persona`, `memory`) are concepts; actual module names are `feature-persona`, `feature-memory`.
+- Short names in the plan (`persona`, `memory`) are concepts; actual module names are `feature-persona`, `feature-memory`. Legacy base feature packages (e.g. `session-builtin`) keep their existing names and are not retro-renamed; new feature modules always use `feature-<name>`.
 - Third-party modules may use `@<scope>/roost-<kind>-<name>`; `manifest.name` remains `<kind>-<name>` or `<scope>-<kind>-<name>` per marketplace review.
 
 ## 2. Service contracts and events
@@ -39,7 +39,7 @@ Applies to all `roost-*` repositories, modules, interfaces, commands and documen
 - Contract services: `<domain>[.<sub>]@<major>`, lowercase dot-separated; major increments on breaking change. Examples: `memory@1`, `ai.chat@1`, `storage.kv@1`, `adapter@1`, `session@1`, `ui@1`, `tts@1`, `asr@1`.
 - Implementation / platform services: `<domain>.<name>@<major>`, e.g. `adapter.qq-official@1`; capability service `adapter.qq-official.capabilities@1`.
 - Events: `<domain>.<past-tense-verb>`, lowercase dot-separated. Examples: `message.received`, `message.sent`, `session.rebuilt`, `module.loaded`, `config.changed`.
-- Colon-form service names (`adapter:qq-official`) are forbidden.
+- Colon-form service names (`adapter:qq-official`) are forbidden; exception: `platform:<name>` entries in module `provides` (e.g. `platform:qq-official`, `platform:local`) are platform declarations, not service contracts, and are not covered by this rule.
 
 ## 3. HTTP API and JSON
 
@@ -51,7 +51,8 @@ Applies to all `roost-*` repositories, modules, interfaces, commands and documen
 
 ## 4. CLI and configuration
 
-- Binary `roost`; subcommands `roost <group> <verb> [args]` with singular-noun groups (`module`, `deps`, `market`, `sandbox`, `mcp`, `data`, `service`, `feed`) and verb commands (`list`, `add`, `remove`, `install`, `search`, `verify`, `replay`).
+- Binary `roost`; subcommands `roost <group> <verb> [args]` with singular-noun groups (`module`, `deps`, `market`, `sandbox`, `mcp`, `data`, `service`, `feed`) and verb or verb-phrase commands (`list`, `add`, `remove`, `install`, `search`, `verify`, `replay`, `autoremove`, `cleanup`).
+- Exception: `roost test:scenario` is a pnpm script alias (`pnpm test:scenario` compound command) — the colon form exists only in npm/pnpm script names and is outside the CLI subcommand verb rule.
 - Flags `--kebab-case`; `--json` available globally.
 - Environment variables `ROOST_<UPPER_SNAKE>` (`ROOST_DATA_DIR`, `ROOST_LANG`, `ROOST_QQ_APP_ID`, `ROOST_QQ_CLIENT_SECRET`).
 - Config and manifest keys: camelCase (`appId`, `clientSecret`, `wsUrl`, `apiBase`, `tokenEndpoint`, `licenseClass`, `sourceUrl`, `aiHints`).
@@ -68,7 +69,7 @@ Applies to all `roost-*` repositories, modules, interfaces, commands and documen
 
 ## 6. Tests, docs and versions
 
-- Tests: `packages/<pkg>/test/<topic>.test.mjs`; sentence-style English test names; scenario ids `SC-<MODULE>-<NNN>`, files `scenarios/<module>/<slug>.yaml`.
+- Tests: `packages/<pkg>/test/<topic>.test.mjs`; sentence-style English test names; scenario ids `SC-<MODULE>-<NNN>`, files `scenarios/<module>/<slug>.scenario.yaml` (actual file names carry the `.scenario` infix).
 - Doc ids: `ADR-NNNN`, `ARCH-NNN`, `POLICY-NNN`, `CONV-<NAME>`, `GLOSSARY`, `ROOST-PLAN-001`; rule ids `R-<NNN>`.
 - Branches `feat|fix|chore|docs|refactor/<kebab>`; Conventional Commits in English with package basename scope; tags `vX.Y.Z`; semantic product versions.
 - Assets: `<module>/<kind>/<name>`.

@@ -34,20 +34,20 @@
 
 - 源码以 TypeScript 为准；测试直接运行 TypeScript 源码（Node 原生类型剥离 + 测试加载器）；发布产物由 `tsc` 生成到 `dist/` 并做 CLI 冒烟。
 - 运行时零外部依赖：内核与基础包只使用 Node 内置与 Web 标准，`dependencies` 保持为空（工作区引用除外）。
-- 仅 `host-node` 直接导入 `node:fs`、`node:crypto`、`node:os`；其他包通过 Host API 访问。
+- `node:*` 直接导入按 L1 白名单（`scripts/check-l1.mjs` 的 `NODE_ALLOWLIST`）：`host-node` 与 `cli` 全部，`depot` 仅 `node:crypto`，`ui-cli` 仅 `node:fs`/`node:path`，`ui-web` 仅 `node:http`/`node:fs`/`node:path`/`node:url`/`node:os`；其余包一律经 Host API 访问。
 - 单文件 ≤ 800 行；具名导出；无全局单例；跨模块只经公开契约。
-- 模块规模预算：单包 `src` 行数 / 文件数 / 导出数受 `check:module-size` 约束（基础包 ≤ 1200 行，其余 ≤ 2000 行；文件 ≤ 12；导出 ≤ 30），超出须拆分。
+- 模块规模预算：单包 `src` 行数 / 文件数 / 导出数由 `pnpm check:gates` 内部的 module-size 检查约束（基础包 ≤ 1200 行，其余 ≤ 2000 行；文件 ≤ 12；`index.ts` 导出 ≤ 30；manifest `budget` 只可收紧），超出须拆分；更严的三级预算（文件 300 / 内核核心 400 / 导出 ≤ 20）为后续收紧目标。
 - 新文件带 SPDX 头：`// SPDX-License-Identifier: MPL-2.0`。
-- 文档中英配对（`foo.md` + `foo.en.md`），带 YAML front-matter；正式书面语。
+- 文档中英配对（`foo.md` + `foo.en.md`）：`docs/` 结构化文档与包 README 带 YAML front-matter（英文 id 为中文 id + `-EN`，英文侧 `translationOf` 指向中文）；根 README/CONTRIBUTING、`AGENTS.md`、`SECURITY.md`、`rules/*`、`docs/CODEMAP.md`、`scenarios/README.md` 为豁免；正式书面语。
 - 生成物（`docs/CODEMAP.md`、`docs/index.json`、`docs/commands.json`）不得手改，运行 `pnpm gen:codemap` / `pnpm gen:docs-index` / `pnpm gen:commands` 重生成。
-- 修改后运行 `pnpm build && pnpm test && pnpm check:gen`，全绿方可提交。
+- 修改后运行 `pnpm build && pnpm test && pnpm test:scenario && pnpm typecheck && pnpm check:gen && pnpm check:gates`（与 CI 一致），全绿方可提交；分支保护必需检查为 `test`、`CodeScene Code Health Review (main)` 与 `codecov/patch`。
 - 命名遵循 `docs/conventions/naming.md`（中英配对）：包名、模块名、服务契约（`<domain>.<name>@<major>`）、事件（`<domain>.<past-tense-verb>`）、HTTP 路径、CLI、环境变量、错误码统一格式。
 - **边界与安全默认（规则 R-006–R-009，细则见 `docs/conventions/boundaries.md` 中英配对）**：
   - 身份/复合键必须结构化解析与编码（限定 `platform:id` 与无冒号纯 id 分离；禁止裸拼接作安全键），未支持配置/保留字段必须显式拒绝（fail-closed），安全控制读写失败默认拒绝并写后确认；
   - 模块安装/生命周期必须原子化（`apply` 失败逆序回滚，不留监听/服务/定时器；内核 `startFiber` 失败自动执行 disposer）；
   - 事件模块必须按 `platform + botAccount(+channel/成员)` 过滤来源并核验账户，回复只回来源入口；
   - 密钥脱敏覆盖主密钥与全部认证头值及所有错误/日志表面（含 cause 链/statusText/流内错误/回调）；等待与清理必须可取消或有界（含 `reader.cancel`、退避、逐事件取消）；失败回合不进入历史；
-  - 每个涉及边界的任务必须先在任务书包含威胁模型与负向测试矩阵，验收由主会话独立构造对抗探针（见 `handoff-roost/templates/` 与 PM-0002/PM-0001）；缺陷修复须附复盘/规则更新。
+  - 每个涉及边界的变更必须先在变更说明中包含威胁模型与负向测试矩阵，验收由验收方独立构造对抗探针（验收按复盘 PM-0001/PM-0002 的闭环要求执行）；缺陷修复须附复盘/规则更新。
 
 ## CodeScene
 

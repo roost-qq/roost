@@ -6,6 +6,8 @@ type: package-readme
 status: draft
 updated: 2026-12-31
 summary: 在 QuickJS-ng 中运行同一份 @roost/kernel，验证服务注入、事件往返、可逆清理、存储持久化与生命周期。
+tags: [host, android, shell, verification]
+related: [HOST-ANDROID-README-EN]
 ---
 
 # host-android 最小 Android 壳

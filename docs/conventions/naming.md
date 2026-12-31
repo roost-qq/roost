@@ -30,7 +30,7 @@ related: [CONV-NAMING-EN]
 | 工具 `tool` | `@roost/tool-<name>` | `packages/tool-<name>` | `tool-<name>` | `tool-browser`、`tool-mcp-server` |
 
 - 一律小写 kebab-case；平台与实现名用官方写法小写（`qq-official`、`openai-compatible`、`deepseek`）。
-- 规划中出现的简称（如 `persona`、`memory`）是概念名，落地模块名为 `feature-persona`、`feature-memory`。
+- 规划中出现的简称（如 `persona`、`memory`）是概念名，落地模块名为 `feature-persona`、`feature-memory`。历史遗留的基础功能包（如 `session-builtin`）保留既有名称，不追溯改名；新增功能模块一律用 `feature-<name>`。
 - 第三方模块允许 `@<scope>/roost-<kind>-<name>`，`manifest.name` 仍为 `<kind>-<name>` 或 `<scope>-<kind>-<name>`，由市场审核约定。
 
 ## 2. 服务契约与事件
@@ -38,7 +38,7 @@ related: [CONV-NAMING-EN]
 - 契约服务名：`<domain>[.<sub>]@<major>`，全小写点分；主号随不兼容变更递增。例：`memory@1`、`ai.chat@1`、`storage.kv@1`、`adapter@1`、`session@1`、`ui@1`、`tts@1`、`asr@1`。
 - 具体实现 / 平台服务名：`<domain>.<name>@<major>`。例：`adapter.qq-official@1`；能力声明服务 `adapter.qq-official.capabilities@1`。
 - 事件名：`<domain>.<past-tense-verb>`，全小写点分。例：`message.received`、`message.sent`、`session.rebuilt`、`module.loaded`、`config.changed`。
-- 禁止使用冒号形式（`adapter:qq-official` 之类）。
+- 禁止使用冒号形式的服务名（`adapter:qq-official` 之类）；例外：模块 `provides` 中的 `platform:<name>`（如 `platform:qq-official`、`platform:local`）是平台声明标识，不是服务契约，不受本条约束。
 
 ## 3. HTTP 接口与 JSON
 
@@ -50,7 +50,8 @@ related: [CONV-NAMING-EN]
 
 ## 4. CLI 与配置
 
-- 二进制 `roost`；子命令 `roost <group> <verb> [args]`，group 为单数名词（`module`、`deps`、`market`、`sandbox`、`mcp`、`data`、`service`、`feed`），verb 为动词（`list`、`add`、`remove`、`install`、`search`、`verify`、`replay`）。
+- 二进制 `roost`；子命令 `roost <group> <verb> [args]`，group 为单数名词（`module`、`deps`、`market`、`sandbox`、`mcp`、`data`、`service`、`feed`），verb 为动词或动词短语（`list`、`add`、`remove`、`install`、`search`、`verify`、`replay`、`autoremove`、`cleanup`）。
+- 例外：`roost test:scenario` 为 pnpm 脚本别名（`pnpm test:scenario` 复合命令）——冒号形式仅存在于 npm/pnpm 脚本名，不属于 CLI 子命令动词规范。
 - 选项 `--kebab-case`；布尔选项不加 `--no-` 前缀以外的变体；`--json` 全局可用。
 - 环境变量：`ROOST_<UPPER_SNAKE>`，例 `ROOST_DATA_DIR`、`ROOST_LANG`、`ROOST_QQ_APP_ID`、`ROOST_QQ_CLIENT_SECRET`。
 - 配置文件与 manifest 键：camelCase（`appId`、`clientSecret`、`wsUrl`、`apiBase`、`tokenEndpoint`、`licenseClass`、`sourceUrl`、`aiHints`）。
@@ -67,7 +68,7 @@ related: [CONV-NAMING-EN]
 
 ## 6. 测试、文档与版本
 
-- 测试文件：`packages/<pkg>/test/<topic>.test.mjs`；测试名英文句子式；场景 id：`SC-<MODULE>-<NNN>`（模块名大写），文件 `scenarios/<module>/<slug>.yaml`。
+- 测试文件：`packages/<pkg>/test/<topic>.test.mjs`；测试名英文句子式；场景 id：`SC-<MODULE>-<NNN>`（模块名大写），文件 `scenarios/<module>/<slug>.scenario.yaml`（实际文件名带 `.scenario` 中缀，与规范 §1 的一事一文件风格一致）。
 - 文档编号：`ADR-NNNN`、`ARCH-NNN`、`POLICY-NNN`、`CONV-<NAME>`、`GLOSSARY`、`ROOST-PLAN-001`；规则编号 `R-<NNN>`。
 - 分支：`feat|fix|chore|docs|refactor/<kebab>`；提交：Conventional Commits 英文，scope 用包基名（`feat(adapter-qq-official): ...`）；标签 `vX.Y.Z`；产品版本语义化版本。
 - 素材与资产：`<module>/<kind>/<name>`（如 `feature-persona/packs/default`）。

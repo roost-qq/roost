@@ -61,6 +61,6 @@
   - `/help` 所有人可用（私聊与群聊均可）。
   - 私聊 `/reset`（或 `/new`）默认可由本人执行（真实 `allowSelfReset` 默认 `true`）；群聊 `/reset` 仅 owner/admin。
   - `/status`、`/on`、`/off` 与群聊 `/reset` 仅显式配置的 `access.owners` / `access.admins` 可执行，否则返回真实拒绝文案（如 `/off`：「无权限：仅所有者或管理员可切换群开关。」）。
-  - `platform:id` 仅匹配该平台下的该 id（如 `qq-official:owner1` 不匹配其他平台的 `owner1`）；无冒号纯 id 按 020 语义匹配任意平台的同名 id。黑名单优先于一切（含 owner）。
+  - `platform:id` 仅匹配该平台下的该 id（如 `qq-official:owner1` 不匹配其他平台的 `owner1`）；无冒号纯 id 按既有权限语义匹配任意平台的同名 id。黑名单优先于一切（含 owner）。
   - 无 `storage.kv@1` 时群开关按真实实现降级到内存存储，默认开启（`groupDefaultEnabled: true`）；owner/admin 执行 `/off` 后该群普通对话被忽略，`/on` 重新开启（命令不受群开关拦截）。
 - **触发默认**：`privateDirect: true`（私聊直通）、`groupPassthrough: "mention"`、`mentionPlatforms: ["qq-official"]`、`prefixes: ["!"]`、`mention: true`、`stream: false`。注意沙箱 `groupAt` 事件只构造文本段、不自动附带 `mention` 段，但 `qq-official` 在 `mentionPlatforms` 中属于隐式提及平台；若要在 `qq-official` 群场景验证「未 @ 不触发」分支，设置 `trigger.mentionPlatforms: []`（此时显式 `mention` 段仍按 `mention: true` 生效）。非 `qq-official` 平台群消息若未配置到 `mentionPlatforms` 则天然需要显式 mention 段或前缀/关键词/直通配置。

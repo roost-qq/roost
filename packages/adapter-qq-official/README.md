@@ -83,7 +83,7 @@ QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需�
 | `SC-ADAPTER-QQ-006` | 故障降级 | `scenarios/adapter-qq-official/echo-degrade-send-error.scenario.yaml` | `given.sendError: once` 首次发送失败被吞掉，第二条正常回显 |
 | `SC-ADAPTER-QQ-007` | 模块交互 | `scenarios/adapter-qq-official/echo-interaction-routing.scenario.yaml` | c2c 与 groupAt 交替的会话路由 |
 
-`SC-ADAPTER-QQ-005` 为权限拒绝类别的占位场景：当前尚无权限模型，仅验证无处理模块时静默。R-004 表情解析/出站规范化已在适配器边界实现并有单元测试覆盖，场景登记与真机表情回显冒烟由主会话/023 后续处理。
+`SC-ADAPTER-QQ-005` 为权限拒绝类别的占位场景：当前尚无权限模型，仅验证无处理模块时静默。R-004 表情解析/出站规范化已在适配器边界实现并有单元测试覆盖，场景登记与真机表情回显冒烟由后续批次处理。
 
 ## 测试
 

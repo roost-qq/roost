@@ -12,7 +12,7 @@ R-005
 
 ## 规则描述
 
-代码覆盖率必须以 TypeScript 源文件（`packages/*/src/*.ts`）为统计口径，通过测试覆盖构建产物时须将 lcov 的 `SF:` 映射回对应 TS 源；禁止只统计 `dist/*.js` 编译产物或以产物覆盖率代替源码覆盖率。CI 只运行一遍测试并同时产出 junit 与 lcov，Codecov patch 检查与覆盖率阈值均按该口径执行，patch 覆盖率不得低于 85%。
+代码覆盖率必须以 TypeScript 源文件（`packages/*/src/*.ts`）为统计口径；测试经类型剥离加载器直接运行 TS 源，覆盖率据此统计（当前无 dist→TS 映射环节；若未来改为针对构建产物执行测试，须将 lcov 的 `SF:` 映射回对应 TS 源）。禁止只统计 `dist/*.js` 编译产物或以产物覆盖率代替源码覆盖率。CI 只运行一遍测试并同时产出 junit 与 lcov，Codecov patch 检查与覆盖率阈值均按该口径执行，patch 覆盖率不得低于 85%。
 
 ## 对应门禁 / 测试
 

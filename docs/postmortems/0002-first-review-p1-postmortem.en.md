@@ -16,7 +16,7 @@ translationOf: PM-0002
 
 ## Overview
 
-Following the Roost product plan §2.26 (Issue closure and self-iteration) and the rule-catalog process, this postmortem registers the five P1 security issues confirmed in `Roost-Review-2026-12-30.md`, together with the cross-module broader scan and mechanism fixes. The corresponding fixes are delivered by task 020 (P1 security fixes) and 021 (provider boundary fixes); this postmortem registers root causes, rules and mechanisms only and does not replace the fix tasks.
+Following the Roost product plan §2.26 (Issue closure and self-iteration) and the rule-catalog process, this postmortem registers the five P1 security issues confirmed by the first review (2026-12-30, the `PM-0002` review record), together with the cross-module broader scan and mechanism fixes. The corresponding fixes are delivered by subsequent security-fix batches (P1 security fixes and provider boundary fixes); this postmortem registers root causes, rules and mechanisms only and does not replace the fix tasks.
 
 | No. | Issue (PR) | Minimal reproduction | Root-cause category | Rules | Status |
 |---|---|---|---|---|---|
@@ -28,7 +28,7 @@ Following the Roost product plan §2.26 (Issue closure and self-iteration) and t
 
 ## 1. Symptom and reproduction
 
-All five issues were reproduced in isolation by the review and confirmed against main `2e2b581` source by the main session (details in `Roost-Review-2026-12-30.md` and `handoff-roost/020-p1-security/task.md`). Provider findings #23/#25 (redaction, cancellation, `extra`/baseUrl, unbounded `reader.cancel` on `[DONE]`) and the remaining #18/#24 P2 items (concurrent passive replies, cross-bot routing, failed turns polluting history, error logs leaking message bodies) share the same root-cause categories and are scheduled in subsequent batches.
+All five issues were reproduced in isolation by the review and confirmed against main `2e2b581` source by the acceptor (details in the first-review record). Provider findings #23/#25 (redaction, cancellation, `extra`/baseUrl, unbounded `reader.cancel` on `[DONE]`) and the remaining #18/#24 P2 items (concurrent passive replies, cross-bot routing, failed turns polluting history, error logs leaking message bodies) share the same root-cause categories and are scheduled in subsequent batches.
 
 ## 2. Root cause analysis (5 Whys)
 
@@ -59,13 +59,13 @@ All five issues were reproduced in isolation by the review and confirmed against
 2. SDK: provide `parseIdentity` (qualified vs plain-id grammar), `encodeKeyComponent`/structural keys, `ScopePolicy` validation and a unified redaction helper; migrate modules with collision/spoofing tests.
 3. Secure defaults: explicitly reject unsupported policies/configs/reserved fields; security controls fail closed; enumerate provider secrets and redact every surface; waits and cleanup must be cancellable or bounded.
 4. Test-kit: multi-platform/multi-bot/cross-tenant fixtures and fault-injection helpers (throwing kv, never-resolving streams/cancel/sleep, duplicate install, partial apply failure); reject empty assertions in the runner (#10 P2); land `roost audit --tests` as a required CI gate (R-003).
-5. Task/acceptance templates (`handoff-roost/templates/`): mandatory threat model, negative matrix, open-rules check and independent adversarial probes (see §5).
+5. Task/acceptance templates (maintained with the review process): mandatory threat model, negative matrix, open-rules check and independent adversarial probes (see §5).
 
 ## 5. Recurrence prevention
 
 - New rules: `R-006-fail-closed-boundaries`, `R-007-atomic-module-lifecycle`, `R-008-cross-tenant-origin-isolation`, `R-009-redaction-and-bounded-async` (zh/en pairs, sourced from PM-0002).
 - Convention: `docs/conventions/boundaries.md` (zh/en pair) summarising identity/keys, explicit rejection, fail-closed, rollback, redaction, cancellation and the negative-test checklist.
-- Templates: `handoff-roost/templates/task-template.md` and `handoff-roost/templates/acceptance-checklist.md`; main-session SOP updated.
+- Templates: task-brief and acceptance-checklist templates are maintained with the review process; the acceptor SOP is updated accordingly.
 - Review recommendation adopted: no multi-platform/multi-bot shared-context deployment or member-isolation-dependent deployment before P1 fixes and negative tests merge; no real-device/product acceptance for `host-dsh`/`host-android` before their P2 fixes.
 - R-003 updated: scenarios must include cross-tenant, fault-injection and cross-module interaction cases, and `roost audit --tests` must be wired into `check:gates`; R-004 face passthrough is scheduled.
 

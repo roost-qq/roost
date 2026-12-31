@@ -12,7 +12,7 @@ R-002
 
 ## 规则描述
 
-包名、模块名、服务契约、事件名、错误码与代码标识符必须遵循 `docs/conventions/naming.md`：具体服务名采用 `<domain>.<name>@<major>`（如 `adapter.qq-official@1`），事件名采用 `<domain>.<past-tense-verb>`（如 `message.received`），错误码采用 `ROOST-E-<DOMAIN>-<NNN>`（如 `ROOST-E-CLI-002`）。禁止冒号形式的服务名（如 `adapter:qq-official`）与默认导出；导出一律具名，布尔字段使用 `is` / `has` / `can` 前缀，时间字段带单位后缀。
+包名、模块名、服务契约、事件名、错误码与代码标识符必须遵循 `docs/conventions/naming.md`：具体服务名采用 `<domain>.<name>@<major>`（如 `adapter.qq-official@1`），事件名采用 `<domain>.<past-tense-verb>`（如 `message.received`），错误码采用 `ROOST-E-<DOMAIN>-<NNN>`（如 `ROOST-E-CLI-002`）。禁止冒号形式的服务名（如 `adapter:qq-official`）与默认导出；导出一律具名，布尔字段使用 `is` / `has` / `can` 前缀，时间字段带单位后缀。历史基础功能包名（如 `session-builtin`）、`provides` 中的 `platform:<name>` 平台声明、`scenarios/<module>/<slug>.scenario.yaml` 场景文件名与 pnpm 脚本别名（如 `test:scenario`）的例外以 `docs/conventions/naming.md` 对应条款为准。
 
 ## 对应门禁 / 测试
 

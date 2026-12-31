@@ -6,6 +6,9 @@ type: package-readme
 status: draft
 updated: 2026-12-31
 summary: Runs the same @roost/kernel in QuickJS-ng and verifies service injection, event roundtrip, reversible cleanup, storage persistence and lifecycle.
+tags: [host, android, shell, verification]
+related: [HOST-ANDROID-README]
+translationOf: HOST-ANDROID-README
 ---
 
 # host-android minimal Android shell

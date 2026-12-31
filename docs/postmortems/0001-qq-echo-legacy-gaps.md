@@ -6,7 +6,7 @@ type: postmortem
 status: active
 updated: 2026-12-30
 tags: [postmortem, qq-official, testing]
-summary: 记录 001/002 交付与真机验收中遗留的 QQ 表情文本透传、群 @ 未补测与 gateway 故障注入覆盖不足三项问题及其闭环安排。
+summary: 记录首轮交付与真机验收中遗留的 QQ 表情文本透传、群 @ 未补测与 gateway 故障注入覆盖不足三项问题及其闭环安排。
 related: [PM-0001-EN]
 ---
 <!-- SPDX-License-Identifier: MPL-2.0 -->
@@ -79,7 +79,7 @@ related: [PM-0001-EN]
 
 ### 1. 现象与复现
 
-001/002 验收时私聊回显真机已通过（2 条入站均返回 `SENT-OK`），群 @ 回显未执行；仅 `test/inbound.test.mjs` 使用合成事件覆盖 `normalizeDispatch` 对 `GROUP_AT_MESSAGE_CREATE` 的字段归一。最小复现步骤：在测试群 @ 测试机器人发送一条文本消息，由主会话启动诊断实例，观察网关是否收到 `GROUP_AT_MESSAGE_CREATE` 以及是否向 `/v2/groups/{id}/messages` 发起出站请求。
+首轮交付验收时私聊回显真机已通过（2 条入站均返回 `SENT-OK`），群 @ 回显未执行；仅 `test/inbound.test.mjs` 使用合成事件覆盖 `normalizeDispatch` 对 `GROUP_AT_MESSAGE_CREATE` 的字段归一。最小复现步骤：在测试群 @ 测试机器人发送一条文本消息，由验收方启动诊断实例，观察网关是否收到 `GROUP_AT_MESSAGE_CREATE` 以及是否向 `/v2/groups/{id}/messages` 发起出站请求。
 
 ### 2. 根因分析
 
@@ -173,7 +173,7 @@ related: [PM-0001-EN]
 ## 度量与状态
 
 - 状态：**未关闭**。三项遗留均需分别完成场景补齐、机制修复与真机复核后方可关闭。
-- 责任：维护者（规则评审、门禁落地、复盘复核与关闭）；主会话负责执行真机补测并回填验证记录。
+- 责任：维护者（规则评审、门禁落地、复盘复核与关闭）；验收方负责执行真机补测并回填验证记录。
 - 下次复核：2026-01-06。
 
 | 遗留项 | 问题类别 | 根因类型 | 关联规则 | 防复发载体 | 状态 | 复发次数 | 修复耗时 |
