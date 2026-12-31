@@ -14,6 +14,7 @@ const TOKEN = "tok-test";
 const START = 1_000_000;
 const GROUP_A = "group-a";
 const GROUP_B = "group-b";
+const GROUP_C = "group-c";
 const USER_1 = "u-1";
 
 function jsonResponse(body, status = 200) {
@@ -204,31 +205,97 @@ test("group outbound stops attaching msg_id after MAX_PASSIVE_REPLIES automatic 
   await bot.close();
 });
 
-test("explicit reply segment takes precedence and does not consume automatic reply quota", async () => {
+test("explicit replies share the passive quota and window with automatic replies", async () => {
   const harness = createHarness();
   const bot = await harness.connect();
-  emitGroupInbound(harness, "in-auto");
-  for (let i = 0; i < MAX_PASSIVE_REPLIES + 1; i += 1) {
+  emitGroupInbound(harness, "in-explicit");
+  await bot.send(groupMessage([{ type: "text", text: "auto-0" }]));
+  assert.equal(harness.messageCalls().at(-1).body.msg_seq, 1);
+  await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "in-explicit" },
+      { type: "text", text: "explicit-1" },
+    ]),
+  );
+  assert.deepEqual(harness.messageCalls().at(-1).body, {
+    content: "explicit-1",
+    msg_type: 0,
+    msg_id: "in-explicit",
+    msg_seq: 2,
+  });
+  for (let i = 0; i < MAX_PASSIVE_REPLIES - 2; i += 1) {
+    await bot.send(groupMessage([{ type: "text", text: `auto-${i}` }]));
+    assert.equal(harness.messageCalls().at(-1).body.msg_seq, i + 3);
+  }
+  // The shared quota is exhausted: further explicit replies degrade to proactive sends.
+  await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "in-explicit" },
+      { type: "text", text: "explicit-over" },
+    ]),
+  );
+  assert.deepEqual(harness.messageCalls().at(-1).body, { content: "explicit-over", msg_type: 0 });
+  await bot.close();
+});
+
+test("explicit replies outside the window or to untracked msg_ids degrade to proactive sends", async () => {
+  const harness = createHarness();
+  const bot = await harness.connect();
+  emitGroupInbound(harness, "in-old");
+  harness.advance(PASSIVE_REPLY_WINDOW_MS + 1);
+  await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "in-old" },
+      { type: "text", text: "expired" },
+    ]),
+  );
+  assert.deepEqual(harness.messageCalls().at(-1).body, { content: "expired", msg_type: 0 });
+  await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "never-seen" },
+      { type: "text", text: "untracked" },
+    ]),
+  );
+  assert.deepEqual(harness.messageCalls().at(-1).body, { content: "untracked", msg_type: 0 });
+  // The safe failure must not have created fresh passive state for the unknown msg_id.
+  await bot.send(groupMessage([{ type: "text", text: "auto-after" }]));
+  assert.equal(harness.messageCalls().at(-1).body.msg_id, undefined);
+  await bot.close();
+});
+
+test("explicit long replies cap passive parts at the shared quota and degrade the rest", async () => {
+  const harness = createHarness();
+  const bot = await harness.connect();
+  emitGroupInbound(harness, "in-long");
+  // 9,015 chars split by the agent layer into 5 <=2000-char explicit chunks.
+  for (let i = 0; i < 4; i += 1) {
     await bot.send(
       groupMessage([
-        { type: "reply", messageId: "explicit" },
-        { type: "text", text: `explicit-${i}` },
+        { type: "reply", messageId: "in-long" },
+        { type: "text", text: "x".repeat(2000) },
       ]),
     );
-    assert.deepEqual(harness.messageCalls().at(-1).body, {
-      content: `explicit-${i}`,
-      msg_type: 0,
-      msg_id: "explicit",
-      msg_seq: i + 1,
-    });
+    assert.equal(harness.messageCalls().at(-1).body.msg_seq, i + 1);
   }
-  await bot.send(groupMessage([{ type: "text", text: "auto-still-available" }]));
-  assert.deepEqual(harness.messageCalls().at(-1).body, {
-    content: "auto-still-available",
-    msg_type: 0,
-    msg_id: "in-auto",
-    msg_seq: 1,
-  });
+  const last = await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "in-long" },
+      { type: "text", text: "x".repeat(1015) },
+    ]),
+  );
+  assert.deepEqual(last, { id: "sent-1" });
+  const bodies = harness.messageCalls().map((call) => call.body);
+  assert.equal(bodies.length, 5);
+  assert.deepEqual(bodies.map((body) => body.msg_seq), [1, 2, 3, 4, 5]);
+  assert.ok(bodies.every((body) => body.msg_id === "in-long"));
+  // A sixth request would exceed the official 5-per-msg_id limit: proactive without msg_id.
+  await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "in-long" },
+      { type: "text", text: "x".repeat(10) },
+    ]),
+  );
+  assert.deepEqual(harness.messageCalls().at(-1).body, { content: "x".repeat(10), msg_type: 0 });
   await bot.close();
 });
 
@@ -273,6 +340,63 @@ test("failed group sends do not consume the automatic reply quota", async () => 
   }
   await bot.send(groupMessage([{ type: "text", text: "exhausted" }]));
   assert.deepEqual(harness.messageCalls().at(-1).body, { content: "exhausted", msg_type: 0 });
+  await bot.close();
+});
+
+test("adapter-level explicit reply under cross-group pressure degrades instead of repeating msg_seq", async () => {
+  const harness = createHarness();
+  const bot = await harness.connect();
+  emitGroupInbound(harness, "in-a1");
+  await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "in-a1" },
+      { type: "text", text: "first" },
+    ]),
+  );
+  assert.deepEqual(harness.messageCalls().at(-1).body, {
+    content: "first",
+    msg_type: 0,
+    msg_id: "in-a1",
+    msg_seq: 1,
+  });
+  for (let i = 0; i < 1100; i += 1) emitGroupInbound(harness, `in-b${i}`, GROUP_B);
+  for (let i = 0; i < 1100; i += 1) emitGroupInbound(harness, `in-c${i}`, GROUP_C);
+  // A's tracked state was evicted by the 2,200-message pressure: the explicit
+  // reply fails safe (proactive, no msg_id) instead of repeating msg_seq 1.
+  await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "in-a1" },
+      { type: "text", text: "second" },
+    ]),
+  );
+  assert.deepEqual(harness.messageCalls().at(-1).body, { content: "second", msg_type: 0 });
+  await bot.close();
+});
+
+test("mixed concurrent automatic and explicit sends stay within the shared 5-slot budget", async () => {
+  const harness = createHarness();
+  const bot = await harness.connect();
+  emitGroupInbound(harness, "in-mixed");
+  const sends = [];
+  for (let i = 0; i < 4; i += 1) sends.push(bot.send(groupMessage([{ type: "text", text: `auto-${i}` }])));
+  for (let i = 0; i < 4; i += 1) {
+    sends.push(
+      bot.send(
+        groupMessage([
+          { type: "reply", messageId: "in-mixed" },
+          { type: "text", text: `exp-${i}` },
+        ]),
+      ),
+    );
+  }
+  await Promise.allSettled(sends);
+  const passive = harness
+    .messageCalls()
+    .map((call) => call.body)
+    .filter((body) => body.msg_id !== undefined);
+  assert.ok(passive.length <= MAX_PASSIVE_REPLIES);
+  assert.deepEqual(passive.map((body) => body.msg_seq).sort((a, b) => a - b), [1, 2, 3, 4, 5].slice(0, passive.length));
+  assert.ok(passive.every((body) => body.msg_id === "in-mixed"));
   await bot.close();
 });
 
@@ -405,29 +529,73 @@ test("close clears tracker state and separate msg_ids keep independent msg_seq",
   assert.deepEqual(harness.messageCalls().at(-1).body, { content: "after-close", msg_type: 0 });
 
   const second = await harness.connect();
-  await second.send(
-    groupMessage([
-      { type: "reply", messageId: "explicit-a" },
-      { type: "text", text: "a1" },
-    ]),
-  );
-  await second.send(
-    groupMessage([
-      { type: "reply", messageId: "explicit-a" },
-      { type: "text", text: "a2" },
-    ]),
-  );
-  await second.send(
-    groupMessage([
-      { type: "reply", messageId: "explicit-b" },
-      { type: "text", text: "b1" },
-    ]),
-  );
-  const bodies = harness.messageCalls().slice(-3).map((call) => call.body);
-  assert.deepEqual(bodies, [
-    { content: "a1", msg_type: 0, msg_id: "explicit-a", msg_seq: 1 },
-    { content: "a2", msg_type: 0, msg_id: "explicit-a", msg_seq: 2 },
-    { content: "b1", msg_type: 0, msg_id: "explicit-b", msg_seq: 1 },
-  ]);
+  // Explicit targets are untracked after reconnect (fresh process): they fail
+  // safe as proactive sends instead of silently restarting msg_seq at 1.
+  for (const text of ["a1", "a2", "b1"]) {
+    await second.send(
+      groupMessage([
+        { type: "reply", messageId: text.startsWith("a") ? "explicit-a" : "explicit-b" },
+        { type: "text", text },
+      ]),
+    );
+    assert.deepEqual(harness.messageCalls().at(-1).body, { content: text, msg_type: 0 });
+  }
   await second.close();
+});
+
+test("availableReplies exposes the shared quota and never re-creates state for unknown msg_ids", () => {
+  const tracker = createGroupReplyTracker();
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-1" });
+  assert.equal(tracker.availableReplies({ groupId: GROUP_A, msgId: "in-1" }), MAX_PASSIVE_REPLIES);
+  assert.equal(tracker.availableAutoReplies({ groupId: GROUP_A }), MAX_PASSIVE_REPLIES);
+  const auto = tracker.reserveAutoReply({ groupId: GROUP_A });
+  assert.equal(tracker.availableReplies({ groupId: GROUP_A, msgId: "in-1" }), MAX_PASSIVE_REPLIES - 1);
+  auto.commit();
+  const explicit = tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-1" });
+  assert.equal(explicit.msgSeq, 2);
+  explicit.commit();
+  assert.equal(tracker.availableReplies({ groupId: GROUP_A, msgId: "in-1" }), MAX_PASSIVE_REPLIES - 2);
+  assert.equal(tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-unknown" }), undefined);
+  assert.equal(tracker.availableReplies({ groupId: GROUP_A, msgId: "in-unknown" }), 0);
+  tracker.clear();
+  assert.equal(tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-1" }), undefined);
+});
+
+test("cache eviction under 1,024+ cross-group pressure never repeats msg_id+msg_seq and fails safe", () => {
+  let clock = START;
+  const tracker = createGroupReplyTracker(() => clock);
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a1" });
+  const first = tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" });
+  assert.equal(first.msgSeq, 1);
+  first.commit();
+  // 1,100 + 1,100 pressure records evict both the tracked state and the dedup entry.
+  for (let i = 0; i < 1100; i += 1) tracker.recordInbound({ groupId: GROUP_B, msgId: `in-b${i}` });
+  for (let i = 0; i < 1100; i += 1) tracker.recordInbound({ groupId: GROUP_C, msgId: `in-c${i}` });
+  // A's state was evicted: the explicit reply fails safe instead of restarting msg_seq at 1.
+  assert.equal(tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" }), undefined);
+  // Re-recorded after the burned window expired, the msg_id resumes the burned
+  // seq watermark (2, not 1) — msg_id+msg_seq never repeats.
+  clock += PASSIVE_REPLY_WINDOW_MS + 1;
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a1" });
+  const resumed = tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" });
+  assert.ok(resumed);
+  assert.equal(resumed.msgSeq, 2);
+});
+
+test("re-recorded msg_ids inside the reply window regain no passive quota after eviction", () => {
+  let clock = START;
+  const tracker = createGroupReplyTracker(() => clock);
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a1" });
+  const first = tracker.reserveAutoReply({ groupId: GROUP_A });
+  first.commit();
+  for (let i = 0; i < 1100; i += 1) tracker.recordInbound({ groupId: GROUP_B, msgId: `in-b${i}` });
+  for (let i = 0; i < 1100; i += 1) tracker.recordInbound({ groupId: GROUP_C, msgId: `in-c${i}` });
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a1" });
+  // The burned record may still be inside the reply window: quota stays exhausted,
+  // so neither auto nor explicit can over-send the official 5-reply limit.
+  assert.equal(tracker.availableAutoReplies({ groupId: GROUP_A }), 0);
+  assert.equal(tracker.reserveAutoReply({ groupId: GROUP_A }), undefined);
+  assert.equal(tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" }), undefined);
+  // Other groups keep their own tracked state and full quota.
+  assert.equal(tracker.availableAutoReplies({ groupId: GROUP_C }), MAX_PASSIVE_REPLIES);
 });

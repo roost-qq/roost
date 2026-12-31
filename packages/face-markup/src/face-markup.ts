@@ -20,6 +20,16 @@ const SYSTEM_PARTIAL_RE = /【表情[^】]*$/;
 const STICKER_PARTIAL_RE = /\[表情包[^\]]*$/;
 /** Legacy `[face:N]` / `[face]` placeholders; never produced, always removed. */
 const LEGACY_PLACEHOLDER_RE = /\[face(?::[^\]\n]{1,64}?)?\]/g;
+/**
+ * Every span the outbound cleaners may remove around legacy placeholders and
+ * raw `<faceType=...>` markup (closed or truncated). Splitters protect these
+ * ranges so a chunk boundary can never orphan half markup like `[f` or
+ * `ace:1]tail` that survives sanitization as literal residue.
+ */
+const REMOVABLE_RANGE_RES: readonly RegExp[] = [
+  /\[face(?::[^\]\n]{0,64})?\]?/g,
+  /<faceType=[^>]*>?/g,
+];
 
 export interface FaceMarkToken {
   kind: "system" | "sticker";
@@ -88,12 +98,41 @@ export function parseFaceMarks(input: { text: string }): FaceMarkToken[] {
 
 /**
  * Half-open `[start, end)` spans of every canonical mark including truncated
- * tails. Used by reply splitters and truncators so marks are never cut in
- * half.
+ * tails, plus every removable legacy-placeholder / raw-tag span. Used by
+ * reply splitters and truncators so marks are never cut in half.
  */
 export function scanFaceMarkRanges(input: { text: string }): Array<[number, number]> {
   if (typeof input.text !== "string" || input.text.length === 0) return [];
-  return scanMarks({ text: input.text, includePartial: true }).map((token) => [token.start, token.end]);
+  const ranges: Array<[number, number]> = scanMarks({ text: input.text, includePartial: true })
+    .map((token) => [token.start, token.end] as [number, number]);
+  for (const pattern of REMOVABLE_RANGE_RES) {
+    const matcher = new RegExp(pattern.source, "g");
+    let match = matcher.exec(input.text);
+    while (match) {
+      ranges.push([match.index, match.index + match[0].length]);
+      match = matcher.exec(input.text);
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return ranges;
+}
+
+/**
+ * True when a reply chunk consists only of never-sendable markup (and/or
+ * whitespace): legacy `[face:N]` placeholders (closed or truncated) and raw
+ * inbound `<faceType=...>` tags — the same spans reported by
+ * `scanFaceMarkRanges`. Canonical marks are NOT included: adapters decide how
+ * to render them (QQ sends face images). Delivery layers skip such chunks
+ * instead of failing the batch, since adapters would sanitize them to empty
+ * and a rejected empty send would drop every remaining chunk.
+ */
+export function isCleanupOnlyText(text: string): boolean {
+  if (typeof text !== "string" || text.length === 0) return false;
+  let cleaned = text;
+  for (const pattern of REMOVABLE_RANGE_RES) {
+    cleaned = cleaned.replace(new RegExp(pattern.source, "g"), "");
+  }
+  return cleaned.trim().length === 0;
 }
 
 function hasCanonicalMark(input: { text: string }): boolean {

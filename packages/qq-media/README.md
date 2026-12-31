@@ -44,9 +44,9 @@ related: [PKG-QQ-MEDIA-EN, PKG-QQ-FACE, PKG-ADAPTER-QQ-OFFICIAL, R-004]
 - `buildQQPartPayload({ part, fileInfo?, msgId?, msgSeq? })`：文本 → `{content, msg_type:0}`；图片 → `{content:" ", msg_type:7, media:{file_info}}`（`msg_type=7` 时官方要求 `content` 非空占位）。
 - `createQQOutboundSender({ api, tracker?, faceImages?, uploader?, faceImagesEnabled?, markdownSafe?, maxTextLen?, maxParts? })`：
   1. `planFaceOutbound` 规划；`markdownSafe`/关闭图片/未注入服务时走单条剥离纯文本。
-  2. 群自动被动回复按 `tracker.availableAutoReplies` 限制分片数；0 时降级为不带 `msg_id` 的主动文本。
+  2. 群被动回复按 `tracker.availableAutoReplies`（自动）或 `tracker.availableReplies`（显式 `reply`）限制分片数；0 时降级为不带 `msg_id` 的主动文本。
   3. 先解析/上传表情图（失败丢弃并记录脱敏日志），再把被丢弃表情两侧的文本合并；最终分片数不足原计划时不浪费配额。
-  4. 群显式 `reply` 逐片 `reserveExplicitReply`（不消耗自动额度、`msg_seq` 递增）；群自动回复逐片 `reserveAutoReply`（5 次配额、失败归还、成功提交；竞争失败时释放并降级单条纯文本）。
+  4. 群显式 `reply` 逐片 `reserveExplicitReply`（与自动回复共享 5 次/5 分钟额度与窗口，取不到名额的后续分片不带 `msg_id` 主动发送并记录日志）；群自动回复逐片 `reserveAutoReply`（失败归还、成功提交；竞争失败时释放并降级单条纯文本）。
   5. 顺序发送：文本失败即失败并释放剩余名额；图片发送失败只释放该片并继续后续分片；全部失败或无分片时拒绝发送（空消息）。
   6. 返回首个成功分片的消息 id；不丢正文、不重试风暴。
 

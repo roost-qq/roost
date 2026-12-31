@@ -290,8 +290,7 @@ test("toQQPayload strips marks and control characters without emitting 0x14", ()
 
 function createFakeTracker({ available = 5 } = {}) {
   let remaining = available;
-  let autoSeq = 1;
-  let explicitSeq = 1;
+  let nextSeq = 1;
   const state = { commits: 0, releases: 0, autoReserved: 0, explicitReserved: 0, lastAutoMsgId: "in-1" };
   return {
     state,
@@ -301,11 +300,14 @@ function createFakeTracker({ available = 5 } = {}) {
     availableAutoReplies() {
       return remaining;
     },
+    availableReplies() {
+      return remaining;
+    },
     reserveAutoReply() {
       if (remaining <= 0) return undefined;
       remaining -= 1;
       state.autoReserved += 1;
-      const msgSeq = autoSeq++;
+      const msgSeq = nextSeq++;
       let settled = false;
       return {
         msgId: "in-1",
@@ -323,9 +325,14 @@ function createFakeTracker({ available = 5 } = {}) {
         },
       };
     },
+    availableReplies() {
+      return remaining;
+    },
     reserveExplicitReply(input) {
+      if (remaining <= 0) return undefined;
+      remaining -= 1;
       state.explicitReserved += 1;
-      const msgSeq = explicitSeq++;
+      const msgSeq = nextSeq++;
       let settled = false;
       return {
         msgId: input.msgId,
@@ -339,6 +346,7 @@ function createFakeTracker({ available = 5 } = {}) {
           if (settled) return;
           settled = true;
           state.releases += 1;
+          remaining += 1;
         },
       };
     },
@@ -538,9 +546,9 @@ test("sender strips faces without images on markdownSafe channels or when images
   }
 });
 
-test("sender handles explicit group replies with per-part msg_seq and no quota consumption", async () => {
+test("sender treats explicit group replies as shared passive quota consumers", async () => {
   const api = createFakeApi();
-  const tracker = createFakeTracker({ available: 0 });
+  const tracker = createFakeTracker({ available: 5 });
   const { sender } = createSender({ api, tracker });
   await sender.send(
     chatMessage({ channelType: "group", segments: [
@@ -555,6 +563,65 @@ test("sender handles explicit group replies with per-part msg_seq and no quota c
     { content: "hi ", msg_type: 0, msg_id: "explicit-1", msg_seq: 1 },
     { content: " ", msg_type: 7, media: { file_info: "FI-group-a" }, msg_id: "explicit-1", msg_seq: 2 },
   ]);
+  // The same quota serves later automatic replies.
+  await sender.send(chatMessage({ channelType: "group", segments: [{ type: "text", text: "auto" }] }));
+  assert.deepEqual(api.calls.at(-1).payload, { content: "auto", msg_type: 0, msg_id: "in-1", msg_seq: 3 });
+});
+
+test("sender sends explicit parts beyond the granted slots proactively and logs the degradation", async () => {
+  const api = createFakeApi();
+  let granted = 0;
+  const tracker = {
+    availableReplies: () => 2,
+    availableAutoReplies: () => 0,
+    reserveAutoReply: () => undefined,
+    reserveExplicitReply() {
+      if (granted > 0) return undefined;
+      granted += 1;
+      return { msgId: "explicit-1", msgSeq: 1, commit() {}, release() {} };
+    },
+  };
+  const { sender, logs } = createSender({ api, tracker });
+  await sender.send(
+    chatMessage({ channelType: "group", segments: [
+      { type: "reply", messageId: "explicit-1" },
+      { type: "text", text: "body " },
+      { type: "face", kind: "system", name: "幽灵", display: "【表情: 幽灵】" },
+    ] }),
+  );
+  assert.deepEqual(api.calls.map((call) => call.payload), [
+    { content: "body ", msg_type: 0, msg_id: "explicit-1", msg_seq: 1 },
+    { content: " ", msg_type: 7, media: { file_info: "FI-group-a" } },
+  ]);
+  assert.ok(logs.some((line) => line.includes("passive reply quota exhausted")));
+});
+
+test("sender degrades an explicit group reply to a proactive text when no slot is granted", async () => {
+  const api = createFakeApi();
+  const tracker = {
+    availableReplies: () => 0,
+    availableAutoReplies: () => 0,
+    reserveAutoReply: () => undefined,
+    reserveExplicitReply: () => undefined,
+  };
+  const { sender } = createSender({ api, tracker });
+  await sender.send(
+    chatMessage({ channelType: "group", segments: [
+      { type: "reply", messageId: "explicit-1" },
+      { type: "text", text: "hi" },
+    ] }),
+  );
+  assert.deepEqual(api.calls.map((call) => call.payload), [{ content: "hi", msg_type: 0 }]);
+  // Private explicit replies keep the legacy msg_id passthrough (no seq, no quota).
+  const privateApi = createFakeApi();
+  const { sender: privateSender } = createSender({ api: privateApi, tracker });
+  await privateSender.send(
+    chatMessage({ channelType: "private", segments: [
+      { type: "reply", messageId: "explicit-2" },
+      { type: "text", text: "dm" },
+    ] }),
+  );
+  assert.deepEqual(privateApi.calls.map((call) => call.payload), [{ content: "dm", msg_type: 0, msg_id: "explicit-2" }]);
 });
 
 test("sender fails the whole send when a text part fails and releases remaining reservations", async () => {

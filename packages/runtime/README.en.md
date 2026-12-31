@@ -39,7 +39,7 @@ related: [PKG-RUNTIME, PKG-UI-CLI-EN, PKG-ADAPTER-LOCAL-EN]
 | `ROOST_ADMINS` | optional | empty | same as `ROOST_OWNERS` |
 | `ROOST_GROUP_DEFAULT_ENABLED` | optional | `true` | `true`/`false`/`1`/`0` |
 | `ROOST_CHAT_BOT_ID` | optional | `local-bot` | non-empty, no whitespace/control chars; local adapter `id` equals default inbound `botId` |
-| `ROOST_SYSTEM_PROMPT` | optional | agent-command default | string (empty string omits system message) |
+| `ROOST_SYSTEM_PROMPT` | optional | agent-command default | string (an empty/blank string only omits the default persona system message; the `[context]` source line is injected as its own system message by agent `sourceContext` (on by default) and is disabled via agent config `sourceContext.enabled=false`) |
 | `ROOST_READY_TIMEOUT_MS` | optional | `15000` | positive integer milliseconds bounding startup/readiness wait |
 
 `summary` (`RuntimeConfigSummary`) fields: `mode`, `model`, `baseUrl` (only `scheme://host[:port]`, userinfo/path/query/hash stripped), `dataDir`, `owners` (count), `admins` (count), `adapters`, `groupDefaultEnabled`, `chatBotId`, `qqFaceImages` (`auto`/`off`), `qqFaceImageDir` (`null` when unset), `modules` (assembled module names). The summary never contains `apiKey`, `clientSecret` or `Authorization` headers.

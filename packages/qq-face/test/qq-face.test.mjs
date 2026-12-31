@@ -77,6 +77,37 @@ test("stickerFaceNameFromExt decodes sticker names and strips brackets", () => {
   assert.equal(stickerFaceNameFromExt({ ext: "eyJ0ZXh0IjoiYVxuYiJ9" }), undefined); // control char rejected
 });
 
+test("stickerFaceNameFromExt rejects markup-reserved separators and invisible characters", () => {
+  const extOf = (name) => Buffer.from(JSON.stringify({ text: name }), "utf8").toString("base64");
+  // A `]` inside the name would break out of the `[表情包: ...]` mark and leave residue.
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a]恶意") }), undefined);
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a[恶意") }), undefined);
+  // A nested canonical system mark must never survive inside a sticker name.
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("【表情: 微笑】") }), undefined);
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("前【恶】后") }), undefined);
+  // Unicode line/paragraph separators, bidi controls and zero-width/invisible chars.
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a\u2028b") }), undefined);
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a\u2029b") }), undefined);
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a\u202Eb") }), undefined);
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a\u200Eb") }), undefined);
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a\u200Bb") }), undefined);
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a\uFEFFb") }), undefined);
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("a\u0000b") }), undefined);
+  // Valid CJK names (without brackets) still decode fine.
+  assert.equal(stickerFaceNameFromExt({ ext: extOf("猛男憨笑") }), "猛男憨笑");
+});
+
+test("normalizeFaceTag degrades malicious sticker ext names to the bare [表情包] mark", () => {
+  const extOf = (name) => Buffer.from(JSON.stringify({ text: name }), "utf8").toString("base64");
+  for (const evil of ["a]恶意", "【表情: 微笑】", "a\u202Eb", "x".repeat(13)]) {
+    const segment = normalizeFaceTag({ faceType: 4, faceId: "0", ext: extOf(evil) });
+    assert.equal(segment.kind, "sticker");
+    assert.equal(segment.name, undefined);
+    assert.equal(segment.display, "[表情包]");
+    assert.equal(segment.display.includes(evil), false);
+  }
+});
+
 test("normalizeFaceTag resolves system faces with ext as the authoritative name", () => {
   const segment = normalizeFaceTag({ faceType: 1, faceId: "187", ext: GHOST_EXT });
   assert.equal(segment.kind, "system");

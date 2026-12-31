@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createTextFaceCodec,
+  isCleanupOnlyText,
   parseFaceMarks,
   renderFaceSegmentText,
   renderStickerFaceMark,
@@ -66,6 +67,33 @@ test("scanFaceMarkRanges covers full marks and truncated tails for splitters", (
   assert.deepEqual(scanFaceMarkRanges({ text: "ab【表情: 微笑】cd" }), [[2, 10]]);
   assert.deepEqual(scanFaceMarkRanges({ text: "ab【表情: 微" }), [[2, 8]]);
   assert.deepEqual(scanFaceMarkRanges({ text: "no marks" }), []);
+});
+
+test("isCleanupOnlyText detects chunks that sanitize to empty in every adapter", () => {
+  assert.equal(isCleanupOnlyText("[face:1]"), true);
+  assert.equal(isCleanupOnlyText("[face]"), true);
+  assert.equal(isCleanupOnlyText("[face:187"), true); // truncated legacy placeholder
+  assert.equal(isCleanupOnlyText('<faceType=1,faceId="187">'), true);
+  assert.equal(isCleanupOnlyText("<faceType=1"), true);
+  assert.equal(isCleanupOnlyText(" [face:1]\n "), true);
+  assert.equal(isCleanupOnlyText("[face:1]tail"), false);
+  assert.equal(isCleanupOnlyText("正文"), false);
+  assert.equal(isCleanupOnlyText("【表情: 幽灵】"), false); // canonical marks are adapter-owned
+  assert.equal(isCleanupOnlyText(""), false);
+});
+
+test("scanFaceMarkRanges covers legacy placeholders and raw faceType tags (closed and truncated)", () => {
+  assert.deepEqual(scanFaceMarkRanges({ text: "ab[face:1]cd" }), [[2, 10]]);
+  assert.deepEqual(scanFaceMarkRanges({ text: "ab[face:187" }), [[2, 11]]);
+  assert.deepEqual(scanFaceMarkRanges({ text: "ab[face]cd" }), [[2, 8]]);
+  assert.deepEqual(scanFaceMarkRanges({ text: "ab<faceType=1,faceId=\"187\">cd" }), [[2, 27]]);
+  assert.deepEqual(scanFaceMarkRanges({ text: "ab<faceType=1" }), [[2, 13]]);
+  // Canonical marks and removable markup ranges are reported together, sorted.
+  assert.deepEqual(scanFaceMarkRanges({ text: "[face:1]【表情: 幽灵】<faceType=4>" }), [
+    [0, 8],
+    [8, 16],
+    [16, 28],
+  ]);
 });
 
 test("render helpers produce the canonical model-visible syntax", () => {

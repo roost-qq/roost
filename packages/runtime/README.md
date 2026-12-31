@@ -39,7 +39,7 @@ related: [PKG-RUNTIME-EN, PKG-UI-CLI, PKG-ADAPTER-LOCAL]
 | `ROOST_ADMINS` | 可选 | 空 | 同 `ROOST_OWNERS` |
 | `ROOST_GROUP_DEFAULT_ENABLED` | 可选 | `true` | `true`/`false`/`1`/`0` |
 | `ROOST_CHAT_BOT_ID` | 可选 | `local-bot` | 非空且无空白/控制字符；本地适配器 `id` 与入站默认 `botId` 一致 |
-| `ROOST_SYSTEM_PROMPT` | 可选 | agent-command 默认提示词 | 字符串（允许空串表示不发 system 消息） |
+| `ROOST_SYSTEM_PROMPT` | 可选 | agent-command 默认提示词 | 字符串（空/空白串表示不注入默认人格 system 消息；来源上下文 `[context]` 消息由 agent `sourceContext`（默认开启）作为独立 system 消息注入，需关闭时在 agent 配置设 `sourceContext.enabled=false`） |
 | `ROOST_READY_TIMEOUT_MS` | 可选 | `15000` | 正整数毫秒，约束启动/就绪等待 |
 
 `summary`（`RuntimeConfigSummary`）字段：`mode`、`model`、`baseUrl`（仅 `协议://主机[:端口]`，剥掉 userinfo/path/query/hash）、`dataDir`、`owners`（数量）、`admins`（数量）、`adapters`、`groupDefaultEnabled`、`chatBotId`、`qqFaceImages`（`auto`/`off`）、`qqFaceImageDir`（未设置时 `null`）、`modules`（装配的模块名列表）。摘要绝不包含 `apiKey`、`clientSecret` 或 `Authorization` 头。

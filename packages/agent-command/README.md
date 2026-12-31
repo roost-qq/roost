@@ -26,7 +26,7 @@ related: [PKG-AGENT-COMMAND-EN, PKG-SESSION-BUILTIN, PKG-ADAPTER-QQ-OFFICIAL]
 | `sessionService` | `string` | `"session@1"` | 会话历史服务名（自定义名称同样生效） |
 | `adapterService` | `string` | 未设置 | 适配器服务名覆盖，可含 `{platform}`/`{botId}` 占位符；缺省按账户级 `adapter.<platform>.<botId>@1` → 通用 `adapter.<platform>@1` 回退 |
 | `capabilitiesService` | `string` | 未设置 | 能力服务名覆盖，可含 `{platform}`/`{botId}` 占位符；缺省按 `adapter.<platform>.<botId>.capabilities@1` → `adapter.<platform>.capabilities@1` 回退 |
-| `systemPrompt` | `string` | `"你是 Roost 机器人，回答简洁、准确、有帮助。要表达系统表情时，可在正文中使用【表情: 名称】（如【表情: 微笑】），仅使用对方消息中出现过的表情名。"` | 系统提示，空串则不发送 system 消息 |
+| `systemPrompt` | `string` | `"你是 Roost 机器人，回答简洁、准确、有帮助。要表达系统表情时，可在正文中使用【表情: 名称】（如【表情: 微笑】），仅使用对方消息中出现过的表情名。"` | 系统提示（默认人格提示词），空串/空白表示不注入这条 system 消息；来源上下文 `sourceContext` 默认开启，仍会作为**独立** system 消息注入，需一并关闭时设 `sourceContext.enabled=false` |
 | `maxMessages` | `number` | `40` | 历史消息条数预算（传给 `session.history`） |
 | `maxChars` | `number` | `8000` | 历史字符预算（按 `content.length`） |
 | `model` | `string` | 未设置 | 传给 `ChatRequest.model`，缺省由提供方决定 |
@@ -85,7 +85,7 @@ message.received
   -> session.history(maxMessages, maxChars)
   -> 以当前用户消息构造 prompt（buildChatMessages(systemPrompt + 非 system 历史 + 当前 user 恰一次)）
   -> ai.chat（或 stream=true 时 chatStream 内部收集）
-  -> 格式降级 -> 截断 -> 分片 -> 节流发送（全部送达成功后才提交历史）
+  -> 格式降级 -> 截断 -> 分片（跳过仅含可清除标记的分片）-> 节流发送（全部送达成功后才提交历史）
   -> session.append([user, assistant]) 一次性追加
 ```
 
@@ -112,7 +112,7 @@ message.received
 - GFM 表格：删除分隔行，逐行去除首尾管道并按未转义 `|` 分列，单元格以 ` | ` 连接。
 - HTML 注释与标签清理；纯文本输入保持不变（幂等基准）。
 
-`splitReply(text, maxLen)` 为纯函数：`text.length <= maxLen` 返回单段；空文本返回空数组。切分优先级为段落空行 → 换行 → 句末标点（`。！？.!?;；`，可含闭合引号/括号）→ 空格/制表符 → 超长硬切。切点不落在代理对中间、不拆开 CRLF；围栏代码块区间内的切点被跳过，整段围栏可放入时不会从围栏中间切开，围栏本身超过上限时按上限硬切。所有分片按顺序拼接严格等于原文。`truncateReply` 在超过 `maxReplyChars` 时把截断标记计入上限内，保证结果长度不超过上限；截断按 Unicode 边界裁剪，无法容纳完整字符的极短上限返回空串，绝不残留孤立代理项。`@roost/agent-core` 的 `replaceLoneSurrogates`/`truncateCodePoints` 供错误摘要与日志字段使用。
+`splitReply(text, maxLen)` 为纯函数：`text.length <= maxLen` 返回单段；空文本返回空数组。切分优先级为段落空行 → 换行 → 句末标点（`。！？.!?;；`，可含闭合引号/括号）→ 空格/制表符 → 超长硬切。切点不落在代理对中间、不拆开 CRLF、不切开规范表情标记、遗留 `[face:N]` 占位与原始 `<faceType=...>` 标记的可清洗区间；围栏代码块区间内的切点被跳过，整段围栏可放入时不会从围栏中间切开，围栏本身超过上限时按上限硬切。所有分片按顺序拼接严格等于原文。`truncateReply` 在超过 `maxReplyChars` 时把截断标记计入上限内，保证结果长度不超过上限；截断按 Unicode 边界裁剪，无法容纳完整字符的极短上限返回空串，绝不残留孤立代理项。`@roost/agent-core` 的 `replaceLoneSurrogates`/`truncateCodePoints` 供错误摘要与日志字段使用。
 
 ## 指令与权限矩阵
 
@@ -178,4 +178,5 @@ ctx.plugin(agentCommandModule, {
 - 默认模板：`[context] platform={platform} session={channelType}:{channelId} sender={senderId} bot={botId} modality={modality}`
 - 支持的 token：`{platform}`、`{channelType}`、`{channelId}`、`{senderId}`、`{senderRole}`、`{botId}`、`{messageId}`、`{modality}`、`{inputKind}`；未知 token 原样保留，缺失字段渲染为空。`{modality}`/`{inputKind}` 为输入/输出扩展面预留（输入/输出扩展面预留契约）：缺省与非法值安全降级为 `text`，未来音频/图像/文件/传感器/事件输入经 adapter 归一后无需改动核心类型。
 - 配置：`sourceContext.enabled`（默认 `true`，设为 `false` 完全关闭）、`sourceContext.template`（单行模板覆盖，含换行将被拒绝）。
-- 安全：所有字段来自不可信的平台数据，注入前做控制字符（含换行）剥离、trim 与 64 字符上限截断，来源块不可被逃逸或撑爆。
+- 安全：所有字段来自不可信的平台数据，注入前剥离 C0/C1 控制字符、Unicode 行/段分隔符（U+2028/U+2029）、双向文本控制符、零宽/不可见格式字符与孤立代理项，trim 后按 Unicode 码点截断至 ≤64；来源块不可被逃逸、换行或撑爆。
+- 与 systemPrompt 的边界：`systemPrompt` 是默认人格提示词，`sourceContext` 是当前消息来源行；空/空白 `systemPrompt` 只省略人格 system 消息，来源上下文仍按 `sourceContext.enabled` 独立注入（默认 `true`），二者可分别关闭。

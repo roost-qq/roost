@@ -53,11 +53,11 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需开启「机器人主动在群聊内发言」开关。适配器在每个连接闭包内按 `(群, 入站 msg_id)` 管理状态（私聊不记录），群消息出站按以下规则补齐：
 
 - 入站 `msg_id` 去重：重复投递的同一 `msg_id` 不会重置计数或时间窗口；新的不同 `msg_id` 建立独立状态并成为该群最新自动回复目标。去重集合与状态表均有界清理。
-- 自动被动回复窗口为入站后 5 分钟（300000 ms，含边界），每条入站消息最多 5 次自动回复；窗口过期或额度耗尽后发送不再带 `msg_id`/`msg_seq`（降级为普通群消息）。
+- 被动回复窗口为入站后 5 分钟（300000 ms，按消息接收时间，含边界），每条入站消息最多 5 次被动回复；**自动回复与显式 `reply` 共享同一额度与窗口**（对齐官方发送接口的 5 条/5 分钟限制），窗口过期或额度耗尽后发送不再带 `msg_id`/`msg_seq`（降级为不带被动标识的主动群消息）。
 - 发送前**同步原子预占**名额：同一 tick 并发发送最多 5 个获得被动回复资格，超出者按既有语义降级为不带 `msg_id` 的主动消息；发送失败归还名额（不消耗额度），发送成功才提交计数。
 - `msg_seq` 从 1 开始按 `(群, msg_id)` 每次发送尝试递增，失败尝试也递增；`QQMessagePayload`/`QQOutboundPayload` 与 `openapi.ts` 透传该字段。
-- 显式 `reply` 段指定的 `msg_id` 优先且不消耗自动回复额度，同样附带该 `msg_id` 对应的递增 `msg_seq`；显式目标不在跟踪状态时按既有行为透传并从 `msg_seq=1` 开始记录（状态有界）。
-- 私聊行为不变（不补 `msg_id`/`msg_seq`）；适配器 `close()` 清理跟踪器状态。跟踪器公开方法 `recordInbound({ groupId, msgId })`、`reserveAutoReply({ groupId })`、`reserveExplicitReply({ groupId, msgId })`、`clear()` 均使用结构化对象参数。
+- 显式 `reply` 段指定的 `msg_id` 优先，但与自动回复一样消耗共享额度并受同一窗口约束；显式目标未被跟踪、窗口过期或额度耗尽时**安全失败**：该次发送不带 `msg_id`/`msg_seq`（降级为主动消息并记录日志），从不静默重建状态或重置 `msg_seq`。缓存淘汰时烧录序号水位，重新录入的 `msg_id` 恢复水位并在窗口可疑期内不恢复额度，`msg_id+msg_seq` 不会重复。
+- 私聊行为不变（不补 `msg_id`/`msg_seq`）；适配器 `close()` 清理跟踪器状态。跟踪器公开方法 `recordInbound({ groupId, msgId })`、`reserveAutoReply({ groupId })`、`reserveExplicitReply({ groupId, msgId })`（返回 `undefined` 表示无法被动回复）、`availableReplies({ groupId, msgId })`、`clear()` 均使用结构化对象参数。
 
 ## 表情语义（R-004）
 

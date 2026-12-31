@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@roost/agent-core": "workspace:*",
+    "@roost/face-markup": "workspace:*",
     "@roost/kernel": "workspace:*",
     "@roost/sdk": "workspace:*"
   },
