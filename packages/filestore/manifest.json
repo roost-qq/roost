@@ -1,0 +1,14 @@
+{
+  "name": "filestore",
+  "version": "0.1.0",
+  "kind": "storage",
+  "description": "Content-addressed file store with metadata index, usage-pinned retention and quarantine implementing files.store@1",
+  "license": "MPL-2.0",
+  "api": 1,
+  "engines": { "kernel": "^0.1.0" },
+  "platforms": ["node"],
+  "permissions": ["storage", "fs:data"],
+  "isolation": "in-process",
+  "provides": ["files.store@1"],
+  "maintainers": ["tdcq9594"]
+}

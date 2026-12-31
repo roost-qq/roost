@@ -78,23 +78,69 @@
       "hash": "e65b7e250dec7d6a14d9aaada578c3917a87938e00558776767a80d44e44ba98"
     },
     {
+      "id": "ADR-0006",
+      "title": "ADR-0006 文件管理底座（files.store@1）与内容寻址存储契约",
+      "lang": "zh-CN",
+      "type": "adr",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "adr",
+        "filestore",
+        "storage",
+        "cas",
+        "security"
+      ],
+      "summary": "定义 files.store@1 文件管理底座的内容寻址 blob 布局、SQLite 三表索引、引用与 kind 保留策略、权限隔离、后端抽象与十项演进预留边界。",
+      "related": [
+        "ADR-0006-EN",
+        "CONV-BOUNDARIES",
+        "ROOST-PLAN-001"
+      ],
+      "path": "docs/adr/0006-filestore.md",
+      "hash": "bb0aaa5ea8e0708dc178a27dcad4ecc454cfada23dab39ddcc7f53a895d6ad98"
+    },
+    {
+      "id": "ADR-0006-EN",
+      "title": "ADR-0006 File storage foundation (files.store@1) and content-addressed storage contract",
+      "lang": "en",
+      "type": "adr",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "adr",
+        "filestore",
+        "storage",
+        "cas",
+        "security"
+      ],
+      "summary": "Defines the files.store@1 content-addressed blob layout, SQLite three-table index, reference and kind retention model, permission isolation, backend abstraction and ten evolution-headroom boundaries.",
+      "related": [
+        "ADR-0006",
+        "CONV-BOUNDARIES-EN"
+      ],
+      "path": "docs/adr/0006-filestore.en.md",
+      "hash": "3a6aa2b239919f3b68c40c94b05d63d13922eba0c8f25d34be61231f828ee54e"
+    },
+    {
       "id": "CONV-BOUNDARIES",
       "title": "边界与安全默认约定",
       "lang": "zh-CN",
       "type": "convention",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2027-01-01",
       "tags": [
         "conventions",
         "security",
         "boundaries"
       ],
-      "summary": "身份、键编码、未支持配置拒绝、安全控制失败、安装回滚、脱敏与取消的强制边界规范及负向测试清单（来源 PM-0002 / R-006–R-009）。",
+      "summary": "身份、键编码、未支持配置拒绝、安全控制失败、安装回滚、脱敏取消及文件存储（R-010）的强制边界规范与负向测试清单（来源 PM-0002 与安全设计审计）。",
       "related": [
-        "CONV-BOUNDARIES-EN"
+        "CONV-BOUNDARIES-EN",
+        "ADR-0006"
       ],
       "path": "docs/conventions/boundaries.md",
-      "hash": "2babe2d1c8cc9eb37c855f2de74be01dd55035c69a68a7567ca23347a1ee7c39"
+      "hash": "8a08678562ba374a5dfe2a4dfa051af01c975e8ccd37d9f4e8b5ccb7499f7076"
     },
     {
       "id": "CONV-BOUNDARIES-EN",
@@ -102,18 +148,19 @@
       "lang": "en",
       "type": "convention",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2027-01-01",
       "tags": [
         "conventions",
         "security",
         "boundaries"
       ],
-      "summary": "Mandatory boundary conventions for identity, key encoding, rejecting unsupported config, fail-closed security controls, install rollback, redaction and cancellation, plus a negative-test checklist (PM-0002 / R-006–R-009).",
+      "summary": "Mandatory boundary conventions for identity, key encoding, rejecting unsupported config, fail-closed security controls, install rollback, redaction/cancellation and file storage (R-010), plus a negative-test checklist.",
       "related": [
-        "CONV-BOUNDARIES"
+        "CONV-BOUNDARIES",
+        "ADR-0006-EN"
       ],
       "path": "docs/conventions/boundaries.en.md",
-      "hash": "27d52f46d760c1596721d0b1e9e45d82e87a3633e75a871b3e0e275a5e9b0f37"
+      "hash": "9485ce0e6b5378439474a47cf5b256f8b16c521654d858a299c3a6c1072f813b"
     },
     {
       "id": "CONV-NAMING",
@@ -377,7 +424,7 @@
         "ROOST-PLAN-001-EN"
       ],
       "path": "docs/plan/product-plan-v1.6.md",
-      "hash": "eb45b39512cc9097d4b0667afb97af084178c60438e87623fcb9c1ac6be9efc1"
+      "hash": "8470110c07d1fd607bfa041251748513a56b89303aa793c7d5627d8a2bf4aa1f"
     },
     {
       "id": "ROOST-PLAN-001-EN",
@@ -397,7 +444,7 @@
         "ROOST-PLAN-001"
       ],
       "path": "docs/plan/product-plan-v1.6.en.md",
-      "hash": "8d70d9eba9b8849097f3a66d1d3769017a247a6435dab130efc4f7783d3af155"
+      "hash": "a1a9f2204f7d94609e85072710955920498cfed89c78002100a25812e85b72ee"
     }
   ]
 }
