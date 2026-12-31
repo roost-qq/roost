@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-AGENT-001
+module: agent-command
+title: 私聊直通触发模型回复
+given:
+  platform: qq-official
+  sessionType: private
+  appId: test-app
+  modules:
+    - module: agent-command
+      config:
+        llm:
+          script:
+            - content: "你好，我是测试助手。"
+              finishReason: "stop"
+              model: "scripted-normal"
+        agent:
+          systemPrompt: "你是简洁的测试助手。"
+when:
+  - event: message
+    type: c2c
+    id: m1
+    content: "你好"
+    sender: u1
+    channel: dm-c1
+expect:
+  replies:
+    - segments:
+        - type: text
+          text: "你好，我是测试助手。"
+      channel:
+        id: dm-c1
+        type: private

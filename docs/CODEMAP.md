@@ -17,6 +17,7 @@
 | `packages/kernel` | `@roost/kernel` | Roost headless kernel: reversible effects, service injection, fiber lifecycle | `./dist/index.js` |
 | `packages/pack` | `@roost/pack` | Roost feature pack manifest validation and module reference checks | `./dist/index.js` |
 | `packages/runtime` | `@roost/runtime` | Roost shared runtime assembly and configuration layer (@roost/runtime) | `./dist/index.js` |
+| `packages/scenario-core` | `@roost/scenario-core` | Roost zero-dependency scenario YAML parser and expectation validator | `./dist/index.js` |
 | `packages/sdk` | `@roost/sdk` | Roost public contracts: module manifest, message model, service contracts | `./dist/index.js` |
 | `packages/session-builtin` | `@roost/session-builtin` | Roost built-in SQLite session store implementing session@1 (session-builtin) | `./dist/index.js` |
 | `packages/storage-sqlite` | `@roost/storage-sqlite` | Roost SQLite-backed key/value storage module implementing storage.kv@1 (storage-sqlite) | `./dist/index.js` |

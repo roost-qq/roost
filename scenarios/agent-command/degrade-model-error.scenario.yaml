@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-AGENT-004
+module: agent-command
+title: 模型抛错返回默认错误回复并恢复后续对话
+given:
+  platform: qq-official
+  sessionType: private
+  appId: test-app
+  modules:
+    - module: agent-command
+      config:
+        llm:
+          script:
+            - error: "simulated upstream timeout"
+            - content: "恢复后的正常回答"
+              model: "scripted-recovered"
+when:
+  - event: message
+    type: c2c
+    id: m1
+    content: "触发模型失败"
+    sender: u1
+    channel: dm-fault
+  - event: message
+    type: c2c
+    id: m2
+    content: "再次提问"
+    sender: u1
+    channel: dm-fault
+expect:
+  replies:
+    - segments:
+        - type: text
+          text: "抱歉，模型调用失败，请稍后再试。"
+      channel:
+        id: dm-fault
+        type: private
+    - segments:
+        - type: text
+          text: "恢复后的正常回答"
+      channel:
+        id: dm-fault
+        type: private

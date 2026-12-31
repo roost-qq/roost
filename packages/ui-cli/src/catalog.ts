@@ -33,6 +33,11 @@ export const SCENARIO_IDS = [
   "SC-ADAPTER-QQ-006",
   "SC-ADAPTER-QQ-007",
   "SC-ADAPTER-QQ-008",
+  "SC-AGENT-001",
+  "SC-AGENT-002",
+  "SC-AGENT-003",
+  "SC-AGENT-004",
+  "SC-AGENT-005",
 ];
 
 export const CLI_COMMANDS: readonly CliCommandSpec[] = [

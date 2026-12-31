@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * @roost/test-kit — in-memory test doubles, scenario parser and runner.
+ * @roost/test-kit — in-memory test doubles, scenario parser re-exports and runner.
  */
 export { createVirtualClock, type VirtualClock } from "./clock.js";
 export {
@@ -65,12 +65,26 @@ export {
   type ScenarioGiven,
   type ScenarioMessageEvent,
   type ScenarioModuleEntry,
-} from "./scenario.js";
+} from "@roost/scenario-core";
+export {
+  createMemorySessionService,
+  type MemorySessionOptions,
+} from "./memory-session.js";
+export {
+  createScriptedAiChat,
+  type ScriptedAiCall,
+  type ScriptedAiChatService,
+  type ScriptedAiOptions,
+  type ScriptedAiScript,
+  type ScriptedAiScriptEntry,
+} from "./scripted-ai.js";
 export {
   diffReplies,
+  parseModuleEntries,
   runScenario,
   type RunScenarioOptions,
   type ScenarioDiffEntry,
   type ScenarioModuleFactory,
+  type ScenarioModuleSpec,
   type ScenarioResult,
 } from "./runner.js";

@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MPL-2.0
+id: SC-AGENT-003
+module: agent-command
+title: 非所有者群开关拒绝、黑名单静默与显式所有者放行
+given:
+  platform: qq-official
+  sessionType: mixed
+  appId: test-app
+  modules:
+    - module: agent-command
+      config:
+        agent:
+          access:
+            owners:
+              - "qq-official:owner1"
+            blacklist:
+              users:
+                - "qq-official:bad1"
+when:
+  - event: message
+    type: groupAt
+    id: m1
+    content: "/off"
+    sender: intruder
+    groupId: g-perm
+  - event: message
+    type: c2c
+    id: m2
+    content: "黑名单私聊试探"
+    sender: bad1
+    channel: dm-bad
+  - event: message
+    type: groupAt
+    id: m3
+    content: "/off"
+    sender: owner1
+    groupId: g-perm
+expect:
+  replies:
+    - segments:
+        - type: reply
+          messageId: m1
+        - type: text
+          text: "无权限：仅所有者或管理员可切换群开关。"
+      channel:
+        id: g-perm
+        type: group
+    - segments:
+        - type: reply
+          messageId: m3
+        - type: text
+          text: "本群对话已关闭。"
+      channel:
+        id: g-perm
+        type: group

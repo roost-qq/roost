@@ -39,7 +39,7 @@ test("uiCliModule loads and unloads without side effects and package exposes exp
   assert.equal(typeof uiCli.renderCommandsJson, "function");
   assert.equal(typeof uiCli.renderHelpLines, "function");
   assert.ok(Array.isArray(uiCli.CLI_COMMANDS));
-  assert.ok(uiCli.SCENARIO_IDS.length === 8);
+  assert.ok(uiCli.SCENARIO_IDS.length === 13);
   assert.equal(uiCli.default, undefined);
 });
 

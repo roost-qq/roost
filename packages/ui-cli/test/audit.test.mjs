@@ -183,8 +183,8 @@ test("roost audit --tests --json passes on the repository", () => {
     ["commands-catalog", "scenarios", "scenario-classes", "scenario-count"],
   );
   assert.ok(out.checks.every((check) => check.ok));
-  assert.equal(out.summary.scenarios, 8);
-  assert.equal(out.summary.modules, 1);
+  assert.equal(out.summary.scenarios, 13);
+  assert.equal(out.summary.modules, 2);
   assert.equal(out.summary.commands, CLI_COMMANDS.length);
   assert.equal(out.summary.violations, 0);
 });

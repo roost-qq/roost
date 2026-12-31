@@ -331,8 +331,11 @@ function joinBlockLines(input: { lines: string[]; chomp: string }): string {
   return text.length > 0 ? `${text}\n` : "";
 }
 
+const MAX_YAML_DEPTH = 64;
+
 class YamlParser {
   private index = 0;
+  private depth = 0;
   private readonly lines: string[];
   private readonly source: string | undefined;
 
@@ -400,7 +403,34 @@ class YamlParser {
     return this.parseMapping({ indent: input.indent });
   }
 
+  private currentLine(fallback: number): number {
+    const line = this.peek();
+    if (line) return line.number;
+    return fallback;
+  }
+
+  private enterContainer(line: number): void {
+    if (this.depth >= MAX_YAML_DEPTH) {
+      throw this.error({ reason: `maximum nesting depth exceeded (${MAX_YAML_DEPTH})`, line });
+    }
+    this.depth += 1;
+  }
+
+  private leaveContainer(): void {
+    this.depth -= 1;
+  }
+
   private parseMapping(input: MappingInput): Record<string, unknown> {
+    const startLine = input.initial ? input.initial.number : this.currentLine(1);
+    this.enterContainer(startLine);
+    try {
+      return this.parseMappingBody(input);
+    } finally {
+      this.leaveContainer();
+    }
+  }
+
+  private parseMappingBody(input: MappingInput): Record<string, unknown> {
     const result: Record<string, unknown> = {};
     if (input.initial) {
       this.parseMappingEntry({
@@ -436,6 +466,9 @@ class YamlParser {
     const colon = findMappingColon({ text: input.content });
     if (colon === -1) throw this.error({ reason: "expected key: value", line: input.line });
     const key = parseKey({ text: input.content.slice(0, colon), line: input.line, source: this.source });
+    if (key === "__proto__") {
+      throw this.error({ reason: 'forbidden mapping key "__proto__"', line: input.line });
+    }
     const rest = input.content.slice(colon + 1).trim();
     input.target[key] = this.parseValueAfterKey({ rest, indent: input.indent, line: input.line });
   }
@@ -459,15 +492,24 @@ class YamlParser {
   }
 
   private parseSequence(input: { indent: number }): unknown[] {
+    this.enterContainer(this.currentLine(input.indent + 1));
+    try {
+      return this.parseSequenceItems(input.indent);
+    } finally {
+      this.leaveContainer();
+    }
+  }
+
+  private parseSequenceItems(indent: number): unknown[] {
     const items: unknown[] = [];
     for (;;) {
       const line = this.peek();
       if (!line) break;
-      if (line.indent < input.indent) break;
-      if (line.indent > input.indent) throw this.error({ reason: "unexpected indentation", line: line.number });
+      if (line.indent < indent) break;
+      if (line.indent > indent) throw this.error({ reason: "unexpected indentation", line: line.number });
       if (!isListItem({ text: line.content })) break;
       this.consume();
-      items.push(this.parseSequenceItem({ line, indent: input.indent }));
+      items.push(this.parseSequenceItem({ line, indent }));
     }
     return items;
   }

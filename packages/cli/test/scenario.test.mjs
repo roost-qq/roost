@@ -86,8 +86,8 @@ test("roost test:scenario --json runs the example scenario and exits 0", () => {
   assert.equal(res.status, 0);
   const out = JSON.parse(res.stdout);
   assert.equal(out.ok, true);
-  assert.equal(out.total, 8);
-  assert.equal(out.passed, 8);
+  assert.equal(out.total, 13);
+  assert.equal(out.passed, 13);
   const example = out.scenarios.find((entry) => entry.id === "SC-ADAPTER-QQ-001");
   assert.ok(example);
   assert.equal(example.ok, true);
@@ -144,9 +144,12 @@ test("runScenarioCli writes JSON report and passes the example scenario", async 
     assert.equal(code, 0);
     const out = JSON.parse(io.out.join(""));
     assert.equal(out.ok, true);
-    assert.equal(out.total, 8);
-    assert.equal(out.passed, 8);
+    assert.equal(out.total, 13);
+    assert.equal(out.passed, 13);
     assert.ok(out.scenarios.some((entry) => entry.id === "SC-ADAPTER-QQ-001"));
+    for (const id of ["SC-AGENT-001", "SC-AGENT-002", "SC-AGENT-003", "SC-AGENT-004", "SC-AGENT-005"]) {
+      assert.ok(out.scenarios.some((entry) => entry.id === id && entry.ok), `scenario ${id} should run and pass`);
+    }
   } finally {
     io.restore();
   }
