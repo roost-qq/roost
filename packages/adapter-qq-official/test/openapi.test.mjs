@@ -76,3 +76,35 @@ test("openapi treats 204 responses as an empty object", async () => {
   const result = await api.request("DELETE", "/v2/example");
   assert.deepEqual(result, {});
 });
+
+test("openapi forwards msg_seq in group payloads", async () => {
+  const { calls, fetchImpl } = recordingFetch(() => jsonResponse({ id: "msg-seq" }));
+  const api = new QQOpenApi({ token: () => "t", fetchImpl });
+  await api.sendGroupMessage("G1", { content: "hello", msg_type: 0, msg_id: "in-1", msg_seq: 2 });
+  assert.deepEqual(calls[0].body, { content: "hello", msg_type: 0, msg_id: "in-1", msg_seq: 2 });
+});
+
+test("openapi error summaries truncate on Unicode boundaries without lone surrogates", async () => {
+  const longBody = `bad ${"😀".repeat(200)} tail`;
+  const fetchImpl = async () => new Response(longBody, { status: 400 });
+  const api = new QQOpenApi({ token: () => "t", fetchImpl });
+  await assert.rejects(
+    () => api.sendGroupMessage("G1", { content: "x", msg_type: 0 }),
+    (error) => {
+      assert.match(error.message, /HTTP 400/);
+      assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(error.message), false);
+      assert.equal(error.message.includes("tail"), false);
+      return true;
+    },
+  );
+  const loneFetch = async () => new Response("boom \uD800 body", { status: 500 });
+  const loneApi = new QQOpenApi({ token: () => "t", fetchImpl: loneFetch });
+  await assert.rejects(
+    () => loneApi.sendGroupMessage("G1", { content: "x", msg_type: 0 }),
+    (error) => {
+      assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(error.message), false);
+      assert.ok(error.message.includes("\uFFFD"));
+      return true;
+    },
+  );
+});

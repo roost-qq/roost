@@ -18,6 +18,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@roost/agent-core": "workspace:*",
     "@roost/kernel": "workspace:*",
     "@roost/sdk": "workspace:*"
   },

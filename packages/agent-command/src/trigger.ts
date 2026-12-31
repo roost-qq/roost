@@ -8,6 +8,7 @@
  * Each trigger strips its prefix/keyword at most once and keeps the body.
  */
 import type { Message } from "@roost/sdk";
+import { extractSegmentsText } from "@roost/agent-core";
 import type { ResolvedTriggerConfig, TriggerConfig } from "./config.js";
 export const KNOWN_COMMANDS = ["reset", "new", "status", "on", "off", "help"] as const;
 export type TriggerReason =
@@ -56,15 +57,9 @@ function normalizeTrigger(trigger: Partial<TriggerConfig> = {}): ResolvedTrigger
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
-function segmentText(segment: unknown): string {
-  if (!isRecord(segment)) return "";
-  if (segment.type !== "text" && segment.type !== "markdown") return "";
-  return typeof segment.text === "string" ? segment.text : "";
-}
-/** Extract concatenated text from inbound text/markdown segments. */
+/** Extract concatenated text from inbound text/markdown/face segments. */
 export function extractMessageText(message: Message): string {
-  const segments = Array.isArray(message.segments) ? message.segments : [];
-  return segments.map(segmentText).join("");
+  return extractSegmentsText(message.segments);
 }
 function isSelfMessage(message: Message, botIdentity?: BotIdentity): boolean {
   const senderId = message.sender?.id;

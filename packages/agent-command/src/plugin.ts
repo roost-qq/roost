@@ -16,16 +16,17 @@ import {
   type ChatRequest,
   type ChatResponse,
   type Message,
+  type SessionAppendInput,
   type SessionEntry,
   type SessionOrigin,
   type SessionService,
   type StorageKvService,
 } from "@roost/sdk";
+import { buildReplyMessage, splitReply, toPlainText, truncateReply } from "@roost/agent-core";
 import { resolveConfig, type AgentCommandConfig, type ResolvedConfig } from "./config.js";
 import { decideTrigger, type TriggerResult } from "./trigger.js";
 import { checkAccess, createGroupSwitchStore, isPrivileged, type ActorIdentity, type GroupSwitchStore, type GroupSwitchTarget } from "./access.js";
 import { buildChatMessages, resolveMessageScope } from "./context.js";
-import { buildReplyMessage, splitReply, toPlainText, truncateReply } from "./output.js";
 import { executeCommand, parseCommand, type CommandContext, type CommandName } from "./commands.js";
 import { createLogSink, createMetrics, summarizeError, type AgentCommandMetrics, type LogSink } from "./metrics.js";
 export const SERVICE_NAME = "agent-command";
@@ -57,6 +58,17 @@ interface DeliveryRequest {
   scopeId: string;
   quote: boolean;
 }
+type DeliveryStatus = "sent" | "failed" | "dropped" | "empty";
+interface DeliveryResult {
+  delivered: boolean;
+  deliveredChunks: number;
+  totalChunks: number;
+  status: DeliveryStatus;
+}
+interface ResolvedEndpoint {
+  adapter: AdapterBot;
+  capabilities: AdapterCapabilities | undefined;
+}
 interface CommandInvocation {
   message: Message;
   scopeId: string;
@@ -81,17 +93,15 @@ interface DropContext {
   event: string;
   error?: unknown;
 }
-function substitutePlatform(input: { template: string; platform: string }): string {
-  if (!input.template.includes("{platform}")) return input.template;
-  return input.template.split("{platform}").join(input.platform);
+function hasTemplatePlaceholder(template: string): boolean {
+  return template.includes("{platform}") || template.includes("{botId}");
 }
-function adapterServiceName(input: { config: ResolvedConfig; platform: string }): string {
-  if (input.config.adapterService) return substitutePlatform({ template: input.config.adapterService, platform: input.platform });
-  return `adapter.${input.platform}@1`;
-}
-function capabilitiesServiceName(input: { config: ResolvedConfig; platform: string }): string {
-  if (input.config.capabilitiesService) return substitutePlatform({ template: input.config.capabilitiesService, platform: input.platform });
-  return `adapter.${input.platform}.capabilities@1`;
+function substituteTemplate(input: { template: string; platform: string; botId: string }): string {
+  return input.template
+    .split("{platform}")
+    .join(input.platform)
+    .split("{botId}")
+    .join(input.botId);
 }
 function effectiveMaxTextLen(config: ResolvedConfig, capabilities: AdapterCapabilities | undefined): number {
   const capValue = capabilities?.maxTextLen;
@@ -108,6 +118,12 @@ function switchTargetOf(message: Message): GroupSwitchTarget {
 }
 function isPrivateMessage(message: Message): boolean {
   return message.channel?.type === "private";
+}
+function shouldQuoteChunk(input: { source: Message; quote: boolean; index: number }): boolean {
+  const isGroup = input.source.channel?.type === "group";
+  const hasSourceId = typeof input.source.id === "string" && input.source.id.length > 0;
+  if (isGroup && hasSourceId) return true;
+  return input.quote && input.index === 0;
 }
 function originOf(message: Message): SessionOrigin {
   return { platform: message.platform, botAccount: message.botId, channelId: message.channel.id, senderId: message.sender?.id };
@@ -212,6 +228,52 @@ class AgentCommandRuntime {
     this.metrics.incIgnored(input.reason);
     this.log("ignored", { messageId: input.message.id, reason: input.reason });
   }
+  private resolveAdapter(message: Message): AdapterBot | undefined {
+    const platform = message.platform;
+    const botId = typeof message.botId === "string" ? message.botId : "";
+    const configured = this.config.adapterService;
+    if (configured) {
+      const name = hasTemplatePlaceholder(configured)
+        ? substituteTemplate({ template: configured, platform, botId })
+        : configured;
+      return this.ctx.get<AdapterBot>(name);
+    }
+    if (botId.length > 0) {
+      const accountAdapter = this.ctx.get<AdapterBot>(`adapter.${platform}.${botId}@1`);
+      if (accountAdapter) return accountAdapter;
+    }
+    return this.ctx.get<AdapterBot>(`adapter.${platform}@1`);
+  }
+  private resolveCapabilities(message: Message): AdapterCapabilities | undefined {
+    const platform = message.platform;
+    const botId = typeof message.botId === "string" ? message.botId : "";
+    const configured = this.config.capabilitiesService;
+    if (configured) {
+      const name = hasTemplatePlaceholder(configured)
+        ? substituteTemplate({ template: configured, platform, botId })
+        : configured;
+      return this.ctx.get<AdapterCapabilities>(name);
+    }
+    if (botId.length > 0) {
+      const accountCapabilities = this.ctx.get<AdapterCapabilities>(`adapter.${platform}.${botId}.capabilities@1`);
+      if (accountCapabilities) return accountCapabilities;
+    }
+    return this.ctx.get<AdapterCapabilities>(`adapter.${platform}.capabilities@1`);
+  }
+  private resolveEndpoint(message: Message): ResolvedEndpoint | undefined {
+    const adapter = this.resolveAdapter(message);
+    if (!adapter) {
+      this.ignore({ reason: "no-adapter", message });
+      this.log("no-adapter", { messageId: message.id, platform: message.platform });
+      return undefined;
+    }
+    const botId = typeof message.botId === "string" ? message.botId : "";
+    if (botId.length > 0 && adapter.id !== botId) {
+      this.ignore({ reason: "adapter-account-mismatch", message });
+      return undefined;
+    }
+    return { adapter, capabilities: this.resolveCapabilities(message) };
+  }
   private async handleMessage(message: Message, scopeId: string): Promise<void> {
     if (this.disposed) {
       this.ignore({ reason: "disposed", message });
@@ -245,14 +307,9 @@ class AgentCommandRuntime {
   private async triggerConversation(message: Message, scopeId: string, trigger: TriggerResult): Promise<void> {
     this.metrics.inc("triggered");
     this.log("triggered", { messageId: message.id, scopeId, reason: trigger.reason, contentLength: trigger.content.length });
-    const adapter = this.ctx.get<AdapterBot>(adapterServiceName({ config: this.config, platform: message.platform }));
-    if (!adapter) {
-      this.ignore({ reason: "no-adapter", message });
-      this.log("no-adapter", { messageId: message.id, platform: message.platform });
-      return;
-    }
-    const capabilities = this.ctx.get<AdapterCapabilities>(capabilitiesServiceName({ config: this.config, platform: message.platform }));
-    const endpoint: ReplyEndpoint = { message, adapter, capabilities, scopeId };
+    const resolved = this.resolveEndpoint(message);
+    if (!resolved) return;
+    const endpoint: ReplyEndpoint = { message, adapter: resolved.adapter, capabilities: resolved.capabilities, scopeId };
     if (trigger.content.length === 0) {
       await this.handleEmptyTrigger(endpoint);
       return;
@@ -285,12 +342,28 @@ class AgentCommandRuntime {
   private async sendErrorReply(endpoint: ReplyEndpoint): Promise<void> {
     await this.deliver({ text: this.config.errorReply, source: endpoint.message, adapter: endpoint.adapter, capabilities: endpoint.capabilities, scopeId: endpoint.scopeId, quote: this.config.output.quote });
   }
+  private userInput(turn: TurnContext): SessionAppendInput {
+    return {
+      role: "user",
+      content: turn.trigger.content,
+      segments: turn.message.segments,
+      origin: originOf(turn.message),
+      meta: { messageId: turn.message.id, trigger: turn.trigger.reason },
+    };
+  }
+  private pendingUserEntry(turn: TurnContext): SessionEntry {
+    return {
+      id: `pending:${turn.message.id}:${turn.scopeId}`,
+      scopeId: turn.scopeId,
+      seq: 0,
+      at: this.config.now(),
+      ...this.userInput(turn),
+    };
+  }
   private async runTurn(turn: TurnContext): Promise<void> {
-    const current = await this.appendUser(turn);
-    if (!current) return;
     const history = await this.readHistory(turn);
     if (!history) return;
-    const messages = buildChatMessages(this.config.systemPrompt, history, current);
+    const messages = buildChatMessages(this.config.systemPrompt, history, this.pendingUserEntry(turn));
     if (this.disposed) {
       this.ignore({ reason: "disposed", message: turn.message });
       return;
@@ -305,25 +378,23 @@ class AgentCommandRuntime {
       this.metrics.incIgnored("empty-model");
       return;
     }
-    await this.appendAssistant(turn, result);
     const formatted = this.formatReply({ content: result.content, capabilities: turn.capabilities });
-    await this.deliver({ text: formatted, source: turn.message, adapter: turn.adapter, capabilities: turn.capabilities, scopeId: turn.scopeId, quote: this.config.output.quote });
+    const delivery = await this.deliver({ text: formatted, source: turn.message, adapter: turn.adapter, capabilities: turn.capabilities, scopeId: turn.scopeId, quote: this.config.output.quote });
+    if (!delivery.delivered) return;
+    await this.appendTurn(turn, result);
   }
-  private async appendUser(turn: TurnContext): Promise<SessionEntry | undefined> {
+  private async appendTurn(turn: TurnContext, result: ChatResponse): Promise<void> {
+    const assistant: SessionAppendInput = {
+      role: "assistant",
+      content: result.content,
+      origin: originOf(turn.message),
+      meta: { model: pickModel({ result, configured: this.config.model }), finishReason: result.finishReason ?? null, trigger: turn.trigger.reason },
+    };
     try {
-      const appended = await turn.session.append(turn.scopeId, {
-        role: "user",
-        content: turn.trigger.content,
-        segments: turn.message.segments,
-        origin: originOf(turn.message),
-        meta: { messageId: turn.message.id, trigger: turn.trigger.reason },
-      });
-      return appended[appended.length - 1];
+      await turn.session.append(turn.scopeId, [this.userInput(turn), assistant]);
     } catch (error) {
       this.metrics.inc("sessionErrors");
-      this.log("error", { op: "session-append-user", messageId: turn.message.id, error: summarizeError(error, this.config.secrets) });
-      await this.sendErrorReply(turn);
-      return undefined;
+      this.log("error", { op: "session-append-turn", messageId: turn.message.id, error: summarizeError(error, this.config.secrets) });
     }
   }
   private async readHistory(turn: TurnContext): Promise<SessionEntry[] | undefined> {
@@ -365,22 +436,12 @@ class AgentCommandRuntime {
       return response;
     } catch (error) {
       this.metrics.inc("modelErrors");
-      this.log("model-error", { messageId: turn.message.id, scopeId: turn.scopeId, durationMs: this.config.now() - started, error: summarizeError(error, this.config.secrets) });
+      const secrets = turn.trigger.content.length > 0
+        ? [...this.config.secrets, turn.trigger.content]
+        : this.config.secrets;
+      this.log("model-error", { messageId: turn.message.id, scopeId: turn.scopeId, durationMs: this.config.now() - started, error: summarizeError(error, secrets) });
       if (!this.disposed) await this.sendErrorReply(turn);
       return undefined;
-    }
-  }
-  private async appendAssistant(turn: TurnContext, result: ChatResponse): Promise<void> {
-    try {
-      await turn.session.append(turn.scopeId, {
-        role: "assistant",
-        content: result.content,
-        origin: originOf(turn.message),
-        meta: { model: pickModel({ result, configured: this.config.model }), finishReason: result.finishReason ?? null, trigger: turn.trigger.reason },
-      });
-    } catch (error) {
-      this.metrics.inc("sessionErrors");
-      this.log("error", { op: "session-append-assistant", messageId: turn.message.id, error: summarizeError(error, this.config.secrets) });
     }
   }
   private formatReply(input: { content: string; capabilities: AdapterCapabilities | undefined }): string {
@@ -394,17 +455,11 @@ class AgentCommandRuntime {
       this.metrics.incIgnored("not-triggered");
       return;
     }
-    const platform = invocation.message.platform;
-    const adapter = this.ctx.get<AdapterBot>(adapterServiceName({ config: this.config, platform }));
-    if (!adapter) {
-      this.ignore({ reason: "no-adapter", message: invocation.message });
-      this.log("no-adapter", { messageId: invocation.message.id, platform });
-      return;
-    }
+    const resolved = this.resolveEndpoint(invocation.message);
+    if (!resolved) return;
     const reply = await this.runCommand({ name: parsed.name, invocation });
     if (reply === undefined) return;
-    const capabilities = this.ctx.get<AdapterCapabilities>(capabilitiesServiceName({ config: this.config, platform }));
-    await this.deliver({ text: reply, source: invocation.message, adapter, capabilities, scopeId: invocation.scopeId, quote: this.config.output.quote });
+    await this.deliver({ text: reply, source: invocation.message, adapter: resolved.adapter, capabilities: resolved.capabilities, scopeId: invocation.scopeId, quote: this.config.output.quote });
   }
   private async runCommand(input: { name: CommandName; invocation: CommandInvocation }): Promise<string | undefined> {
     const commandCtx: CommandContext = {
@@ -447,21 +502,21 @@ class AgentCommandRuntime {
     }
     this.log(context.event, fields);
   }
-  private async sendChunk(context: ChunkContext): Promise<boolean> {
+  private async sendChunk(context: ChunkContext): Promise<"sent" | "failed" | "dropped"> {
     if (this.disposed) {
       this.dropRemaining({ ...context, event: "send-dropped" });
-      return false;
+      return "dropped";
     }
     await this.pace(context.request.scopeId);
     if (this.disposed) {
       this.dropRemaining({ ...context, event: "send-dropped" });
-      return false;
+      return "dropped";
     }
     const replyMessage = buildReplyMessage({
       source: context.request.source,
       botId: context.request.source.botId,
       text: context.chunk,
-      quote: context.request.quote && context.index === 0,
+      quote: shouldQuoteChunk({ source: context.request.source, quote: context.request.quote, index: context.index }),
       id: this.config.uuid(),
       timestamp: this.config.now(),
     });
@@ -469,32 +524,43 @@ class AgentCommandRuntime {
       await context.request.adapter.send(replyMessage);
       this.metrics.inc("sent");
       this.lastSendAt.set(context.request.scopeId, this.config.now());
-      return true;
+      return "sent";
     } catch (error) {
       this.metrics.inc("sendErrors");
       this.dropRemaining({ ...context, event: "send-error", error });
-      return false;
+      return "failed";
     }
   }
-  private async deliver(request: DeliveryRequest): Promise<void> {
-    if (typeof request.text !== "string" || request.text.length === 0) return;
+  private async deliver(request: DeliveryRequest): Promise<DeliveryResult> {
+    const empty: DeliveryResult = { delivered: false, deliveredChunks: 0, totalChunks: 0, status: "empty" };
+    if (typeof request.text !== "string" || request.text.length === 0) return empty;
     const bounded = truncateReply(request.text, this.config.output.maxReplyChars);
     const chunks = splitReply(bounded, effectiveMaxTextLen(this.config, request.capabilities));
-    if (chunks.length === 0) return;
+    if (chunks.length === 0) return empty;
     this.metrics.inc("replies");
     this.metrics.inc("chunks", chunks.length);
     let sentCount = 0;
     for (let index = 0; index < chunks.length; index += 1) {
-      const sent = await this.sendChunk({ request, chunk: chunks[index]!, index, total: chunks.length });
-      if (!sent) return;
+      const outcome = await this.sendChunk({ request, chunk: chunks[index]!, index, total: chunks.length });
+      if (outcome !== "sent") {
+        this.metrics.inc("replyFailed");
+        this.log("reply-failed", {
+          messageId: request.source.id,
+          scopeId: request.scopeId,
+          deliveredChunks: sentCount,
+          totalChunks: chunks.length,
+          status: outcome,
+        });
+        return { delivered: false, deliveredChunks: sentCount, totalChunks: chunks.length, status: outcome };
+      }
       sentCount += 1;
     }
     this.log("reply-sent", { messageId: request.source.id, scopeId: request.scopeId, chunks: sentCount });
+    return { delivered: true, deliveredChunks: sentCount, totalChunks: chunks.length, status: "sent" };
   }
 }
 export const agentCommandModule: ModuleDefinition<AgentCommandConfig> = {
   name: SERVICE_NAME,
-  inject: [CONTRACTS.session, CONTRACTS.aiChat],
   apply(rawCtx, rawConfig = {}) {
     const ctx = rawCtx as Context;
     const config = resolveConfig(rawConfig ?? {});

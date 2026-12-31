@@ -30,8 +30,8 @@ export {
 } from "./access.js";
 export type { AccessResult, GroupSwitchStore, GroupSwitchStoreOptions } from "./access.js";
 export { toChatRef, resolveMessageScope, buildChatMessages } from "./context.js";
-export { toPlainText, splitReply, truncateReply, redactSecrets, buildReplyMessage } from "./output.js";
-export type { ReplyMessageInput } from "./output.js";
+export { toPlainText, splitReply, truncateReply, redactSecrets, buildReplyMessage } from "@roost/agent-core";
+export type { ReplyMessageInput } from "@roost/agent-core";
 export { parseCommand, executeCommand, buildHelpText, describeTrigger } from "./commands.js";
 export type { CommandName, CommandContext, CommandResult, ParsedCommand } from "./commands.js";
 export { createMetrics, createLogSink, summarizeError } from "./metrics.js";

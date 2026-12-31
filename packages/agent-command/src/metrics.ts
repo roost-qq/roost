@@ -2,7 +2,8 @@
 /**
  * In-memory counters and single-line, redacted structured logging.
  */
-import { redactSecrets } from "./output.js";
+import { redactSecrets, replaceLoneSurrogates, truncateCodePoints } from "@roost/agent-core";
+export { summarizeError } from "@roost/agent-core";
 export type MetricCounter =
   | "received"
   | "triggered"
@@ -16,7 +17,8 @@ export type MetricCounter =
   | "rateLimited"
   | "commandHandled"
   | "sendErrors"
-  | "sessionErrors";
+  | "sessionErrors"
+  | "replyFailed";
 export interface MetricsSnapshot {
   received: number;
   triggered: number;
@@ -32,6 +34,7 @@ export interface MetricsSnapshot {
   commandHandled: number;
   sendErrors: number;
   sessionErrors: number;
+  replyFailed: number;
 }
 export interface AgentCommandMetrics {
   inc(counter: MetricCounter, by?: number): void;
@@ -54,6 +57,7 @@ function emptySnapshot(): MetricsSnapshot {
     commandHandled: 0,
     sendErrors: 0,
     sessionErrors: 0,
+    replyFailed: 0,
   };
 }
 export function createMetrics(): AgentCommandMetrics {
@@ -84,18 +88,12 @@ export function createLogSink(logger: ((line: string) => void) | undefined, secr
     const parts = [`event=${JSON.stringify(event)}`];
     for (const [key, value] of Object.entries(fields)) {
       if (typeof value === "string") {
-        const redacted = redactSecrets(value, secrets).replace(/\s+/g, " ").slice(0, 300);
-        parts.push(`${key}=${formatField(redacted)}`);
+        const collapsed = replaceLoneSurrogates(redactSecrets(value, secrets).replace(/\s+/g, " "));
+        parts.push(`${key}=${formatField(truncateCodePoints(collapsed, 300))}`);
       } else {
         parts.push(`${key}=${formatField(value)}`);
       }
     }
     logger(`[agent-command] ${parts.join(" ")}`);
   };
-}
-/** Readable, bounded and redacted error summary (message only, never stack). */
-export function summarizeError(error: unknown, secrets: readonly string[] = []): string {
-  const raw = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  const redacted = redactSecrets(raw, secrets).replace(/\s+/g, " ").trim();
-  return redacted.length > 300 ? `${redacted.slice(0, 297)}...` : redacted;
 }

@@ -4,7 +4,7 @@ title: "@roost/adapter-qq-official 官方 QQ 机器人适配器"
 lang: zh-CN
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [adapter, qq-official]
 summary: 基于 adapter@1 契约接入 QQ 官方机器人，首期支持私聊与群 @ 文本消息收发。
 related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
@@ -39,18 +39,27 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 ## 事件与能力
 
 - 支持入站事件：`GROUP_AT_MESSAGE_CREATE`（群 @）与 `C2C_MESSAGE_CREATE`（私聊），归一后经 `message.received` 交给内核；其余事件忽略。
-- 出站：按 `channel.type` 调用群消息或私聊消息接口，`reply` 段映射为 `msg_id`。
+- 入站 `content` 在适配器边界解析 `<faceType=...>` 表情标记为结构化 `{type:"face", faceType, faceId?, ext?}` 段，文本按原顺序保留为 `text` 段；纯文本消息结果与既有 `[{type:"text", text}]` 一致。
+- 出站：按 `channel.type` 调用群消息或私聊消息接口，`reply` 段映射为 `msg_id`；群消息携带 `msg_id` 时同时带 `msg_seq`。
 - 能力声明服务 `adapter.qq-official.capabilities@1`：`markdown: false`、`buttons: false`、`recall: true`、`edit: false`、`mediaUpload: false`、`maxTextLen: 2000`、`rateLimit: 5`。
 - 服务名：`adapter.qq-official@1`（机器人实例）、`adapter.qq-official.capabilities@1`（能力声明）。
 
 ## 群聊被动回复
 
-QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需开启「机器人主动在群聊内发言」开关。适配器在每个连接闭包内按群记录最近一条 `GROUP_AT_MESSAGE_CREATE` 入站消息的 `msg_id`（私聊不记录），并在群消息出站时按以下规则补齐：
+QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需开启「机器人主动在群聊内发言」开关。适配器在每个连接闭包内按 `(群, 入站 msg_id)` 管理状态（私聊不记录），群消息出站按以下规则补齐：
 
-- 仅在 `channel.type: group` 且消息体未显式携带 `msg_id` 时补齐；显式 `reply` 段优先，不消耗自动回复额度。
-- 被动回复窗口为入站后 5 分钟（300000 ms，含边界），同一条入站消息最多自动回复 5 次；新入站群消息会替换记录并重置计数。
-- 只有发送成功的自动回复消耗额度；发送失败不消耗，重试仍可使用同一 `msg_id`。
-- 私聊、其他群、超出窗口或超过次数的群发送行为不变，不补 `msg_id`。
+- 入站 `msg_id` 去重：重复投递的同一 `msg_id` 不会重置计数或时间窗口；新的不同 `msg_id` 建立独立状态并成为该群最新自动回复目标。去重集合与状态表均有界清理。
+- 自动被动回复窗口为入站后 5 分钟（300000 ms，含边界），每条入站消息最多 5 次自动回复；窗口过期或额度耗尽后发送不再带 `msg_id`/`msg_seq`（降级为普通群消息）。
+- 发送前**同步原子预占**名额：同一 tick 并发发送最多 5 个获得被动回复资格，超出者按既有语义降级为不带 `msg_id` 的主动消息；发送失败归还名额（不消耗额度），发送成功才提交计数。
+- `msg_seq` 从 1 开始按 `(群, msg_id)` 每次发送尝试递增，失败尝试也递增；`QQMessagePayload`/`QQOutboundPayload` 与 `openapi.ts` 透传该字段。
+- 显式 `reply` 段指定的 `msg_id` 优先且不消耗自动回复额度，同样附带该 `msg_id` 对应的递增 `msg_seq`；显式目标不在跟踪状态时按既有行为透传并从 `msg_seq=1` 开始记录（状态有界）。
+- 私聊行为不变（不补 `msg_id`/`msg_seq`）；适配器 `close()` 清理跟踪器状态。跟踪器公开方法 `recordInbound({ groupId, msgId })`、`reserveAutoReply({ groupId })`、`reserveExplicitReply({ groupId, msgId })`、`clear()` 均使用结构化对象参数。
+
+## 表情标记规范化（R-004）
+
+- 入站解析：`<faceType=4,faceId="",ext="...">` 解析为 `{type:"face", faceType: 4, faceId: "", ext: "..."}`；`faceType` 纯数字转为 `number`，否则保留字符串；支持单/双引号、引号内逗号与转义引号、任意属性顺序；未闭合或畸形标记（缺少 `>`、属性无 `=`、引号未闭合、标签内出现 `<` 等）原样保留为文本，不崩溃、不丢字。
+- 出站渲染：`face` 段输出规范占位文本 `[face:<faceType>]`（缺失时为 `[face]`）；拼接文本段后统一转换/剥离任何残留的合法原始 `<faceType=...>` 标记，畸形 `<faceType=` 前缀替换为 `[face]`，保证出站 `content` 永不包含原始表情标记串。
+- 文本截断（`toQQPayload` 的 `maxTextLen` 与 `openapi` 错误摘要）按码点/代理对边界裁剪并把孤立代理项替换为 U+FFFD，不残留代理码元。
 
 ## 限制
 
@@ -70,7 +79,7 @@ QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需�
 | `SC-ADAPTER-QQ-006` | 故障降级 | `scenarios/adapter-qq-official/echo-degrade-send-error.scenario.yaml` | `given.sendError: once` 首次发送失败被吞掉，第二条正常回显 |
 | `SC-ADAPTER-QQ-007` | 模块交互 | `scenarios/adapter-qq-official/echo-interaction-routing.scenario.yaml` | c2c 与 groupAt 交替的会话路由 |
 
-`SC-ADAPTER-QQ-005` 为权限拒绝类别的占位场景：当前尚无权限模型，仅验证无处理模块时静默；R-003 对应的表情文本修复与 0.1 权限模型落地后再补充真实场景。
+`SC-ADAPTER-QQ-005` 为权限拒绝类别的占位场景：当前尚无权限模型，仅验证无处理模块时静默。R-004 表情解析/出站规范化已在适配器边界实现并有单元测试覆盖，场景登记与真机表情回显冒烟由主会话/023 后续处理。
 
 ## 测试
 

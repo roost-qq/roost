@@ -162,7 +162,7 @@ test("qqOfficialModule routes group messages to the group endpoint", async () =>
   const messageCall = calls.find((call) => call.url.includes("/messages"));
   assert.equal(messageCall.url, "https://api.sgroup.qq.com/v2/groups/group-9/messages");
   assert.equal(messageCall.init.headers.Authorization, `QQBot ${TOKEN}`);
-  assert.deepEqual(messageCall.body, { content: "group reply", msg_type: 0, msg_id: "in-9" });
+  assert.deepEqual(messageCall.body, { content: "group reply", msg_type: 0, msg_id: "in-9", msg_seq: 1 });
   await ctx.dispose();
   assert.equal(socketFactory.sockets[0].closed, true);
 });

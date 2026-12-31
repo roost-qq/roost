@@ -7,7 +7,7 @@ import type { Message, SessionService } from "@roost/sdk";
 import type { ResolvedConfig } from "./config.js";
 import type { GroupSwitchStore } from "./access.js";
 import type { AgentCommandMetrics, MetricsSnapshot } from "./metrics.js";
-import { redactSecrets } from "./output.js";
+import { redactSecrets } from "@roost/agent-core";
 export type CommandName = "reset" | "new" | "status" | "on" | "off" | "help";
 const COMMAND_NAMES: readonly CommandName[] = ["reset", "new", "status", "on", "off", "help"];
 const DENY_REPLIES: Record<CommandName, string> = {
@@ -116,7 +116,7 @@ function formatStatus(ctx: CommandContext, count: string, switchText: string, sn
     `模型: ${ctx.config.model ?? "(provider 默认)"}`,
     `上下文: 历史 ${count} 条，maxMessages=${ctx.config.maxMessages}，maxChars=${ctx.config.maxChars}`,
     `群开关: ${switchText}`,
-    `指标: received=${snapshot.received} triggered=${snapshot.triggered} ignored=${snapshot.ignored} modelCalls=${snapshot.modelCalls} modelErrors=${snapshot.modelErrors} replies=${snapshot.replies} chunks=${snapshot.chunks} sent=${snapshot.sent} dropped=${snapshot.dropped} rateLimited=${snapshot.rateLimited} commandHandled=${snapshot.commandHandled}`,
+    `指标: received=${snapshot.received} triggered=${snapshot.triggered} ignored=${snapshot.ignored} modelCalls=${snapshot.modelCalls} modelErrors=${snapshot.modelErrors} replies=${snapshot.replies} chunks=${snapshot.chunks} sent=${snapshot.sent} dropped=${snapshot.dropped} rateLimited=${snapshot.rateLimited} commandHandled=${snapshot.commandHandled} replyFailed=${snapshot.replyFailed}`,
   ];
   return redactSecrets(lines.join("\n"), ctx.config.secrets);
 }

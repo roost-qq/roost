@@ -35,8 +35,25 @@ export interface GroupSwitchStoreOptions {
   defaultEnabled: boolean;
   warn?: (event: string, fields: Record<string, unknown>) => void;
 }
-export function groupSwitchKey(target: GroupSwitchTarget): string {
+const GROUP_SWITCH_V2_PREFIX = "group-switch:v2:";
+function validateSwitchTarget(target: GroupSwitchTarget): void {
+  for (const [field, value] of [
+    ["platform", target.platform],
+    ["botAccount", target.botAccount],
+    ["channelId", target.channelId],
+  ] as const) {
+    if (typeof value !== "string" || value.length === 0) {
+      throw new Error(`group switch key: ${field} must be a non-empty string`);
+    }
+  }
+}
+function legacyGroupSwitchKey(target: GroupSwitchTarget): string {
   return `group-switch:${target.platform}:${target.botAccount}:${target.channelId}`;
+}
+/** Collision-free v2 key: `group-switch:v2:` + JSON array of [platform, botAccount, channelId]. */
+export function groupSwitchKey(target: GroupSwitchTarget): string {
+  validateSwitchTarget(target);
+  return `${GROUP_SWITCH_V2_PREFIX}${JSON.stringify([target.platform, target.botAccount, target.channelId])}`;
 }
 /** `platform:id` splits at the first colon and must match platform+id; plain ids match on any platform. */
 export function matchesIdentity(entries: readonly string[], target: IdentityTarget): boolean {
@@ -131,7 +148,13 @@ class KvGroupSwitchStore implements GroupSwitchStore {
   private remember(key: string, value: boolean): boolean { this.memory.set(key, value); return value; }
   private parseStored(raw: string | undefined): boolean | undefined { return raw === "1" ? true : raw === "0" ? false : undefined; }
   async isEnabled(target: GroupSwitchTarget): Promise<boolean> {
-    const key = groupSwitchKey(target);
+    let key: string;
+    try {
+      key = groupSwitchKey(target);
+    } catch (error) {
+      this.warnFallback(this.describeError(error));
+      return false;
+    }
     const kv = this.options.kv();
     if (!kv) {
       this.warnFallback("storage.kv@1 unavailable");
@@ -139,14 +162,22 @@ class KvGroupSwitchStore implements GroupSwitchStore {
     }
     try {
       const stored = this.parseStored(await kv.get(this.options.namespace, key));
-      return stored !== undefined ? this.remember(key, stored) : this.options.defaultEnabled;
+      if (stored !== undefined) return this.remember(key, stored);
+      const legacy = this.parseStored(await kv.get(this.options.namespace, legacyGroupSwitchKey(target)));
+      if (legacy !== undefined) return this.remember(key, legacy);
+      return this.options.defaultEnabled;
     } catch (error) {
       this.warnFallback(this.describeError(error));
       return this.memory.get(key) ?? false;
     }
   }
   async setEnabled(target: GroupSwitchTarget, enabled: boolean): Promise<void> {
-    const key = groupSwitchKey(target);
+    let key: string;
+    try {
+      key = groupSwitchKey(target);
+    } catch (error) {
+      throw new Error(`group switch persistence failed: ${this.describeError(error)}`);
+    }
     const kv = this.options.kv();
     if (!kv) {
       this.warnFallback("storage.kv@1 unavailable");

@@ -117,7 +117,7 @@ test("whitelist only applies when non-empty and groups only constrain group chat
 test("group switch key format and in-memory fallback when storage.kv is missing", async () => {
   assert.equal(
     groupSwitchKey(switchTarget("qq-official", "app1", "g1")),
-    "group-switch:qq-official:app1:g1",
+    'group-switch:v2:["qq-official","app1","g1"]',
   );
   const warnings = [];
   const store = createGroupSwitchStore({
@@ -194,7 +194,7 @@ test("setEnabled rejects on kv write failure and does not update in-memory state
   assert.equal(await store.isEnabled(chat), true);
   failSet = false;
   await store.setEnabled(chat, false);
-  assert.equal(stored.get("agent-command\u001fgroup-switch:qq-official:app1:g1"), "0");
+  assert.equal(stored.get('agent-command\u001fgroup-switch:v2:["qq-official","app1","g1"]'), "0");
   assert.equal(await store.isEnabled(chat), false);
 });
 

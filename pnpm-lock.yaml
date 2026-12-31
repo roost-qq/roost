@@ -181,6 +181,9 @@ importers:
 
   packages/agent-command:
     dependencies:
+      '@roost/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
       '@roost/kernel':
         specifier: workspace:*
         version: link:../kernel
@@ -197,6 +200,12 @@ importers:
       '@roost/storage-sqlite':
         specifier: workspace:*
         version: link:../storage-sqlite
+
+  packages/agent-core:
+    dependencies:
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
 
   packages/ai-provider-openai-compatible:
     dependencies:

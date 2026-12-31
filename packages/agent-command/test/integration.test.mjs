@@ -88,9 +88,12 @@ test("real storage-sqlite persists group switch across module instances", async 
         textMessage(text, { channel: { id: "g1", type: "group" }, sender: { id: sender } });
       first.ctx.emit("message.received", groupMessage("/off", "owner1"));
       await first.settle();
-      assert.deepEqual(first.adapter.sent.at(-1).segments, [{ type: "text", text: "本群对话已关闭。" }]);
+      assert.deepEqual(first.adapter.sent.at(-1).segments, [
+        { type: "reply", messageId: "m1" },
+        { type: "text", text: "本群对话已关闭。" },
+      ]);
       const kv = first.ctx.get(CONTRACTS.storageKv);
-      assert.equal(await kv.get("agent-command", "group-switch:qq-official:app1:g1"), "0");
+      assert.equal(await kv.get("agent-command", 'group-switch:v2:["qq-official","app1","g1"]'), "0");
     } finally {
       await first.ctx.dispose();
     }
@@ -110,7 +113,7 @@ test("real storage-sqlite persists group switch across module instances", async 
       second.ctx.emit("message.received", groupMessage("hello again", "u1"));
       await second.settle();
       assert.equal(ai2.calls.length, 1);
-      assert.equal(second.adapter.sent.at(-1).segments[0].text, "should-not-run");
+      assert.equal(second.adapter.sent.at(-1).segments.find((s) => s.type === "text").text, "should-not-run");
     } finally {
       await second.ctx.dispose();
     }
@@ -128,14 +131,15 @@ test("real integration handles QQ official group text-only @ messages and /statu
       );
       await env.settle();
       assert.equal(ai.calls.length, 1);
-      assert.equal(env.adapter.sent[0].segments[0].text, "group-ok");
+      assert.equal(env.adapter.sent[0].segments.find((s) => s.type === "text").text, "group-ok");
+      assert.deepEqual(env.adapter.sent[0].segments[0], { type: "reply", messageId: "g-m1" });
 
       env.ctx.emit(
         "message.received",
         textMessage("/status", { id: "g-m2", channel: { id: "g1", type: "group" }, sender: { id: "admin1" } }),
       );
       await env.settle();
-      const status = env.adapter.sent.at(-1).segments[0].text;
+      const status = env.adapter.sent.at(-1).segments.find((s) => s.type === "text").text;
       assert.ok(status.includes("群开关: 开启"));
       assert.ok(status.includes("历史 2 条"));
     } finally {

@@ -4,7 +4,7 @@ title: "@roost/adapter-qq-official Official QQ Bot Adapter"
 lang: en
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [adapter, qq-official]
 summary: Connects to the official QQ bot platform through the adapter@1 contract, supporting C2C and group @ text messages in its first stage.
 related: [PKG-ADAPTER-QQ-OFFICIAL, ADR-0002-EN]
@@ -39,18 +39,27 @@ A later CLI task reads these variables and injects them into the module configur
 ## Events and capabilities
 
 - Supported inbound events: `GROUP_AT_MESSAGE_CREATE` (group @) and `C2C_MESSAGE_CREATE` (C2C), normalized and delivered to the kernel via `message.received`; all other events are ignored.
-- Outbound: group or C2C message endpoints are selected by `channel.type`; a `reply` segment maps to `msg_id`.
+- Inbound `content` parses `<faceType=...>` face markup at the adapter boundary into structured `{type:"face", faceType, faceId?, ext?}` segments while keeping text in order as `text` segments; plain-text messages keep the existing `[{type:"text", text}]` shape.
+- Outbound: group or C2C message endpoints are selected by `channel.type`; a `reply` segment maps to `msg_id`, and group payloads carrying `msg_id` also carry `msg_seq`.
 - Capability service `adapter.qq-official.capabilities@1`: `markdown: false`, `buttons: false`, `recall: true`, `edit: false`, `mediaUpload: false`, `maxTextLen: 2000`, `rateLimit: 5`.
 - Service names: `adapter.qq-official@1` (bot instance) and `adapter.qq-official.capabilities@1` (capability declaration).
 
 ## Group passive replies
 
-In official QQ groups, a message carrying an inbound `msg_id` is a passive reply and does not require the "allow the bot to speak proactively in group chats" switch. Each connection closure tracks the most recent `GROUP_AT_MESSAGE_CREATE` inbound `msg_id` per group (C2C messages are not tracked) and fills it into outbound group messages under the following rules:
+In official QQ groups, a message carrying an inbound `msg_id` is a passive reply and does not require the "allow the bot to speak proactively in group chats" switch. Each connection closure tracks state per `(group, inbound msg_id)` (C2C messages are not tracked) and fills outbound group messages under the following rules:
 
-- Applied only when `channel.type: group` and the payload has no explicit `msg_id`; an explicit `reply` segment takes precedence and does not consume the automatic reply quota.
-- The passive reply window is 5 minutes (300000 ms, inclusive) after the inbound message, with at most 5 automatic replies per inbound message; a newer inbound group message replaces the record and resets the counter.
-- Only successful automatic replies consume quota; failed sends do not, so a retry can still reuse the same `msg_id`.
-- C2C sends, other groups, expired records, and exhausted quotas keep the previous behavior without a `msg_id`.
+- Inbound `msg_id` dedup: redelivery of the same `msg_id` never resets counters or the time window; a new distinct `msg_id` establishes independent state and becomes the group's latest automatic target. Both the dedup set and state tables are bounded.
+- The passive reply window is 5 minutes (300000 ms, inclusive) after the inbound message, with at most 5 automatic replies per inbound message; expired windows or exhausted quotas degrade to ordinary group messages without `msg_id`/`msg_seq`.
+- Before sending, a passive slot is **reserved synchronously and atomically**: concurrent sends in the same tick get at most 5 passive slots, and excess sends degrade to proactive messages without `msg_id`; failed sends release the slot (no quota consumed) while successful sends commit it.
+- `msg_seq` starts at 1 and increments per send attempt for each `(group, msg_id)`, including failed attempts; `QQMessagePayload`/`QQOutboundPayload` and `openapi.ts` forward the field.
+- An explicit `reply` segment takes precedence and does not consume the automatic quota; it also carries that `msg_id`'s incrementing `msg_seq`, and an untracked explicit target starts at `msg_seq=1` with bounded state.
+- C2C sends are unchanged (no `msg_id`/`msg_seq`); adapter `close()` clears tracker state. The tracker's public methods `recordInbound({ groupId, msgId })`, `reserveAutoReply({ groupId })`, `reserveExplicitReply({ groupId, msgId })` and `clear()` all use structured object parameters.
+
+## Face markup normalization (R-004)
+
+- Inbound parsing: `<faceType=4,faceId="",ext="...">` becomes `{type:"face", faceType: 4, faceId: "", ext: "..."}`; numeric `faceType` becomes `number`, otherwise it stays a string; single/double quotes, commas inside quotes, escaped quotes and arbitrary attribute order are supported. Unclosed or malformed markup (missing `>`, attribute without `=`, unclosed quote, `<` inside the tag, etc.) is preserved verbatim as text without crashing or losing characters.
+- Outbound rendering: `face` segments render as the canonical placeholder `[face:<faceType>]` (`[face]` when missing); after concatenating text segments, any residual valid raw `<faceType=...>` markers are converted/stripped and malformed `<faceType=` prefixes become `[face]`, guaranteeing outbound `content` never contains raw face markup.
+- Text truncation (`maxTextLen` in `toQQPayload` and OpenAPI error summaries) cuts on code-point/surrogate-pair boundaries and replaces lone surrogates with U+FFFD, never leaving lone surrogate code units.
 
 ## Limitations
 
@@ -70,7 +79,7 @@ Scenario tests exercise C2C and group @ echo behavior in the sandbox adapter, co
 | `SC-ADAPTER-QQ-006` | Failure degradation | `scenarios/adapter-qq-official/echo-degrade-send-error.scenario.yaml` | `given.sendError: once` swallows the first send failure; the second reply succeeds |
 | `SC-ADAPTER-QQ-007` | Module interaction | `scenarios/adapter-qq-official/echo-interaction-routing.scenario.yaml` | Session routing across alternating C2C and group @ events |
 
-`SC-ADAPTER-QQ-005` is a placeholder for the permission-denial category: no permission model exists yet, so it only verifies silence when no handler module is loaded. Real denial scenarios will be added with the 0.1 permission model; R-003 covers the deferred emoji-text fix.
+`SC-ADAPTER-QQ-005` is a placeholder for the permission-denial category: no permission model exists yet, so it only verifies silence when no handler module is loaded. R-004 face parsing/outbound normalization is implemented at the adapter boundary with unit tests; scenario registration and real-device face echo smoke tests are handled later by the main session/023.
 
 ## Tests
 
