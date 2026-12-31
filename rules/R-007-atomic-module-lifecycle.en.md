@@ -21,11 +21,11 @@ Side effects of module `apply`/`start` (event listeners, service registration, t
 
 ## Gate / Test
 
-Code review plus failure-injection tests; kernel `startFiber` rollback is delivered by the kernel mechanism task with tests; first regression suite in fix task 020.
+Code review plus failure-injection tests; kernel `startFiber` rollback landed in 022 with tests (10 kernel tests), module self-rollback regressions in 020/024.
 
 ## Effective version
 
-0.1.0 (effective immediately; kernel rollback pending the mechanism task).
+0.1.0 (effective immediately; kernel rollback landed in 022).
 
 ## Status
 

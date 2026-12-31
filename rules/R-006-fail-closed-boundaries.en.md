@@ -21,11 +21,11 @@ Security-sensitive boundaries must default-deny, stay structurally explicit and 
 
 ## Gate / Test
 
-Code review plus unit/integration negative tests (identity spoofing, key collisions, unsupported policy, failure injection); automated lint/config checks follow. Fix task 020 provides the first regression suite.
+Code review plus unit/integration negative tests (identity spoofing, key collisions, unsupported policy, failure injection); SDK `parseIdentity`/`matchesIdentity`/`encodeKey`/`decodeKey` landed in 022, structured group-switch keys (v2) in 024, and `roost audit --tests` is wired into `check:gates` by 023; automated lint/config checks follow. Fix task 020 provides the first regression suite.
 
 ## Effective version
 
-0.1.0 (effective immediately; fixes in 020 and subsequent mechanism tasks).
+0.1.0 (effective immediately; fixes in 020/022/023/024).
 
 ## Status
 

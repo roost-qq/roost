@@ -16,11 +16,11 @@ QQ Official delivers stickers as raw text markup of the form `<faceType=...>` (f
 
 ## Gate / Test
 
-Pending scenario coverage (task 006); the regression scenario must assert inbound face markup and outbound content, supplemented by a real-device echo smoke check.
+Adapter-boundary face parsing and outbound normalization landed in 024 (inbound/outbound unit tests, echo chain regression and cross-module tests); the real-device face echo smoke check remains for the main session; scenario registration will be added by a follow-up task.
 
 ## Effective version
 
-0.1.0 (effective immediately; scenarios and rendering layer follow in task 006 and subsequent work).
+0.1.0 (effective immediately; rendering-layer normalization landed in 024, real-device smoke pending).
 
 ## Status
 

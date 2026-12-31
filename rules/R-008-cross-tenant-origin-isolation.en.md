@@ -19,11 +19,11 @@ Postmortem `PM-0002` (review #14 shared context forwards other platforms/bots to
 
 ## Gate / Test
 
-Code review plus negative tests (test-kit multi-adapter/multi-account fixtures are delivered by the test-kit mechanism task); scenario coverage per R-003; first fixes in task 020 (#14/#22) and later batches (#24 remaining P2).
+Code review plus negative tests: multi-platform/multi-account fixtures landed in 022 (test-kit hub), real negative origin-isolation scenario in 023 (SC-ADAPTER-QQ-008, `roost audit --tests`), account-level routing/verification in 024; scenario coverage per R-003; first fixes in task 020 (#14/#22).
 
 ## Effective version
 
-0.1.0 (effective immediately).
+0.1.0 (effective immediately; fixes in 020/022/023/024).
 
 ## Status
 
