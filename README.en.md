@@ -1,6 +1,6 @@
 # Roost
 
-[![ci](https://github.com/roost-qq/roost/actions/workflows/ci.yml/badge.svg)](https://github.com/roost-qq/roost/actions/workflows/ci.yml) [![CodeScene Average Code Health](https://codescene.io/projects/89866/status-badges/average-code-health)](https://codescene.io/projects/89866) [![codecov](https://codecov.io/gh/roost-qq/roost/branch/main/graph/badge.svg)](https://codecov.io/gh/roost-qq/roost)
+[![ci](https://github.com/roost-qq/roost/actions/workflows/ci.yml/badge.svg)](https://github.com/roost-qq/roost/actions/workflows/ci.yml) [![Analyzed by CodeScene](https://www.codescene.com/status/analyzed-by-codescene-badge.svg)](https://codescene.io/projects/89866) [![codecov](https://codecov.io/gh/roost-qq/roost/branch/main/graph/badge.svg)](https://codecov.io/gh/roost-qq/roost)
 
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE) [![Node](https://img.shields.io/badge/node-%3E%3D24-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org) [![pnpm](https://img.shields.io/badge/pnpm-12.15.0-F69220?logo=pnpm&logoColor=white)](https://pnpm.io) [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md) [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg)](CODE_OF_CONDUCT.md)
 
