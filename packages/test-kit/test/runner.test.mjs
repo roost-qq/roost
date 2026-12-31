@@ -233,6 +233,183 @@ test("diffReplies reports extra replies and missing top-level replies", () => {
   assert.equal(missing[0].kind, "missing");
 });
 
+function replyModule(name, text, delayMs = 0) {
+  return {
+    name,
+    apply(ctx) {
+      const register = () => {
+        ctx.on("message.received", (raw) => {
+          const bot = ctx.get("adapter.qq-official@1");
+          if (!bot) return;
+          void bot.send({
+            id: `${name}-reply`,
+            platform: raw.platform,
+            botId: "bot",
+            channel: { ...raw.channel },
+            sender: { id: "bot" },
+            segments: [{ type: "text", text }],
+            timestamp: 1,
+          });
+        });
+      };
+      if (delayMs === 0) {
+        register();
+        return;
+      }
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          register();
+          resolve();
+        }, delayMs);
+      });
+    },
+  };
+}
+
+test("runScenario waits for async module activation before dispatching when events", async () => {
+  const modules = { delayed: () => replyModule("delayed", "late", 5) };
+  const scenario = {
+    id: "SC-ASYNC-001",
+    given: { modules: ["delayed"] },
+    when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1", channel: "g1" }],
+  };
+  const silent = await runScenario({ ...scenario, expect: { silent: true } }, { modules });
+  assert.equal(silent.ok, false);
+  assert.equal(silent.diff[0].kind, "extra");
+  assert.equal(silent.actual.length, 1);
+  const replied = await runScenario(
+    {
+      ...scenario,
+      expect: { replies: [{ segments: [{ type: "text", text: "late" }], channel: "g1" }] },
+    },
+    { modules },
+  );
+  assert.equal(replied.ok, true);
+  assert.equal(replied.actual[0].segments[0].text, "late");
+});
+
+test("runScenario awaits async module factories and keeps synchronous modules working", async () => {
+  const modules = { asyncEcho: async () => replyModule("async-echo", "hello") };
+  const result = await runScenario(
+    {
+      id: "SC-ASYNC-002",
+      given: { modules: ["asyncEcho"] },
+      when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1", channel: "g1" }],
+      expect: { replies: [{ segments: [{ type: "text", text: "hello" }], channel: "g1" }] },
+    },
+    { modules },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.actual.length, 1);
+});
+
+function trackedModule(name, onDispose) {
+  const service = `svc.${name}@1`;
+  return {
+    name,
+    apply(ctx) {
+      let hits = 0;
+      ctx.effect(() => () => {
+        ctx.emit("probe", name);
+        onDispose({ servicePresent: ctx.has(service), listenerHits: hits });
+      });
+      ctx.provide(service, { name });
+      ctx.on("probe", () => {
+        hits += 1;
+      });
+    },
+  };
+}
+
+test("runScenario disposes loaded modules when later modules fail, reject or time out", async () => {
+  const cases = [
+    {
+      id: "SC-FAIL-002",
+      names: ["first", "broken"],
+      pattern: /scenario SC-FAIL-002: module factory failed: factory boom/,
+      build: (onDispose) => ({
+        first: () => trackedModule("first", onDispose),
+        broken: () => {
+          throw new Error("factory boom");
+        },
+      }),
+    },
+    {
+      id: "SC-FAIL-003",
+      names: ["first", "broken"],
+      pattern: /scenario SC-FAIL-003: module factory failed: async factory boom/,
+      build: (onDispose) => ({
+        first: () => trackedModule("first", onDispose),
+        broken: async () => {
+          throw new Error("async factory boom");
+        },
+      }),
+    },
+    {
+      id: "SC-FAIL-004",
+      names: ["first", "bad"],
+      pattern: /scenario SC-FAIL-004: module "bad" failed to activate: apply boom/,
+      build: (onDispose) => ({
+        first: () => trackedModule("first", onDispose),
+        bad: () => ({
+          name: "bad",
+          apply() {
+            return Promise.reject(new Error("apply boom"));
+          },
+        }),
+      }),
+    },
+    {
+      id: "SC-FAIL-005",
+      names: ["first", "invalid"],
+      pattern: /scenario SC-FAIL-005: module load failed/,
+      build: (onDispose) => ({
+        first: () => trackedModule("first", onDispose),
+        invalid: () => null,
+      }),
+    },
+    {
+      id: "SC-TIMEOUT-001",
+      names: ["stuck"],
+      timeoutMs: 10,
+      pattern: /scenario SC-TIMEOUT-001: module "stuck" activation timed out after 10ms/,
+      build: (onDispose) => ({
+        stuck: () => ({
+          name: "stuck",
+          apply(ctx) {
+            ctx.effect(() => () => onDispose());
+            return new Promise(() => {});
+          },
+        }),
+      }),
+    },
+  ];
+  for (const item of cases) {
+    let disposed = false;
+    let servicePresent = true;
+    let listenerHits = -1;
+    const onDispose = (info) => {
+      disposed = true;
+      if (!info) return;
+      servicePresent = info.servicePresent;
+      listenerHits = info.listenerHits;
+    };
+    await assert.rejects(
+      () =>
+        runScenario(
+          { id: item.id, given: { modules: item.names }, when: [], expect: { silent: true } },
+          { modules: item.build(onDispose), activationTimeoutMs: item.timeoutMs },
+        ),
+      item.pattern,
+    );
+    assert.equal(disposed, true, item.id);
+    if (item.names[0] === "first") {
+      assert.equal(servicePresent, false, `${item.id}: service cleaned`);
+      assert.equal(listenerHits, 0, `${item.id}: listener cleaned`);
+    }
+  }
+});
+
 test("fixture factories and fake LLM expose the minimal contracts", async () => {
   const message = makeMessage({ id: "x" });
   assert.equal(message.id, "x");

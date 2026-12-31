@@ -44,7 +44,7 @@ function createFakeTimers() {
   };
 }
 
-function createFakeSockets() {
+function createFakeSockets(options = {}) {
   const sockets = [];
   const factory = (url) => {
     const listeners = { open: [], message: [], close: [], error: [] };
@@ -58,6 +58,10 @@ function createFakeSockets() {
       close() {
         if (socket.closed) return;
         socket.closed = true;
+        if (options.deferClose) return;
+        for (const fn of listeners.close) fn({});
+      },
+      emitClose() {
         for (const fn of listeners.close) fn({});
       },
       addEventListener(type, fn) {
@@ -204,5 +208,124 @@ test("gateway waits for an async token before identifying", async () => {
     op: 2,
     d: { token: "QQBot async-tok", intents: 33554432, shard: [0, 1] },
   });
+  gateway.close();
+});
+
+test("gateway reconnects when heartbeat ACK times out and clears old timers", async () => {
+  const { gateway, timers, socketFactory } = setup({ heartbeatTimeoutMs: 3000 });
+  await gateway.connect();
+  const first = socketFactory.sockets[0];
+  first.emitMessage({ op: 10, d: { heartbeat_interval: 5000 } });
+  timers.advance(5000);
+  assert.deepEqual(first.sent.at(-1), { op: 1, d: null });
+  assert.deepEqual(timers.pendingDelays(), [3000, 5000]);
+  timers.advance(3000);
+  assert.equal(first.closed, true);
+  assert.equal(gateway.connected, false);
+  assert.equal(gateway.ready, false);
+  assert.deepEqual(timers.pendingDelays(), [1000]);
+  const sentAfterClose = first.sent.length;
+  timers.advance(1000);
+  assert.equal(socketFactory.sockets.length, 2);
+  timers.advance(60_000);
+  assert.equal(first.sent.length, sentAfterClose);
+  gateway.close();
+});
+
+test("gateway keeps the connection when heartbeat ACK arrives before timeout", async () => {
+  const { gateway, timers, socketFactory } = setup({ heartbeatTimeoutMs: 3000 });
+  await gateway.connect();
+  const socket = socketFactory.sockets[0];
+  socket.emitMessage({ op: 10, d: { heartbeat_interval: 5000 } });
+  timers.advance(5000);
+  socket.emitMessage({ op: 11 });
+  timers.advance(3000);
+  assert.equal(socket.closed, false);
+  assert.equal(gateway.connected, true);
+  assert.equal(socketFactory.sockets.length, 1);
+  assert.deepEqual(timers.pendingDelays(), [2000]);
+  gateway.close();
+});
+
+test("gateway treats any legal dispatch as liveness for the ACK timeout", async () => {
+  const { gateway, timers, socketFactory } = setup({ heartbeatTimeoutMs: 3000 });
+  await gateway.connect();
+  const socket = socketFactory.sockets[0];
+  socket.emitMessage({ op: 10, d: { heartbeat_interval: 5000 } });
+  timers.advance(5000);
+  socket.emitMessage({ op: 0, s: 9, t: "C2C_MESSAGE_CREATE", d: {} });
+  timers.advance(3000);
+  assert.equal(socket.closed, false);
+  assert.equal(gateway.connected, true);
+  assert.equal(socketFactory.sockets.length, 1);
+  gateway.close();
+});
+
+test("gateway close clears a pending heartbeat ACK timer and never reconnects", async () => {
+  const { gateway, timers, socketFactory } = setup({ heartbeatTimeoutMs: 3000 });
+  await gateway.connect();
+  const socket = socketFactory.sockets[0];
+  socket.emitMessage({ op: 10, d: { heartbeat_interval: 5000 } });
+  timers.advance(5000);
+  assert.deepEqual(timers.pendingDelays(), [3000, 5000]);
+  gateway.close();
+  assert.deepEqual(timers.pendingDelays(), []);
+  const sentBefore = socket.sent.length;
+  timers.advance(60_000);
+  assert.equal(socketFactory.sockets.length, 1);
+  assert.equal(socket.sent.length, sentBefore);
+});
+
+test("gateway ignores a late close from the replaced socket during reconnect", async () => {
+  const socketFactory = createFakeSockets({ deferClose: true });
+  const timers = createFakeTimers();
+  const dispatches = [];
+  const gateway = new QQGateway({
+    url: "wss://gateway.test/ws",
+    token: () => "tok-123",
+    intents: 33554432,
+    socketFactory,
+    timers,
+    heartbeatTimeoutMs: 3000,
+    onDispatch: (event, data) => dispatches.push({ event, data }),
+  });
+  await gateway.connect();
+  const first = socketFactory.sockets[0];
+  first.emitMessage({ op: 10, d: { heartbeat_interval: 5000 } });
+  timers.advance(5000);
+  timers.advance(3000);
+  assert.equal(first.closed, true);
+  assert.deepEqual(timers.pendingDelays(), [1000]);
+  timers.advance(1000);
+  assert.equal(socketFactory.sockets.length, 2);
+  const second = socketFactory.sockets[1];
+  assert.equal(gateway.connected, true);
+  first.emitClose();
+  assert.deepEqual(timers.pendingDelays(), []);
+  first.emitMessage({ op: 0, s: 1, t: "READY", d: {} });
+  assert.equal(dispatches.length, 0);
+  assert.equal(gateway.ready, false);
+  assert.equal(socketFactory.sockets.length, 2);
+  second.emitMessage({ op: 10, d: { heartbeat_interval: 5000 } });
+  assert.equal(second.sent[0].op, 2);
+  gateway.close();
+});
+
+test("gateway logs heartbeat ACK timeout reason without leaking the token", async () => {
+  const logs = [];
+  const { gateway, timers, socketFactory } = setup({
+    token: () => "super-secret-token",
+    heartbeatTimeoutMs: 3000,
+    log: (...args) => logs.push(args.map(String).join(" ")),
+  });
+  await gateway.connect();
+  const socket = socketFactory.sockets[0];
+  socket.emitMessage({ op: 10, d: { heartbeat_interval: 5000 } });
+  timers.advance(5000);
+  timers.advance(3000);
+  const joined = logs.join("\n");
+  assert.match(joined, /heartbeat ACK timeout/);
+  assert.equal(joined.includes("super-secret-token"), false);
+  assert.equal(joined.includes("QQBot"), false);
   gateway.close();
 });

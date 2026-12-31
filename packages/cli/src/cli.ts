@@ -9,12 +9,10 @@ import { runAuditCli } from "./audit.js";
 import { renderHelpLines } from "./catalog.js";
 import { runDepsCli, runModulePinCli } from "./deps.js";
 import { runPackCli } from "./pack.js";
-
 interface CliInfo {
   name: string;
   version: string;
 }
-
 interface CliOptions {
   json: boolean;
   dir?: string;
@@ -24,13 +22,11 @@ interface CliOptions {
   retentionDays?: number;
   tests?: boolean;
 }
-
 function readInfo(): CliInfo {
   const url = new URL("../package.json", import.meta.url);
   const pkg = JSON.parse(readFileSync(url, "utf8")) as { name?: string; version?: string };
   return { name: pkg.name ?? "roost", version: pkg.version ?? "0.0.0" };
 }
-
 function print(value: unknown, json: boolean): void {
   if (json) {
     process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -40,33 +36,44 @@ function print(value: unknown, json: boolean): void {
     process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
   }
 }
-
-async function runEcho(json: boolean): Promise<void> {
+type EchoStarter = (options: { appId: string; clientSecret: string; logger: (line: string) => void }) => Promise<{ dispose: () => Promise<void> }>;
+interface RunEchoOverrides { start?: EchoStarter; wait?: boolean; }
+function readEchoEnv(): { appId: string; clientSecret: string } | undefined {
   const appId = process.env.ROOST_QQ_APP_ID?.trim() ?? "";
   const clientSecret = process.env.ROOST_QQ_CLIENT_SECRET?.trim() ?? "";
-  if (!appId || !clientSecret) {
-    const message = "ROOST_QQ_APP_ID and ROOST_QQ_CLIENT_SECRET are required";
-    process.stderr.write(
-      json ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-002", message } })}\n` : `${message}\n`,
-    );
-    process.exitCode = 2;
-    return;
-  }
-  const { startEcho } = await import("./echo.js");
-  const logger = (line: string) => (json ? process.stderr : process.stdout).write(`${line}\n`);
-  const echo = await startEcho({ appId, clientSecret, logger });
-  if (json) process.stdout.write(`${JSON.stringify({ ok: true, event: "listening", appId })}\n`);
-  const shutdown = () => {
-    void echo.dispose().then(
-      () => process.exit(0),
-      () => process.exit(0),
-    );
-  };
+  return appId && clientSecret ? { appId, clientSecret } : undefined;
+}
+function writeEchoError(json: boolean, code: string, message: string, exitCode: number): void {
+  const payload = json ? JSON.stringify({ ok: false, error: { code, message } }) : message;
+  process.stderr.write(`${payload}\n`);
+  process.exitCode = exitCode;
+}
+async function resolveEchoStart(override: EchoStarter | undefined): Promise<EchoStarter> {
+  if (override) return override;
+  return (await import("./echo.js")).startEcho;
+}
+async function waitForEchoShutdown(echo: { dispose: () => Promise<void> }): Promise<void> {
+  const shutdown = () => { void echo.dispose().then(() => process.exit(0), () => process.exit(0)); };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   await new Promise<void>(() => {});
 }
-
+export async function runEcho(json: boolean, overrides: RunEchoOverrides = {}): Promise<void> {
+  const env = readEchoEnv();
+  if (!env) { writeEchoError(json, "ROOST-E-CLI-002", "ROOST_QQ_APP_ID and ROOST_QQ_CLIENT_SECRET are required", 2); return; }
+  const logger = (line: string) => (json ? process.stderr : process.stdout).write(`${line}\n`);
+  let echo: { dispose: () => Promise<void> };
+  try {
+    const start = await resolveEchoStart(overrides.start);
+    echo = await start({ appId: env.appId, clientSecret: env.clientSecret, logger });
+  } catch (error) {
+    writeEchoError(json, "ROOST-E-CLI-009", error instanceof Error ? error.message : String(error), 1);
+    return;
+  }
+  if (json) process.stdout.write(`${JSON.stringify({ ok: true, event: "listening", appId: env.appId })}\n`);
+  if (overrides.wait === false) { await echo.dispose().catch(() => {}); return; }
+  await waitForEchoShutdown(echo);
+}
 function runDoctor(info: CliInfo, json: boolean): number {
   const host = createNodeHost();
   const report = {
@@ -83,45 +90,37 @@ function runDoctor(info: CliInfo, json: boolean): number {
   );
   return 0;
 }
-
 function runModuleList(json: boolean): number {
   const result = { ok: true, modules: [] as unknown[] };
   print(json ? result : "no modules installed", json);
   return 0;
 }
-
 async function runTestScenario(options: CliOptions): Promise<void> {
   const { runScenarioCli } = await import("./scenario.js");
   process.exitCode = await runScenarioCli({ dir: options.dir, filter: options.filter, json: options.json });
 }
-
 function printVersion(info: CliInfo, json: boolean): number {
   print(json ? { name: info.name, version: info.version } : `${info.name} ${info.version}`, json);
   return 0;
 }
-
 function printHelp(): number {
   print(renderHelpLines().join("\n"), false);
   return 0;
 }
-
 function isVersionRequest(values: { version?: boolean }, command: string | undefined): boolean {
   if (values.version === true) return true;
   return command === "version";
 }
-
 function isHelpRequest(values: { help?: boolean }, command: string | undefined): boolean {
   if (values.help === true) return true;
   if (command === undefined) return true;
   return command === "help";
 }
-
 function unknownCommand(command: string | undefined, sub: string | undefined, json: boolean): number {
   const message = `unknown command: ${[command, sub].filter(Boolean).join(" ")}`;
   process.stderr.write(json ? `${JSON.stringify({ ok: false, error: { code: "ROOST-E-CLI-001", message } })}\n` : `${message}\n`);
   return 2;
 }
-
 function dispatchModule(sub: string | undefined, arg: string | undefined, options: CliOptions): number | Promise<void> {
   if (sub === "list") return runModuleList(options.json);
   if (sub === "pin" || sub === "unpin") {
@@ -129,7 +128,6 @@ function dispatchModule(sub: string | undefined, arg: string | undefined, option
   }
   return unknownCommand("module", sub, options.json);
 }
-
 function dispatchDeps(sub: string | undefined, arg: string | undefined, options: CliOptions): number {
   return runDepsCli({
     sub,
@@ -140,12 +138,10 @@ function dispatchDeps(sub: string | undefined, arg: string | undefined, options:
     retentionDays: options.retentionDays,
   });
 }
-
 function dispatchPack(sub: string | undefined, arg: string | undefined, options: CliOptions): number {
   if (sub !== "list" && sub !== "inspect") return unknownCommand("pack", sub, options.json);
   return runPackCli({ sub, arg, dir: options.dir, json: options.json });
 }
-
 function dispatchAudit(sub: string | undefined, options: CliOptions): number {
   if (sub !== undefined) {
     const message = `roost audit does not accept positional arguments: ${sub}`;
@@ -156,7 +152,6 @@ function dispatchAudit(sub: string | undefined, options: CliOptions): number {
   }
   return runAuditCli({ tests: options.tests, dir: options.dir, json: options.json });
 }
-
 function dispatch(
   command: string | undefined,
   rest: { sub?: string; arg?: string },
@@ -173,7 +168,6 @@ function dispatch(
   if (command === "audit") return dispatchAudit(sub, options);
   return unknownCommand(command, sub, options.json);
 }
-
 function parseCliArgs(argv: string[]) {
   return parseArgs({
     args: argv,
@@ -191,7 +185,6 @@ function parseCliArgs(argv: string[]) {
     },
   });
 }
-
 export function runCli(argv: string[]): number | Promise<void> {
   let parsed: ReturnType<typeof parseCliArgs>;
   try {
@@ -222,7 +215,6 @@ export function runCli(argv: string[]): number | Promise<void> {
   };
   return dispatch(command, { sub, arg }, info, options);
 }
-
 const entry = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
 if (entry === import.meta.url) {
   const result = runCli(process.argv.slice(2));

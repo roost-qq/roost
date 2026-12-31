@@ -26,6 +26,7 @@ related: [PKG-ADAPTER-QQ-OFFICIAL, ADR-0002-EN]
 | `wsUrl` | `string` | No | Explicit gateway URL; must use `wss://`, otherwise `GET /gateway` is called |
 | `apiBase` | `string` | No | OpenAPI base URL, defaults to `https://api.sgroup.qq.com` |
 | `tokenEndpoint` | `string` | No | Access token endpoint, defaults to `https://bots.qq.com/app/getAppAccessToken` |
+| `heartbeatTimeoutMs` | `number` | No | Gateway heartbeat ACK timeout in milliseconds, defaults to `45000`; on timeout the old socket is closed and reconnected with backoff |
 
 `fetchImpl`, `socketFactory`, and `now` (clock source, defaults to `Date.now`) are injection points for tests and are not required in production.
 
@@ -41,7 +42,7 @@ A later CLI task reads these variables and injects them into the module configur
 - Supported inbound events: `GROUP_AT_MESSAGE_CREATE` (group @) and `C2C_MESSAGE_CREATE` (C2C), normalized and delivered to the kernel via `message.received`; all other events are ignored.
 - Inbound `content` parses `<faceType=...>` face markup at the adapter boundary into structured `{type:"face", faceType, faceId?, ext?}` segments while keeping text in order as `text` segments; plain-text messages keep the existing `[{type:"text", text}]` shape.
 - Outbound: group or C2C message endpoints are selected by `channel.type`; a `reply` segment maps to `msg_id`, and group payloads carrying `msg_id` also carry `msg_seq`.
-- Capability service `adapter.qq-official.capabilities@1`: `markdown: false`, `buttons: false`, `recall: true`, `edit: false`, `mediaUpload: false`, `maxTextLen: 2000`, `rateLimit: 5`.
+- Capability service `adapter.qq-official.capabilities@1`: `markdown: false`, `buttons: false`, `recall: false`, `edit: false`, `mediaUpload: false`, `maxTextLen: 2000`, `rateLimit: 5`.
 - Service names: `adapter.qq-official@1` (bot instance) and `adapter.qq-official.capabilities@1` (capability declaration).
 
 ## Group passive replies
@@ -63,7 +64,7 @@ In official QQ groups, a message carrying an inbound `msg_id` is a passive reply
 
 ## Limitations
 
-The first stage supports text messages only, covering C2C and group @ conversations. Media upload (images, voice, video, files), full guild events, buttons and keyboards, and message recall APIs are not supported. Live integration requires valid QQ Open Platform credentials; unit tests use mocks exclusively and never touch the network.
+The first stage supports text messages only, covering C2C and group @ conversations. Media upload (images, voice, video, files), full guild events, buttons and keyboards, and message recall APIs are not supported (`recall` is declared `false` until a recall API lands). If no heartbeat ACK or any legal downstream payload arrives within `heartbeatTimeoutMs` after sending a heartbeat, the gateway closes the old socket and reconnects with exponential backoff. Module unload, including unload before connect completes, closes any late connection, registers no service and leaves no timers behind. Live integration requires valid QQ Open Platform credentials; unit tests use mocks exclusively and never touch the network.
 
 ## Scenario coverage
 

@@ -2,7 +2,7 @@
 /**
  * In-memory test host: a kernel context plus virtual clock and event recorders.
  */
-import { createContext, type Context, type ModuleDefinition } from "@roost/kernel";
+import { createContext, type Context, type Fiber, type ModuleDefinition } from "@roost/kernel";
 import type { Message } from "@roost/sdk";
 import { createVirtualClock, type VirtualClock } from "./clock.js";
 
@@ -28,7 +28,7 @@ export interface TestHost {
   events: HostEvent[];
   sent: Message[];
   dispose(): Promise<void>;
-  load<C>(module: ModuleDefinition<C>, config?: C): void;
+  load<C>(module: ModuleDefinition<C>, config?: C): Fiber;
   emitMessage(message: Message): void;
   advance(ms: number): Promise<void>;
 }
@@ -46,8 +46,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     sent.push(message as Message);
   });
 
-  function load<C>(module: ModuleDefinition<C>, config?: C): void {
-    ctx.plugin(module, config);
+  function load<C>(module: ModuleDefinition<C>, config?: C): Fiber {
+    return ctx.plugin(module, config);
   }
 
   function emitMessage(message: Message): void {

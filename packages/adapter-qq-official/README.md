@@ -26,6 +26,7 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 | `wsUrl` | `string` | 否 | 直接指定网关地址；必须为 `wss://`，缺省时调用 `GET /gateway` 获取 |
 | `apiBase` | `string` | 否 | OpenAPI 基础地址，默认 `https://api.sgroup.qq.com` |
 | `tokenEndpoint` | `string` | 否 | access token 接口地址，默认 `https://bots.qq.com/app/getAppAccessToken` |
+| `heartbeatTimeoutMs` | `number` | 否 | 网关心跳 ACK 超时（毫秒），默认 `45000`；超时后关闭旧连接并按退避重连 |
 
 `fetchImpl`、`socketFactory` 与 `now`（时间源，默认 `Date.now`）为测试注入点，生产环境无需设置。
 
@@ -41,7 +42,7 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 - 支持入站事件：`GROUP_AT_MESSAGE_CREATE`（群 @）与 `C2C_MESSAGE_CREATE`（私聊），归一后经 `message.received` 交给内核；其余事件忽略。
 - 入站 `content` 在适配器边界解析 `<faceType=...>` 表情标记为结构化 `{type:"face", faceType, faceId?, ext?}` 段，文本按原顺序保留为 `text` 段；纯文本消息结果与既有 `[{type:"text", text}]` 一致。
 - 出站：按 `channel.type` 调用群消息或私聊消息接口，`reply` 段映射为 `msg_id`；群消息携带 `msg_id` 时同时带 `msg_seq`。
-- 能力声明服务 `adapter.qq-official.capabilities@1`：`markdown: false`、`buttons: false`、`recall: true`、`edit: false`、`mediaUpload: false`、`maxTextLen: 2000`、`rateLimit: 5`。
+- 能力声明服务 `adapter.qq-official.capabilities@1`：`markdown: false`、`buttons: false`、`recall: false`、`edit: false`、`mediaUpload: false`、`maxTextLen: 2000`、`rateLimit: 5`。
 - 服务名：`adapter.qq-official@1`（机器人实例）、`adapter.qq-official.capabilities@1`（能力声明）。
 
 ## 群聊被动回复
@@ -63,7 +64,7 @@ QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需�
 
 ## 限制
 
-首期仅支持文本消息收发，覆盖私聊与群 @ 两种场景；不支持图片、语音、视频、文件等媒体上传，不支持频道（guild）全量事件、按钮与键盘、消息撤回 API。真实联调需要有效的 QQ 开放平台凭据，单元测试全部使用 mock，不访问真实网络。
+首期仅支持文本消息收发，覆盖私聊与群 @ 两种场景；不支持图片、语音、视频、文件等媒体上传，不支持频道（guild）全量事件、按钮与键盘、消息撤回 API（`recall` 声明为 `false`，待实现撤回接口后再开启）。网关在发送心跳后若超过 `heartbeatTimeoutMs` 未收到 ACK 或任何合法下行消息，会关闭旧 socket 并按指数退避重连；模块卸载（含连接未完成时的卸载）会立即关闭迟到连接、不注册服务且不残留定时器。真实联调需要有效的 QQ 开放平台凭据，单元测试全部使用 mock，不访问真实网络。
 
 ## 场景覆盖
 
