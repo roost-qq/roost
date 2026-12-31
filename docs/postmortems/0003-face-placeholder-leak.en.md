@@ -40,7 +40,7 @@ Real-device integration (local Ollama `roost-probe` + a real QQ test bot) showed
 
 | Time | Event |
 |---|---|
-| 2026-12-30 | Main session real-device integration finds `[face:1]` text reaching the QQ client; task 032 (QQ official face semantics and native outbound) issued |
+| 2026-12-30 | Real-device integration finds `[face:1]` text reaching the QQ client; task 032 (QQ official face semantics and native outbound) issued |
 | 2026-12-31 | Official docs reviewed (send-message API, msg_type, passive-reply limits; the `<faceType>` tag and `0x14+faceId` are not documented) and the NapCat-derived code table cross-checked |
 | 2026-12-31 | 032 lands the layered fix with 41 new tests; `pnpm test` 673/673 passing (real-device log summary redacted: inbound content contains `<faceType=1,faceId="187",ext=…>`, outbound content `…0x14 0xBB…`, no message bodies retained) |
 
@@ -55,7 +55,7 @@ Real-device integration (local Ollama `roost-probe` + a real QQ test bot) showed
 
 - Regression matrix: 18+ `qq-face` tests (adversarial ext matrix, faceType layering, encode/decode idempotence), 12 `face-markup` tests (syntax/stripping/range scanning/second-platform fake codec), 12 adapter tests (encode/strip/markdown/truncation/empty content), agent-core split/truncate mark protection, and the qq-adapter-flow end-to-end test (inbound face → model → outbound 0x14).
 - "Break-proof evidence": restoring the `[face:1]` placeholder / letting stickers consult the system table / passing unknown names through / splitting the `0x14` pair on truncation / not stripping on markdown each fail the corresponding tests before being reverted (see the 032 report §break-proof evidence).
-- Rule update: R-004 rewritten as seven semantic boundaries; the real-device echo smoke test (client shows real faces, no `[face:1]`/raw markup text) is executed by the main session.
+- Rule update: R-004 rewritten as seven semantic boundaries; the real-device echo smoke test (client shows real faces, no `[face:1]`/raw markup text) is executed by the core maintainers.
 
 ## 6. Remaining items
 

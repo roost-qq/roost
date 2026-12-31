@@ -390,7 +390,7 @@ Roost 是一个模块化、多平台、多模态的**智能体运行时（Agent 
 2. `docs/index.json`（`pnpm gen:docs-index` 自动生成）：`docs/` 下带 front-matter 的结构化文档索引（不含 `docs/CODEMAP.md`），每项 `{id, title, lang, type, status, updated, tags, summary, related, path, hash}`；根文档、`rules/`、包 README 与 `scenarios/README.md` 当前不在覆盖范围内。`docs/glossary.json`、`docs/adr/index.json`、`docs/rfcs/index.json`、`docs/CODEMAP.json` 为规划目标态生成物，落地前不存在。机器可读、可 diff、可被 AI 直接加载。
 3. `AGENTS.md`（仓库根）：人读路由表——"要改 X 先读 Y 再看 Z"，指向上述索引与文档 id；每包 `AGENTS.md` 为规划目标态。
 
-**一致性门禁（`check:docs`，当前已生效部分）**：根文档配对（README / CONTRIBUTING）、`docs/` 与 `rules/` 中英配对、`docs/` front-matter 必填字段（`id`、`title`、`lang`、`type`、`status`、`updated`、`summary`）、`lang` 取值（zh-CN / en）、英文 id 为中文 id 或中文 id + `-EN`、`docs/index.json` 重跑一致（`pnpm gen:docs-index --check`）。链接与锚点校验、Mermaid 可解析、单文件行数上限、`llms.txt` 链接有效、`related`/索引一致性检查为规划目标态（当前依赖评审与人工核验）。文档变更与代码同请求提交；修改清单、Schema 或 CLI 参数未更新对应参考文档即阻断。
+**一致性门禁（`check:docs`，当前已生效部分）**：根文档配对（README / CONTRIBUTING）、`docs/` 与 `rules/` 中英配对、`docs/` front-matter 必填字段（`id`、`title`、`lang`、`type`、`status`、`updated`、`summary`）、`lang` 取值（zh-CN / en）、英文 id 为中文 id 或中文 id + `-EN`；相对链接存在性与标题锚点校验（忽略代码围栏/行内代码与外部链接，拒绝 `../` 越界，支持 URL 编码与中文标题 slug）、全仓 `*.md` 与 `llms.txt` 禁词/过程痕迹扫描（私有路径、过程口吻、旧版本旧术语、内部任务号，精确豁免 `dmScope: main` 的「主人主会话」）、规划单一最新版本与 `docs/GLOSSARY` 中英条目一致、README 中英 CodeScene 平均/热点动态徽章与 ci/codecov 徽章校验；`docs/index.json` 重跑一致（`pnpm gen:docs-index --check`）。Mermaid 可解析、单文件行数上限、`related`/索引一致性检查为规划目标态（当前依赖评审与人工核验）。文档变更与代码同请求提交；修改清单、Schema 或 CLI 参数未更新对应参考文档即阻断。
 
 **AI 读取路径（写入根 `AGENTS.md`）**：先读 `llms.txt` → 按任务查 `docs/index.json` 选定文档 id → 读 `AGENTS.md` 路由表 → 修改代码 → `roost test` 自证；大文档按 `id` 引用而非复制，避免多处漂移。
 
@@ -410,7 +410,7 @@ Roost 是一个模块化、多平台、多模态的**智能体运行时（Agent 
 - 按包 flags（`kernel`、`sdk`、`depot`、`host-node`、`adapter-qq`、`ui-web`、`providers`）、Cobertura 报告与核心包（kernel / sdk / depot）project ≥ 90% 为规划目标态。
 - 排除项仅限生成物、类型声明、测试与基准代码；修改 `codecov.yml` 排除规则须 CODEOWNERS 评审；覆盖率报告随 PR 评论展示。
 
-**门禁级别（当前已生效 vs 规划目标态）**：当前 CI 实际执行 `install --frozen-lockfile → build → test:scenario → typecheck → check:gen → check:gates → test:coverage` 并上传 Codecov（上传步骤 `continue-on-error`）；分支保护必需检查为 `test`、`CodeScene Code Health Review (main)`（CodeScene GitHub App 提供）与 `codecov/patch`。CodeScene 改动集门禁进入 CI 独立步骤、Codecov 按包 flags 与核心包 project ≥ 90% 目标为规划目标态；`check:docs` 与夜间健康/覆盖率趋势报告同样按目标态推进。
+**门禁级别（当前已生效 vs 规划目标态）**：当前 CI 实际执行 `install --frozen-lockfile → build → test:scenario → typecheck → check:gen → check:gates → test:coverage` 并上传 Codecov（上传步骤 `continue-on-error`）；分支保护必需检查为 `test`、`CodeScene Code Health Review (main)`（CodeScene GitHub App 提供）与 `codecov/patch`。CodeScene 改动集门禁进入 CI 独立步骤、Codecov 按包 flags 与核心包 project ≥ 90% 目标为规划目标态；`check:docs` 文档一致性门禁（链接/锚点、禁词痕迹、版本术语与徽章）已在 `check:gates` 中生效，夜间健康/覆盖率趋势报告仍按目标态推进。
 
 ### 2.22 前端架构与界面扩展（前后端分离、主题、插件界面）
 
@@ -976,7 +976,7 @@ Roost 是一个模块化、多平台、多模态的**智能体运行时（Agent 
 
 ### 6.2 质量门禁
 
-`must`（阻塞，按生效阶段执行；下述各项中尚未落地者在 §2.21 标为规划目标态）：L1 零依赖、清单 Schema、类型检查、单元与契约测试、场景测试与组合矩阵抽样、`roost audit --tests`、`check:gen`、许可审计、`roost api-check`、单文件行数、`check:module-size`（模块规模预算）、pack 清单 Schema 校验、双语文档配对、`check:docs`（front-matter、索引一致；链接与锚点为目标态）、CodeScene 改动集无 CodeHealth 下降、Codecov patch ≥ 85% 且 project 不下降、缺陷修复含回归测试与复盘条目（`roost audit --postmortem`）。
+`must`（阻塞，按生效阶段执行；下述各项中尚未落地者在 §2.21 标为规划目标态）：L1 零依赖、清单 Schema、类型检查、单元与契约测试、场景测试与组合矩阵抽样、`roost audit --tests`、`check:gen`、许可审计、`roost api-check`、单文件行数、`check:module-size`（模块规模预算）、pack 清单 Schema 校验、双语文档配对、`check:docs`（front-matter、链接与锚点、禁词痕迹、版本术语与徽章、索引一致；Mermaid 与 `related` 一致性为目标态）、CodeScene 改动集无 CodeHealth 下降、Codecov patch ≥ 85% 且 project 不下降、缺陷修复含回归测试与复盘条目（`roost audit --postmortem`）。
 `should`（告警，`--strict` 阻塞）：基准测试（PR 看趋势告警，候选发布在固定机器、负载与模块集上复测并阻断）、夜间全量、兼容矩阵、语言键全量、`roost deps autoremove` 孤儿清理演练（`--dry-run` 报告）。
 0.x 阶段仅将 `must` 设为必过。阶段 0 仅以三项验证与已生效门禁为退出条件；未到生效阶段的设施不阻断原型验收。
 

@@ -81,7 +81,7 @@ ROOST_AI_BASE_URL=<url> ROOST_AI_API_KEY=<key> ROOST_AI_MODEL=<model> \
 
 ## Quality gates
 
-CI runs, in order: `install --frozen-lockfile`, `build`, `test:scenario`, `typecheck`, `check:gen`, `check:gates` and `test:coverage` (Codecov uploads do not block); the required branch-protection checks are `test`, `CodeScene Code Health Review (main)` and `codecov/patch`. The CodeScene average/hotspot badges and the codecov badge are quality-tracking signals; required checks are authoritative.
+CI runs, in order: `install --frozen-lockfile`, `build`, `test:scenario`, `typecheck`, `check:gen`, `check:gates` and `test:coverage` (Codecov uploads do not block); the required branch-protection checks are `test`, `CodeScene Code Health Review (main)` and `codecov/patch`. The `docs` gate in `check:gates` verifies, in addition to bilingual pairing and front-matter, relative links and heading anchors, banned process traces, product-plan version and glossary consistency, both CodeScene average/hotspot dynamic badges and ci/codecov badges. The CodeScene average/hotspot badges and the codecov badge are quality-tracking signals; required checks are authoritative.
 
 ## License
 

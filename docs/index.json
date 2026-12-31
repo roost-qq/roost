@@ -290,7 +290,7 @@
         "R-004"
       ],
       "path": "docs/postmortems/0003-face-placeholder-leak.md",
-      "hash": "c3d5da1a2a37c8fdee6d4a63d73a9af01af2867ab878bc80a86b10ec0e0e2683"
+      "hash": "ddded8b3ea2305896e2d26c03a4f324489473acec7d49b78785e2be28b08ae13"
     },
     {
       "id": "PM-0003-EN",
@@ -313,7 +313,7 @@
         "R-004"
       ],
       "path": "docs/postmortems/0003-face-placeholder-leak.en.md",
-      "hash": "c342e52d7633692fe0da9f9467ad450d9c8ba9927708b8aa5f3f91e2c4cef082"
+      "hash": "fc0cb0ad3a4342da1ef9a522013848424b739e859f46416c9f632aa07712d61c"
     },
     {
       "id": "ROOST-PLAN-001",
@@ -333,7 +333,7 @@
         "ROOST-PLAN-001-EN"
       ],
       "path": "docs/plan/product-plan-v1.6.md",
-      "hash": "d90ea65e8b1d71d068e18319d3a5b6291f534c1e90198188212632c22e2a5d10"
+      "hash": "eb45b39512cc9097d4b0667afb97af084178c60438e87623fcb9c1ac6be9efc1"
     },
     {
       "id": "ROOST-PLAN-001-EN",
@@ -353,7 +353,7 @@
         "ROOST-PLAN-001"
       ],
       "path": "docs/plan/product-plan-v1.6.en.md",
-      "hash": "0d831e440eeef9af3fc2708519cca8333f6a8de3f5fa19171da24dcdbc28655f"
+      "hash": "8d70d9eba9b8849097f3a66d1d3769017a247a6435dab130efc4f7783d3af155"
     }
   ]
 }
