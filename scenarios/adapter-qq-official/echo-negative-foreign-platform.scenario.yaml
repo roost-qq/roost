@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
-# 负向来源隔离场景：非 qq-official 平台的消息必须被 echo 忽略（R-003/R-008）。
+# 负向来源隔离场景：外平台输入 + 目标 qq-official 可发送服务同时存在（R-003/R-008）。
+# adapter-sandbox 模块在 given.platform 与 qq-official 不同时，仍注册
+# adapter.qq-official@1（记录发送调用）；echo 必须忽略外平台消息并零发送，
+# 撤掉来源检查时误发会被 expect.silent 捕获。
 id: SC-ADAPTER-QQ-008
 module: adapter-qq-official
-title: 非 qq-official 平台消息被忽略（来源隔离）
+title: 外平台输入到目标 qq-official 服务零发送（来源隔离）
 given:
   platform: other-platform
   sessionType: private
