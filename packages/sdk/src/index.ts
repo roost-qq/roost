@@ -149,12 +149,14 @@ export const CONTRACTS = {
   adapter: "adapter@1",
   ui: "ui@1",
   storageKv: "storage.kv@1",
+  filesStore: "files.store@1",
   session: "session@1",
 } as const;
 
 export * from "./ai.js";
 export * from "./face.js";
 export * from "./modality.js";
+export * from "./files.js";
 
 export interface MemoryService {
   recall(query: string, scope: { botId: string; channelId: string; userId?: string }): Promise<unknown[]>;

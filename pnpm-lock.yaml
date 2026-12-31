@@ -278,6 +278,19 @@ importers:
         specifier: workspace:*
         version: link:../sdk
 
+  packages/filestore:
+    dependencies:
+      '@roost/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+    devDependencies:
+      '@roost/host-node':
+        specifier: workspace:*
+        version: link:../host-node
+
   packages/host-android: {}
 
   packages/host-dsh:

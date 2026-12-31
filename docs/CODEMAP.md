@@ -12,6 +12,7 @@
 | `packages/cli` | `@roost/cli` | roost command line interface (host-node shell) | `./dist/cli.js` |
 | `packages/depot` | `@roost/depot` | Roost dependency resolution: semver constraints, content hashing, content-addressed store layout | `./dist/index.js` |
 | `packages/face-markup` | `@roost/face-markup` | Roost platform-neutral canonical face markup: parsing, stripping, rendering and codec fallback (no platform code tables) | `./dist/index.js` |
+| `packages/filestore` | `@roost/filestore` | Roost content-addressed file storage module implementing files.store@1 (filestore) | `./dist/index.js` |
 | `packages/host-android` | `@roost/host-android` | Roost Host API and minimal Android shell (host-android): runs @roost/kernel in QuickJS-ng | `` |
 | `packages/host-dsh` | `@roost/host-dsh` | Roost Host API shell plugin for the DeepSeek Harness (DSH) host (host-dsh) | `./dist/index.js` |
 | `packages/host-node` | `@roost/host-node` | Roost Host API implementation for the Node shell (host-node) | `./dist/index.js` |

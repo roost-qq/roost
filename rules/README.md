@@ -21,6 +21,7 @@
 | R-007 | `atomic-module-lifecycle` | 模块安装/生命周期原子化：任一步失败逆序回滚，不留监听/服务/定时器；内核 `apply` 失败自动执行 disposer。 | 失败注入测试 + 内核机制任务 | active |
 | R-008 | `cross-tenant-origin-isolation` | 事件模块按 `platform + botAccount(+channel/成员)` 过滤来源；多机器人按账户选适配器并核验；回复只回来源入口。 | 多平台/多账户负向测试 + 场景（test-kit 夹具后续） | active |
 | R-009 | `redaction-and-bounded-async` | 脱敏覆盖密钥/认证头与全部错误表面（含 cause/statusText/流内错误/回调/日志）；等待与清理可取消或有界；失败回合不入历史。 | 故障注入/病态流/脱敏断言测试 | active |
+| R-010 | `file-storage` | blob 只写一次且原子无覆盖落位、读时哈希校验与隔离拉黑防重放；保留挂在 usage 上（有 usage 不淘汰）、逐 kind TTL/配额；路径/符号链接/MIME 魔数与权限 scope/owner/refKind 边界；未支持保留字段显式 002 拒绝。 | `check:gates`（L1/规模/docs）+ 负向测试与改坏实证 | active |
 
 ## 配对文件
 
@@ -35,5 +36,6 @@
 | `rules/R-007-atomic-module-lifecycle.md` | `rules/R-007-atomic-module-lifecycle.en.md` |
 | `rules/R-008-cross-tenant-origin-isolation.md` | `rules/R-008-cross-tenant-origin-isolation.en.md` |
 | `rules/R-009-redaction-and-bounded-async.md` | `rules/R-009-redaction-and-bounded-async.en.md` |
+| `rules/R-010-file-storage.md` | `rules/R-010-file-storage.en.md` |
 
 > 边界细则与负向测试清单见 `docs/conventions/boundaries.md`（中英配对）；来源复盘 `docs/postmortems/0002-first-review-p1-postmortem.md`。

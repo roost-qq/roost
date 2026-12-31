@@ -96,7 +96,14 @@ Roost 是一个模块化、多平台、多模态的**智能体运行时（Agent 
 - **统一消息模型**：`Message{ segments[] }`，段类型包括 text、mention、image、audio、video、file、sticker、reply、forward、markdown、keyboard，并支持自定义扩展段；适配器声明 `capabilities{ markdown, buttons, recall, edit, mediaUpload, maxTextLen, rateLimit }`。
 - **会话与路由**：`platform + botAccount + channel/group/user`；权限（所有者、管理员、群级开关）；配置 schema 生成读写与校验，未知字段保留；审计账本。
 - **消息管线**：入站过滤 → 触发判定 → 智能体 → 出站过滤、分片与降级；各阶段可被模块挂载；事件派发语义明确（emit / serial / parallel / waterfall）。
-- **基础服务**：调度、日志、国际化、存储抽象（KV / 文件 / SQL / 向量）、HTTP 客户端、密钥保管（优先系统钥匙串：Windows DPAPI、macOS Keychain、Linux Secret Service、Android Keystore、iOS Keychain；不可用时降级为加密文件）、更新器、HTTP 服务宿主、指标。
+- **基础服务**：调度、日志、国际化、存储抽象（KV / 文件 / SQL / 向量，四层职责见下）、HTTP 客户端、密钥保管（优先系统钥匙串：Windows DPAPI、macOS Keychain、Linux Secret Service、Android Keystore、iOS Keychain；不可用时降级为加密文件）、更新器、HTTP 服务宿主、指标。
+  - **KV 层**：`storage.kv@1`（`@roost/storage-sqlite` 参考实现），按命名空间存 UTF-8 字符串键值，不承载大二进制。
+  - **文件层（细化，`files.store@1`）**：默认参考实现为 `@roost/filestore`（`kind: storage`，契约 `FilesStoreService`、`FileRef`、`PutOptions`、`StoreStats` 与 `FileStoreBackend` 定义在 `@roost/sdk`），架构与安全契约见 [ADR-0006](../adr/0006-filestore.md)（[英文](../adr/0006-filestore.en.md)）与 [R-010](../../rules/R-010-file-storage.md)（[英文](../../rules/R-010-file-storage.en.md)），边界细则见 [boundaries](../conventions/boundaries.md) 第 9 节：
+    - 布局与格式：内容按未压缩逻辑负载的 SHA-256 寻址，物理 blob 存于 `<dataDir>/filestore/blobs/<前2>/<次2>/<sha256>`（10 字节 `magic "ROFS" + version + codec + flags` 头 + 负载，写一次且原子无覆盖提交、读时流式哈希校验）；索引独立存 `<dataDir>/filestore/files.sqlite`（`filestore_file` / `filestore_asset` / `filestore_usage` 三表，外加 `filestore_blocklist` 防重放黑名单表），不使用 SQLite BLOB 存二进制。
+    - 双层标识与引用：`FileRef` 为不透明逻辑资产 ID（逻辑 `asset` 持有 `kind`、`filename`、`contentType`、来源与 `meta` JSON），同内容多资产共享 `file`/blob；保留挂在 `usage` 上（模块只能 retain/release 自身 `owner`/`refKind` 的引用），有 `usage` 的资产不被淘汰，无 `usage` 的 `asset` 按开放 kind 集合（`KNOWN_KINDS` 常量 + `temp` 回退）各自 `{ ttlMs, maxBytes, maxFileBytes, maxEntries }` 由 `sweep` 清理，`file` 无 `asset` 引用时可删；提供 `usage` 钉住的引用计数 GC 与只读准确的 `dryRun`。
+    - 安全与隔离：`quarantine` 标记不可读并写 `sha256` 黑名单防重放（读时损坏自动隔离拉黑）；拒绝路径穿越/符号链接逃逸/MIME 伪装与默认 HTML-SVG 活跃内容；per-instance `dataDir` 加 `scope_id`/`owner`/`kind` 隔离与受限句柄权限矩阵。`put` 只收 `bytes`/`stream`（流式 I/O，不在存储层抓 URL，不 own SSRF 下载、缩略图/转码、OCR 或向量搜索）。
+    - 后端与演进边界：物理字节经 `FileStoreBackend`（`put/get/delete/stat/list`）抽象，默认 `file` 后端由宿主提供（Node 端 `host-node`），`s3` 等后端后续实现同一接口接入；`codec:"zstd"`、`encrypt:true`、`versionOf`、`retentionPolicy` 回调与 `list.meta` 过滤当前仅契约预留并显式 `002` 拒绝；`onFileEvent` 当前为本地同步回调列表（后续可接内核事件总线）。InputEnvelope / OutputIntent 等多模态 I/O 扩展面的附件与媒体引用统一携带 `FileRef`，不内嵌大二进制。
+    - 与 Depot CAS 及其他层的关系：Depot 全局包存储 `~/.roost/store/<name>@<version>/<sha256>/`（§2.7）面向可重建依赖发行物、多实例共享；`files.store@1` 面向运行时用户与模块文件、按实例隔离与保留策略管理，二者目录、用途、生命周期完全分开互不清扫。SQL 层承载结构化关系数据与元数据（`storage-sqlite`/`host.sql`），向量层由 `memory`/后续搜索模块自行管理嵌入与向量索引并消费 `filestore` 的 `stat`/`list`/`get`，filestore 不 own 搜索。
 - **模块市场**：索引签名、语义化版本解析、锁文件、依赖自动安装、SHA256 校验。
 
 ### 2.3 分层依赖策略
@@ -269,7 +276,7 @@ Roost 是一个模块化、多平台、多模态的**智能体运行时（Agent 
 
 ### 2.15 同接口多实现
 
-- **能力接口**：每类能力有版本化接口——`memory@1`、`tts@1`、`asr@1`、`ai.chat@1`、`adapter@1`、`ui@1`、`storage.kv@1`、`identity@1`；接口定义在 `@roost/sdk`，附契约测试。
+- **能力接口**：每类能力有版本化接口——`memory@1`、`tts@1`、`asr@1`、`ai.chat@1`、`adapter@1`、`ui@1`、`storage.kv@1`、`files.store@1`（§2.2 文件层）、`identity@1`；接口定义在 `@roost/sdk`，附契约测试。
 - **多实现并存**：同一接口可有多个实现模块，例如 `memory-sqlite` / `memory-vector` / `memory-json` / `memory-cloud`；`tts-edge` / `tts-piper` / `tts-gpt-sovits`；`asr-whisper` / `asr-sherpa`；`ai-openai` / `ai-anthropic` / `ai-ollama`。市场按能力分组展示同类实现，组合包仅指定默认实现。
 - **选择与切换**：实例配置 `services: { memory: "memory-vector", tts: ["tts-piper", "tts-edge"] }`，首个为主实现，其余为回退链；`roost service list/set`；切换走热重载，数据迁移由实现提供 `migrate(from, to)` 或经 `roost data export/import` 完成。
 - **冲突规则**：实例默认每接口激活一个实现，会话或群配置可覆盖（优先级：会话覆盖 > 群配置 > 实例默认）；按路由只选一个执行者；多实现同时提供同一接口且未配置时，报错并列出候选，不静默选择；路由型实现（如 `ai-router`）本身也是模块。热更新先校验新实例再切换，进行中的回合由原执行者收尾，失败保持旧实例运行。

@@ -21,6 +21,7 @@ This is the rule catalog (rules as code). Each rule states its identifier, sourc
 | R-007 | `atomic-module-lifecycle` | Atomic module install/lifecycle: roll back completed steps in reverse on failure, leaving no listener/service/timer; kernel runs disposers when `apply` fails. | Failure-injection tests + kernel mechanism task | active |
 | R-008 | `cross-tenant-origin-isolation` | Event modules filter origin by `platform + botAccount(+channel/member)`; multi-bot selects adapters by account and verifies them; replies return only to the origin entry. | Multi-platform/account negative tests + scenarios (test-kit fixtures later) | active |
 | R-009 | `redaction-and-bounded-async` | Redaction covers keys/auth headers and every error surface (cause/statusText/stream errors/callbacks/logs); waits and cleanup are cancellable or bounded; failed turns do not enter history. | Fault-injection/pathological-stream/redaction tests | active |
+| R-010 | `file-storage` | Write-once blobs committed atomically without overwrite, read-time hash verification, quarantine and sha256 anti-replay blacklists; retention hangs on usage (pinned while referenced) with per-kind TTL/quota; path/symlink/MIME-magic and scope/owner/refKind boundaries; explicit 002 rejection of unimplemented reserved fields. | `check:gates` (L1/size/docs) + negative tests and mutation proofs | active |
 
 ## Paired files
 
@@ -35,5 +36,6 @@ This is the rule catalog (rules as code). Each rule states its identifier, sourc
 | `rules/R-007-atomic-module-lifecycle.md` | `rules/R-007-atomic-module-lifecycle.en.md` |
 | `rules/R-008-cross-tenant-origin-isolation.md` | `rules/R-008-cross-tenant-origin-isolation.en.md` |
 | `rules/R-009-redaction-and-bounded-async.md` | `rules/R-009-redaction-and-bounded-async.en.md` |
+| `rules/R-010-file-storage.md` | `rules/R-010-file-storage.en.md` |
 
 > Boundary details and the negative-test checklist are in `docs/conventions/boundaries.en.md` (zh/en pair); source postmortem `docs/postmortems/0002-first-review-p1-postmortem.en.md`.
