@@ -9,6 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { RoostRuntime } from "@roost/runtime";
 import { deliverChatMessage, parseChatMessageBody, parseResetBody, registryPayload, statusPayload, MAX_BODY_BYTES } from "./api.js";
 import { errorBody, methodNotAllowed, routeNotFound, UiWebError } from "./errors.js";
+import { assertLoopbackHost } from "./host.js";
 import { subscribeRuntimeEvents, type RuntimeEventSubscription } from "./events.js";
 import type { SandboxServerTools, SandboxScenarioInfo, SandboxScenarioResultPayload } from "./sandbox-tools.js";
 import { DEFAULT_SECURITY_HEADERS, defaultAssetsDir, readStaticAsset } from "./static.js";
@@ -116,9 +117,43 @@ function requireJsonObject(raw: string): Record<string, unknown> | undefined {
 }
 
 function assertJsonContentType(req: IncomingMessage): void {
-  const contentType = req.headers["content-type"] ?? "";
-  if (!/^application\/json\b/i.test(contentType.trim())) {
+  const contentType = req.headers["content-type"];
+  if (typeof contentType !== "string") {
     throw new UiWebError("ROOST-E-WEB-004", "Content-Type must be application/json");
+  }
+  assertJsonMediaType(contentType);
+}
+
+/** RFC 7230 token characters (RFC 7230 §3.2.6); used for media type parameters. */
+const MEDIA_TOKEN = /^[!#$%&'*+\-.^_`|~0-9a-zA-Z]+$/;
+/** RFC 7230 quoted-string body without escapes: no quotes, controls or CR/LF inside. */
+const MEDIA_QUOTED_VALUE = /^"[^"\0\r\n]*"$/;
+const JSON_MEDIA_TYPE = "application/json";
+
+/** One `key=value` media type parameter; token names, token or quoted-string values. */
+function isValidMediaParameter(part: string): boolean {
+  const eq = part.indexOf("=");
+  if (eq === -1) return false;
+  const name = part.slice(0, eq).trim();
+  const parameter = part.slice(eq + 1).trim();
+  if (!MEDIA_TOKEN.test(name)) return false;
+  if (parameter.startsWith('"')) return MEDIA_QUOTED_VALUE.test(parameter);
+  return MEDIA_TOKEN.test(parameter);
+}
+
+/**
+ * Exact-match `application/json` (case-insensitive, optional parameters).
+ * `+json` structured syntax subtypes and malformed parameters are rejected:
+ * the parser must never coerce a different media type into JSON handling.
+ */
+export function assertJsonMediaType(value: string): void {
+  const parts = value.trim().split(";");
+  const type = parts[0]?.trim().toLowerCase();
+  if (type !== JSON_MEDIA_TYPE) {
+    throw new UiWebError("ROOST-E-WEB-004", "Content-Type must be application/json");
+  }
+  if (!parts.slice(1).every(isValidMediaParameter)) {
+    throw new UiWebError("ROOST-E-WEB-004", "Content-Type has a malformed parameter");
   }
 }
 
@@ -238,11 +273,17 @@ export class UiWebServerImpl implements UiWebServer {
     }
   }
 
+  /** Host allow-list runs before API and static dispatch alike (incl. SSE). */
+  private checkHost(req: IncomingMessage): void {
+    assertLoopbackHost({ header: req.headers.host, listenPort: this.port });
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const started = Date.now();
     let statusCode = 500;
     let pathname = String(req.url ?? "/");
     try {
+      this.checkHost(req);
       const url = new URL(req.url ?? "/", `http://${LOCAL_HOST}`);
       pathname = decodePathname(url.pathname);
       const method = (req.method ?? "GET").toUpperCase();

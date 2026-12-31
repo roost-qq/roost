@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runServeCommand, runSandboxCommand, createScenarioTools } from "../src/web-cli.ts";
+import { createEchoModule } from "../../cli/src/echo.ts";
 
 const AI_KEY = "sk-web-cli-fake-key-271828";
 
@@ -152,10 +153,107 @@ test("roost sandbox runs a scenario by id via the same runner as test:scenario",
       stdout: missing.stdout,
       stderr: missing.stderr,
     });
-    assert.equal(missingCode, 0);
+    assert.equal(missingCode, 1, "an unknown startup scenario must exit non-zero");
     const missingParsed = missing.buckets.out.trim().split("\n").map((line) => JSON.parse(line));
     assert.equal(missingParsed[0].ok, false);
     assert.equal(missingParsed[0].error.code, "ROOST-E-SANDBOX-001");
+  });
+});
+
+test("roost sandbox --headless serves list_scenarios and run_scenario from the same scenario tools", async () => {
+  await withTempDir(async (dir) => {
+    const scenariosDir = join(dir, "scenarios");
+    mkdirSync(scenariosDir);
+    writeFileSync(join(scenariosDir, "silent.scenario.yaml"), [
+      "# SPDX-License-Identifier: MPL-2.0",
+      "id: SC-WEB-HEADLESS-001",
+      "title: 沙箱场景占位",
+      "given:",
+      "  platform: qq-official",
+      "  appId: test-app",
+      "  modules: []",
+      "when:",
+      "  - event: message",
+      "    type: c2c",
+      "    id: m1",
+      '    content: "hello"',
+      "    sender: u1",
+      "    channel: g1",
+      "expect:",
+      "  silent: true",
+      "",
+    ].join("\n"), "utf8");
+    const w = capture();
+    const code = await runSandboxCommand({
+      headless: true,
+      scenariosDir,
+      lines: [
+        JSON.stringify({ command: "list_scenarios" }),
+        JSON.stringify({ command: "run_scenario", id: "SC-WEB-HEADLESS-001" }),
+        JSON.stringify({ command: "run_scenario", id: "SC-MISSING-999" }),
+        JSON.stringify({ command: "send_message", text: "after-scenarios" }),
+      ],
+      stdout: w.stdout,
+      stderr: w.stderr,
+    });
+    assert.equal(code, 0);
+    const parsed = w.buckets.out.trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(parsed.length, 4);
+    assert.equal(parsed[0].ok, true);
+    assert.deepEqual(parsed[0].scenarios, [{ id: "SC-WEB-HEADLESS-001", title: "沙箱场景占位", path: "silent.scenario.yaml" }]);
+    assert.equal(parsed[1].ok, true);
+    assert.equal(parsed[1].result.ok, true);
+    assert.equal(parsed[1].result.id, "SC-WEB-HEADLESS-001");
+    assert.equal(parsed[2].ok, false);
+    assert.equal(parsed[2].error.code, "ROOST-E-SANDBOX-001");
+    assert.equal(parsed[3].ok, true, "JSON line protocol continues after scenario errors");
+    assert.match(parsed[3].replies[0], /回声: after-scenarios/);
+  });
+});
+
+test("roost sandbox startup scenario that fails expectations exits 1", async () => {
+  await withTempDir(async (dir) => {
+    const scenariosDir = join(dir, "scenarios");
+    mkdirSync(scenariosDir);
+    writeFileSync(join(scenariosDir, "fail.scenario.yaml"), [
+      "# SPDX-License-Identifier: MPL-2.0",
+      "id: SC-WEB-FAIL-001",
+      "title: 故意失败的沙箱场景",
+      "given:",
+      "  platform: qq-official",
+      "  appId: test-app",
+      "  modules:",
+      "    - echo",
+      "when:",
+      "  - event: message",
+      "    type: c2c",
+      "    id: m1",
+      '    content: "hello"',
+      "    sender: u1",
+      "    channel: g1",
+      "expect:",
+      "  replies:",
+      "    - segments:",
+      "        - type: text",
+      '          text: "expected-other"',
+      "      channel: g1",
+      "",
+    ].join("\n"), "utf8");
+    const w = capture();
+    const code = await runSandboxCommand({
+      headless: true,
+      scenario: "SC-WEB-FAIL-001",
+      scenarioModules: { echo: createEchoModule },
+      scenariosDir,
+      lines: [],
+      stdout: w.stdout,
+      stderr: w.stderr,
+    });
+    assert.equal(code, 1, "a failing startup scenario must exit non-zero");
+    const parsed = w.buckets.out.trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(parsed[0].ok, true);
+    assert.equal(parsed[0].result.ok, false);
+    assert.ok(parsed[0].result.diff.length > 0);
   });
 });
 

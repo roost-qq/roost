@@ -165,19 +165,39 @@ export async function createSandboxSession(options: SandboxRuntimeOptions = {}):
       await handle.dispose();
     }
   };
-  const sendAndCollect = async (input: { text: string; senderId?: string }): Promise<{ id: string; replies: string[] }> => {
-    const before = subscription.log.size();
-    const id = handle.runtime.local!.send({
-      text: input.text,
-      sender: input.senderId === undefined ? undefined : { id: input.senderId },
-    });
-    await handle.runtime.whenIdle();
-    const replies = subscription.log
-      .list(Number.MAX_SAFE_INTEGER)
-      .slice(before)
-      .filter((event) => event.kind === "outbound")
-      .map((event) => event.text);
-    return { id, replies };
+  /**
+   * Reply attribution: each request matches only events with an event-seq
+   * watermark strictly greater than the newest event recorded before its
+   * inbound send. Sends are serialized (one request fully drains before the
+   * next starts), so concurrent requests cannot see each other's replies and
+   * the watermark survives log eviction (bounded at `limit` events).
+   */
+  let sendQueue: Promise<unknown> = Promise.resolve();
+  const sendAndCollect = (input: { text: string; senderId?: string }): Promise<{ id: string; replies: string[] }> => {
+    const run = async (): Promise<{ id: string; replies: string[] }> => {
+      const watermark = subscription.log.list(Number.MAX_SAFE_INTEGER).at(-1)?.seq ?? 0;
+      const id = handle.runtime.local!.send({
+        text: input.text,
+        sender: input.senderId === undefined ? undefined : { id: input.senderId },
+      });
+      await handle.runtime.whenIdle();
+      const seen = new Set<string>();
+      const replies: string[] = [];
+      for (const event of subscription.log.list(Number.MAX_SAFE_INTEGER)) {
+        if (event.seq <= watermark) continue;
+        if (event.kind !== "outbound") continue;
+        if (seen.has(event.id)) continue;
+        seen.add(event.id);
+        replies.push(event.text);
+      }
+      return { id, replies };
+    };
+    const result = sendQueue.then(run, run);
+    sendQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   };
   return {
     runtime: handle.runtime,

@@ -5,7 +5,7 @@
  * runs a fully isolated host (fake provider, isolated data dir, no real
  * credentials) with a WebUI or a headless line-delimited JSON protocol.
  * Exit codes: 2 for usage errors (in `@roost/cli`), 1 for config/startup
- * failure, 0 for graceful shutdown.
+ * failure or a failed startup `--scenario`, 0 for graceful shutdown.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -354,27 +354,34 @@ function bindScenarioTools(tools: SandboxServerTools): SandboxToolBox {
   };
 }
 
+/**
+ * Runs the startup `--scenario` (id or path). Returns whether it succeeded:
+ * a thrown error or a failed scenario (`result.ok === false`) counts as
+ * failure, which the caller turns into a non-zero exit code.
+ */
 async function runStartupScenario(
   tools: SandboxToolBox,
   scenario: string,
   options: SandboxCommandOptions,
   io: IoWriters,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const isId = tools.listScenarios().some((entry) => entry.id === scenario);
     const result = await tools.runScenario(isId ? { id: scenario } : { path: scenario });
     io.writeOut(`${JSON.stringify({ ok: true, event: "scenario", result })}\n`);
+    return result.ok !== false;
   } catch (error) {
     const payload = error instanceof UiWebError
       ? { ok: false, event: "scenario", error: { code: error.code, message: error.message } }
       : { ok: false, event: "scenario", error: { code: SCENARIO_ERROR_RUN, message: scrub(error instanceof Error ? error.message : String(error), envSecrets(options)) } };
     io.writeOut(`${JSON.stringify(payload)}\n`);
+    return false;
   }
 }
 
-async function runSandboxHeadless(session: SandboxSession, options: SandboxCommandOptions, io: IoWriters): Promise<number> {
+async function runSandboxHeadless(session: SandboxSession, tools: SandboxToolBox, options: SandboxCommandOptions, io: IoWriters): Promise<number> {
   const source = options.lines !== undefined ? linesSource(options.lines) : stdinSource();
-  const headless = createSandboxHeadless({ session, output: io.writeOut, input: source });
+  const headless = createSandboxHeadless({ session, output: io.writeOut, input: source, scenarios: { list: tools.listScenarios, run: tools.runScenario } });
   await headless.run();
   return 0;
 }
@@ -417,9 +424,15 @@ export async function runSandboxCommand(options: SandboxCommandOptions = {}): Pr
     return reportFailure(error, options, io);
   }
   try {
-    if (options.scenario !== undefined) await runStartupScenario(tools, options.scenario, options, io);
-    if (options.headless === true) return await runSandboxHeadless(session, options, io);
-    return await runSandboxWebUi({ session, tools, options, io, logger });
+    const scenarioOk = options.scenario === undefined
+      ? true
+      : await runStartupScenario(tools, options.scenario, options, io);
+    if (options.headless === true) {
+      const headlessCode = await runSandboxHeadless(session, tools, options, io);
+      return scenarioOk ? headlessCode : 1;
+    }
+    const webCode = await runSandboxWebUi({ session, tools, options, io, logger });
+    return scenarioOk ? webCode : 1;
   } finally {
     await session.dispose();
   }
