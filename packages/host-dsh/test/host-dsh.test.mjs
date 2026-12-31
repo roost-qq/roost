@@ -272,6 +272,35 @@ test("effect failure preserves the original error even when cleanup dispose reje
   });
 });
 
+test("effect registration preserves the DSH context as this for this-sensitive hosts", async () => {
+  await withTempDir(async (dir) => {
+    const ctx = createFakeCtx();
+    const hostCleanups = [];
+    let receivedSetup;
+    ctx.effect = function (setup) {
+      // Real Cordis hosts track registrations on the context itself; a detached
+      // call leaves `this` undefined and would fail registration or lose the
+      // cleanup. The guard doubles as the reproduction of #34.
+      if (this !== ctx) throw new Error("effect must be called on the DSH context");
+      receivedSetup = setup;
+      const cleanup = setup();
+      if (typeof cleanup === "function") hostCleanups.push(cleanup);
+      return () => {};
+    };
+    const dispose = await apply(ctx, { dataDir: dir });
+    assert.equal(typeof receivedSetup, "function");
+    assert.equal(hostCleanups.length, 1, "this-sensitive host recorded the runtime disposer");
+
+    const kernel = ctx.__roostHost.kernel;
+    await dispose();
+    assert.equal(kernel.fibers.length, 0, "runtime dispose released the kernel");
+    assert.equal(hostCleanups.length, 1, "runtime dispose does not consume host-owned cleanups");
+
+    for (const cleanup of hostCleanups.splice(0)) await cleanup();
+    assert.equal(kernel.fibers.length, 0);
+  });
+});
+
 test("DSH entry exports follow the plugin convention", () => {
   assert.equal(name, "roost-host");
   assert.ok(Array.isArray(inject));

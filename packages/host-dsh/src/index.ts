@@ -65,7 +65,10 @@ async function registerEffect(
   dispose: HostDshDisposer,
 ): Promise<void> {
   try {
-    const registration = effect(() => dispose);
+    // Call the effect as a method of the DSH context: real Cordis hosts (and
+    // `this`-sensitive mocks) read registration state from `this`, so a
+    // detached call would silently lose cleanups.
+    const registration = effect.call(ctx, () => dispose);
     if (isThenable(registration)) await registration;
   } catch (error) {
     await runtime.dispose().catch(() => {

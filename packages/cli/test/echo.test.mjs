@@ -231,7 +231,14 @@ test("startEcho waits for async apply and adapter ready before reporting listeni
     clientSecret: "secret",
     module: {
       name: "delayed-adapter",
-      apply: () => applyGate.promise.then(() => () => { applyClosed = true; }),
+      apply(ctx) {
+        ctx.provide("adapter.qq-official@1", {
+          id: "app",
+          send: async (message) => ({ id: "x" }),
+          close: async () => { applyClosed = true; },
+        });
+        return applyGate.promise.then(() => () => { applyClosed = true; });
+      },
     },
     logger: (line) => logs.push(line),
   });
@@ -324,6 +331,69 @@ test("startEcho rejects with bounded errors and cleans up on adapter failure or 
     assert.equal(cleaned, true, item.name);
     assert.deepEqual(logs, [], item.name);
   }
+});
+
+test("startEcho refuses to report listening when the adapter provides no sendable bot service", async () => {
+  const cases = [
+    {
+      name: "no service at all",
+      pattern: /roost echo: adapter did not provide a sendable bot service \(adapter\.qq-official@1\)/,
+      build: (onCleanup) => ({
+        name: "serviceless-adapter",
+        apply(ctx) {
+          ctx.effect(() => () => onCleanup());
+          return () => onCleanup();
+        },
+      }),
+    },
+    {
+      name: "service without a send function",
+      pattern: /roost echo: adapter did not provide a sendable bot service \(adapter\.qq-official@1\)/,
+      build: (onCleanup) => ({
+        name: "unsendable-adapter",
+        apply(ctx) {
+          ctx.provide("adapter.qq-official@1", { id: "app", close: async () => onCleanup() });
+          return () => onCleanup();
+        },
+      }),
+    },
+  ];
+  for (const item of cases) {
+    const logs = [];
+    let cleaned = false;
+    const module = item.build(() => { cleaned = true; });
+    await assert.rejects(
+      () => startEcho({ appId: "app", clientSecret: "secret", module, logger: (line) => logs.push(line) }),
+      item.pattern,
+      item.name,
+    );
+    assert.equal(cleaned, true, `${item.name}: cleanup is bounded`);
+    assert.deepEqual(logs, [], `${item.name}: no listening output`);
+  }
+});
+
+test("startEcho still reports listening when the bot service provides send without a ready promise", async () => {
+  const logs = [];
+  let closed = false;
+  const { dispose } = await startEcho({
+    appId: "app",
+    clientSecret: "secret",
+    module: {
+      name: "plain-adapter",
+      apply(ctx) {
+        ctx.provide("adapter.qq-official@1", {
+          id: "app",
+          send: async () => ({ id: "x" }),
+          close: async () => { closed = true; },
+        });
+        return () => { closed = true; };
+      },
+    },
+    logger: (line) => logs.push(line),
+  });
+  assert.deepEqual(logs, ["roost echo: listening as app"], "normal path output is unchanged");
+  await dispose();
+  assert.equal(closed, true);
 });
 
 const cliModuleUrl = new URL("../src/cli.ts", import.meta.url).href;

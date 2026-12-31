@@ -105,6 +105,17 @@ class StateStore internal constructor(
         if (problem != null) throw IllegalStateException("store: refusing to persist invalid state: $problem")
         val state = serialize()
         verifySerialized(state)
+        // The reader rejects files above MAX_STATE_BYTES (DefaultStoreFileOps.read),
+        // so a larger state must never reach disk: both the primary file and the
+        // backup would be unreadable after restart. Check before any write and
+        // keep the previous readable state (main and backup) untouched.
+        val byteSize = state.text.toByteArray(Charsets.UTF_8).size.toLong()
+        if (byteSize > MAX_STATE_BYTES) {
+            throw IllegalStateException(
+                "store: serialized state is $byteSize bytes, above the ${MAX_STATE_BYTES} byte limit; " +
+                    "remove entries before flushing (nothing was written)",
+            )
+        }
         ops.writeAtomic(file, state.text)
         ops.writeAtomic(backupFile, state.text)
         return JSONObject()

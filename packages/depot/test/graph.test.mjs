@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createGraph, why, findOrphans, planAutoremove, planCleanup, removeNodes } from "../src/index.ts";
+import { applyCleanupPlan, cleanupPlanMatches, createGraph, why, findOrphans, planAutoremove, planCleanup, removeNodes } from "../src/index.ts";
 
 function graphOf(input = {}) {
   return createGraph({
@@ -125,13 +125,13 @@ test("planCleanup removes expired entries unless they are in use", () => {
     { name: "old-in-use", version: "0.3.0", createdAt: now - 90 * day },
   ];
   assert.deepEqual(planCleanup(entries, { now, retentionDays: 30, inUse: ["old-in-use"] }), [
-    { name: "old-a", version: "0.1.0" },
+    { name: "old-a", version: "0.1.0", createdAt: now - 31 * day },
   ]);
   assert.deepEqual(planCleanup(entries, { now, retentionDays: 0 }), [
-    { name: "old-a", version: "0.1.0" },
-    { name: "edge", version: "0.1.0" },
-    { name: "fresh", version: "0.2.0" },
-    { name: "old-in-use", version: "0.3.0" },
+    { name: "old-a", version: "0.1.0", createdAt: now - 31 * day },
+    { name: "edge", version: "0.1.0", createdAt: now - 30 * day },
+    { name: "fresh", version: "0.2.0", createdAt: now - 2 * day },
+    { name: "old-in-use", version: "0.3.0", createdAt: now - 90 * day },
   ]);
 });
 
@@ -144,7 +144,72 @@ test("planCleanup never treats missing or non-numeric createdAt as expired", () 
     { name: "nan-created", version: "0.3.0", createdAt: Number.NaN },
     { name: "string-created", version: "0.4.0", createdAt: "0" },
   ];
-  assert.deepEqual(planCleanup(entries, { now, retentionDays: 30 }), [{ name: "expired", version: "0.1.0" }]);
+  assert.deepEqual(planCleanup(entries, { now, retentionDays: 30 }), [
+    { name: "expired", version: "0.1.0", createdAt: now - 40 * day },
+  ]);
+});
+
+test("planCleanup carries createdAt so same name@version records stay distinguishable", () => {
+  const now = 1_000_000_000_000;
+  const day = 86400000;
+  const expired = { name: "dup", version: "1.0.0", createdAt: now - 40 * day };
+  const fresh = { name: "dup", version: "1.0.0", createdAt: now - 1 * day };
+  assert.deepEqual(planCleanup([fresh, expired], { now, retentionDays: 30 }), [
+    { name: "dup", version: "1.0.0", createdAt: expired.createdAt },
+  ]);
+});
+
+test("applyCleanupPlan removes exactly the timestamp-identified entry when duplicates share name and version", () => {
+  const expired = { name: "dup", version: "1.0.0", createdAt: 100 };
+  const fresh = { name: "dup", version: "1.0.0", createdAt: 200 };
+  const plan = [{ name: "dup", version: "1.0.0", createdAt: 100 }];
+  // New record first in the lock: the stale name+version match must not remove it.
+  const applied = applyCleanupPlan([fresh, expired], plan);
+  assert.deepEqual(applied.removed, [expired]);
+  assert.deepEqual(applied.kept, [fresh]);
+  assert.equal(cleanupPlanMatches(plan, applied.removed), true);
+
+  // Reverse order removes the same logical record.
+  const reversed = applyCleanupPlan([expired, fresh], plan);
+  assert.deepEqual(reversed.removed, [expired]);
+  assert.deepEqual(reversed.kept, [fresh]);
+});
+
+test("applyCleanupPlan removes every duplicate when all copies share the same timestamp", () => {
+  const first = { name: "dup", version: "1.0.0", createdAt: 100 };
+  const second = { name: "dup", version: "1.0.0", createdAt: 100 };
+  const plan = [
+    { name: "dup", version: "1.0.0", createdAt: 100 },
+    { name: "dup", version: "1.0.0", createdAt: 100 },
+  ];
+  const applied = applyCleanupPlan([first, second], plan);
+  assert.deepEqual(applied.removed, [first, second]);
+  assert.equal(cleanupPlanMatches(plan, applied.removed), true);
+
+  // A single planned slot removes exactly one of the identical copies.
+  const partial = applyCleanupPlan([first, second], [{ name: "dup", version: "1.0.0", createdAt: 100 }]);
+  assert.equal(partial.removed.length, 1);
+  assert.equal(cleanupPlanMatches([{ name: "dup", version: "1.0.0", createdAt: 100 }], partial.removed), true);
+});
+
+test("applyCleanupPlan keeps entries whose timestamp does not match the plan", () => {
+  const entries = [
+    { name: "mod", version: "1.0.0", createdAt: 100 },
+    { name: "mod", version: "1.0.0", createdAt: 200 },
+    { name: "mod", version: "1.0.0", createdAt: 300 },
+  ];
+  const applied = applyCleanupPlan(entries, [{ name: "mod", version: "1.0.0", createdAt: 200 }]);
+  assert.deepEqual(applied.removed, [entries[1]]);
+  assert.deepEqual(applied.kept, [entries[0], entries[2]]);
+});
+
+test("applyCleanupPlan and cleanupPlanMatches keep legacy name+version plans working", () => {
+  const withoutStamp = { name: "legacy", version: "1.0.0" };
+  const withStamp = { name: "legacy", version: "1.0.0", createdAt: 100 };
+  const plan = [{ name: "legacy", version: "1.0.0" }];
+  const applied = applyCleanupPlan([withoutStamp, withStamp], plan);
+  assert.deepEqual(applied.removed, [withoutStamp]);
+  assert.equal(cleanupPlanMatches(plan, applied.removed), true);
 });
 
 test("removeNodes prunes edges on both endpoints and keeps untouched edges", () => {

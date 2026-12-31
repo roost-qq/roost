@@ -92,11 +92,30 @@ function normalizeLock(raw: unknown): LockFile {
   } as unknown as LockFile;
 }
 
+/**
+ * Corruption present in the raw lock file that normalization silently coerced.
+ * Writes must fail closed on these: a forced cleanup or pin would otherwise
+ * persist the normalized (emptied) shape and destroy the original field.
+ */
+const lockProvenance = new WeakMap<LockFile, string | null>();
+
+function detectRawLockCorruption(raw: unknown): string | null {
+  if (!isPlainRecord(raw)) return "lock file root is not a JSON object";
+  for (const key of ["explicit", "pinned", "edges", "installed"] as const) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (value === undefined) continue;
+    if (!Array.isArray(value)) return `lock field "${key}" must be an array`;
+  }
+  return null;
+}
+
 export function readLock(dataDir: string): LockFile {
   const file = join(dataDir, LOCK_FILE);
   if (!existsSync(file)) return emptyLock();
   const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
-  return normalizeLock(raw);
+  const lock = normalizeLock(raw);
+  lockProvenance.set(lock, detectRawLockCorruption(raw));
+  return lock;
 }
 
 export function writeLock(dataDir: string, lock: LockFile): void {
@@ -143,6 +162,15 @@ function loadLock(context: CliContext): LockFile | null {
 }
 
 function saveLock(context: CliContext, lock: LockFile): boolean {
+  const corruption = lockProvenance.get(lock);
+  if (corruption !== undefined && corruption !== null) {
+    writeError({
+      json: context.json,
+      code: "ROOST-E-CLI-008",
+      message: `refusing to write lock file: ${corruption}; fix the lock file manually before running destructive commands`,
+    });
+    return false;
+  }
   try {
     writeLock(context.dataDir, lock);
     return true;

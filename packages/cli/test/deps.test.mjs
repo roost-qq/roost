@@ -187,8 +187,8 @@ test("runDepsCli cleanup plans expired entries and removes them with force", () 
     assert.equal(dryReport.dryRun, true);
     assert.equal(dryReport.retentionDays, 30);
     assert.deepEqual(dryReport.remove, [
-      { name: "old-a", version: "0.1.0" },
-      { name: "old-b", version: "0.2.0" },
+      { name: "old-a", version: "0.1.0", createdAt: now - 40 * DAY },
+      { name: "old-b", version: "0.2.0", createdAt: now - 40 * DAY },
     ]);
     assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), before);
 
@@ -463,7 +463,7 @@ test("roost deps cleanup --dry-run lists expired installed entries", () => {
     assert.equal(res.status, 0);
     const out = JSON.parse(res.stdout);
     assert.equal(out.dryRun, true);
-    assert.deepEqual(out.remove, [{ name: "old-a", version: "0.1.0" }]);
+    assert.deepEqual(out.remove, [{ name: "old-a", version: "0.1.0", createdAt: now - 40 * DAY }]);
     assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), before);
   });
 });
@@ -511,7 +511,9 @@ test("cleanup --force removes exactly the previewed entries and keeps records wi
     const preview = captureIo(() => runDepsCli({ sub: "cleanup", json: true, dataDir: dir }));
     assert.equal(preview.code, 0);
     const previewRemove = JSON.parse(preview.out).remove;
-    assert.deepEqual(previewRemove, [{ name: "old-a", version: "0.1.0" }]);
+    assert.deepEqual(previewRemove, [
+      { name: "old-a", version: "0.1.0", createdAt: now - 40 * DAY },
+    ]);
 
     const forced = captureIo(() => runDepsCli({ sub: "cleanup", force: true, json: true, dataDir: dir }));
     assert.equal(forced.code, 0);
@@ -590,5 +592,108 @@ test("cleanup keeps records missing createdAt when only those entries exist", ()
     assert.deepEqual(JSON.parse(forced.out).remove, []);
     assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), before);
     assert.equal(readLock(dir).installed[0].extra, "kept");
+  });
+});
+
+test("cleanup --force removes the expired record when duplicate name@version entries put the fresh one first", () => {
+  withTempDir((dir) => {
+    const now = Date.now();
+    const expiredCreatedAt = now - 40 * DAY;
+    const freshCreatedAt = now - 1 * DAY;
+    writeFixture(
+      dir,
+      baseLock({
+        installed: [
+          { name: "dup", version: "1.0.0", createdAt: freshCreatedAt, source: "newest" },
+          { name: "dup", version: "1.0.0", createdAt: expiredCreatedAt, source: "oldest" },
+        ],
+      }),
+    );
+
+    const preview = captureIo(() => runDepsCli({ sub: "cleanup", json: true, dataDir: dir }));
+    assert.equal(preview.code, 0);
+    assert.deepEqual(JSON.parse(preview.out).remove, [
+      { name: "dup", version: "1.0.0", createdAt: expiredCreatedAt },
+    ]);
+
+    const forced = captureIo(() => runDepsCli({ sub: "cleanup", force: true, json: true, dataDir: dir }));
+    assert.equal(forced.code, 0);
+    const raw = JSON.parse(readFileSync(join(dir, "roost.lock.json"), "utf8"));
+    assert.deepEqual(raw.installed, [
+      { name: "dup", version: "1.0.0", createdAt: freshCreatedAt, source: "newest" },
+    ]);
+    assert.deepEqual(raw.explicit, ["pack-echo"]);
+    assert.deepEqual(raw.pinned, []);
+  });
+});
+
+test("cleanup and pin refuse to write when the raw lock file has corrupted array fields", () => {
+  withTempDir((dir) => {
+    const now = Date.now();
+    const corruptPinned = JSON.stringify(
+      {
+        explicit: ["pack-echo"],
+        pinned: { "pinned-mod": true },
+        edges: [{ from: "ghost", to: "orphan-a", range: "*" }],
+        installed: [{ name: "old-a", version: "0.1.0", createdAt: now - 40 * DAY }],
+      },
+      null,
+      2,
+    ) + "\n";
+    writeFileSync(join(dir, "roost.lock.json"), corruptPinned, "utf8");
+
+    const cleanup = captureIo(() => runDepsCli({ sub: "cleanup", force: true, json: true, dataDir: dir }));
+    assert.equal(cleanup.code, 2);
+    assert.equal(JSON.parse(cleanup.err).error.code, "ROOST-E-CLI-008");
+    assert.match(JSON.parse(cleanup.err).error.message, /refusing to write lock file: lock field "pinned" must be an array/);
+    assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), corruptPinned);
+
+    const pin = captureIo(() => runModulePinCli({ action: "pin", name: "extra", json: true, dataDir: dir }));
+    assert.equal(pin.code, 2);
+    assert.equal(JSON.parse(pin.err).error.code, "ROOST-E-CLI-008");
+    assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), corruptPinned);
+    assert.equal(JSON.parse(corruptPinned).pinned["pinned-mod"], true, "original pinned object survives byte-identical");
+
+    const autoremove = captureIo(() => runDepsCli({ sub: "autoremove", force: true, json: true, dataDir: dir }));
+    assert.equal(autoremove.code, 2);
+    assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), corruptPinned);
+  });
+});
+
+test("writes fail closed for other corrupted array fields while reads keep working", () => {
+  withTempDir((dir) => {
+    const corruptExplicit = JSON.stringify(
+      { explicit: "pack-echo", pinned: [], edges: [], installed: [] },
+      null,
+      2,
+    ) + "\n";
+    writeFileSync(join(dir, "roost.lock.json"), corruptExplicit, "utf8");
+
+    const why = captureIo(() => runDepsCli({ sub: "why", arg: "pack-echo", json: true, dataDir: dir }));
+    assert.equal(why.code, 1, "reads still work on normalized data but nothing references the module");
+
+    const pin = captureIo(() => runModulePinCli({ action: "pin", name: "x", json: true, dataDir: dir }));
+    assert.equal(pin.code, 2);
+    assert.match(JSON.parse(pin.err).error.message, /lock field "explicit" must be an array/);
+    assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), corruptExplicit);
+  });
+});
+
+test("cleanup --force preserves a healthy pinned array and unrelated lock fields", () => {
+  withTempDir((dir) => {
+    const now = Date.now();
+    writeFixture(
+      dir,
+      baseLock({
+        pinned: ["pinned-mod", "another"],
+        installed: [{ name: "old-a", version: "0.1.0", createdAt: now - 40 * DAY }],
+      }),
+    );
+    const forced = captureIo(() => runDepsCli({ sub: "cleanup", force: true, json: true, dataDir: dir }));
+    assert.equal(forced.code, 0);
+    const raw = JSON.parse(readFileSync(join(dir, "roost.lock.json"), "utf8"));
+    assert.deepEqual(raw.pinned, ["pinned-mod", "another"]);
+    assert.deepEqual(raw.explicit, ["pack-echo"]);
+    assert.deepEqual(raw.edges, [{ from: "pack-echo", to: "adapter-qq-official", range: "^1.0.0" }]);
   });
 });

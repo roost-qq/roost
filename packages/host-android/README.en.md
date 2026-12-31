@@ -4,7 +4,7 @@ title: host-android minimal Android shell
 lang: en
 type: package-readme
 status: draft
-updated: 2026-12-31
+updated: 2027-01-01
 summary: Runs the same @roost/kernel in QuickJS-ng and verifies service injection, event roundtrip, reversible cleanup, storage persistence and lifecycle.
 tags: [host, android, shell, verification]
 related: [HOST-ANDROID-README]
@@ -77,7 +77,7 @@ APK output: `packages/host-android/android/app/build/outputs/apk/debug/app-debug
 | `IO_ERROR` | Read failure (permissions/disk/directory placeholder/oversized) | No backup, no overwrite; original preserved | Rejected (`IllegalStateException`, read-only) |
 | `FUTURE_VERSION` | Version greater than 1 (primary or backup) | No backup, no recovery, no downgrade overwrite; original preserved | Rejected (`IllegalStateException`, read-only) |
 
-- Nested validation: every entry value must be strict JSON; `boots` is a non-negative integer, `lastBoot` is `{at: non-negative number, uuid: non-empty string, bootCount: non-negative integer}`, `lastStop` is `{at: non-negative number, bootCount: non-negative integer}`, and unknown keys may hold any valid JSON. `put` rejects invalid JSON or field types; `flush` re-validates all entries and verifies the serialized output parses before writing. Writes use a unique temp file (`<name>.<uuid>.tmp`) + `fsync` + atomic rename, clean up the temp file on failure and leave the target untouched.
+- Nested validation: every entry value must be strict JSON; `boots` is a non-negative integer, `lastBoot` is `{at: non-negative number, uuid: non-empty string, bootCount: non-negative integer}`, `lastStop` is `{at: non-negative number, bootCount: non-negative integer}`, and unknown keys may hold any valid JSON. `put` rejects invalid JSON or field types; `flush` re-validates all entries, verifies the serialized output parses before writing, and checks the serialized UTF-8 byte size against the 1 MiB read limit — oversized states are rejected before any write (primary and backup stay untouched) and the store remains writable once the state shrinks. Writes use a unique temp file (`<name>.<uuid>.tmp`) + `fsync` + atomic rename, clean up the temp file on failure and leave the target untouched.
 - On startup `shell.js` validates `boots`/`lastBoot`/`lastStop` with the same rules: invalid values never throw, are reset to defaults and are reported as `stateStatus: "corrupt"` with `stateIssues` (key names only, no values). When storage is read-only, write failures are caught, the report shows `lastFlush.ok=false` and records `storage:write-failed`, never claiming success; `HostLifecycle` skips flushing read-only storage on stop and logs the reason.
 - File probe: `RoostShell.start()` writes `probe/last-boot.txt` (with a UTF-8 marker) in the private directory, reads it back and compares the exact content. Only an existing file with matching content yields `probe.ok`/report `ok: true`; missing file, non-persisted write, content mismatch or read/write exceptions return `ok: false` with a readable `reason`, and `HostLifecycle.start()` treats that as a failed start and cleans up half-initialized resources.
 
