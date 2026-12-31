@@ -1,7 +1,7 @@
 {
   "name": "@roost/qq-face",
   "version": "0.1.0",
-  "description": "Roost QQ official face semantics: system face code table, ext decoding, inbound tag normalization and 0x14+faceId outbound codec",
+  "description": "Roost QQ official face semantics: system face code table, ext decoding, inbound tag normalization, outbound face planning and face image URL mapping (no 0x14 outbound encoding)",
   "license": "MPL-2.0",
   "type": "module",
   "main": "./dist/index.js",

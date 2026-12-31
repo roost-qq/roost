@@ -97,7 +97,7 @@ message.received
 - Missing adapter: counts `ignored:no-adapter`; account mismatch: counts `ignored:adapter-account-mismatch` and sends nothing; missing capabilities degrade to `markdown: false` and `maxTextLen: 2000`.
 - `dispose`: removes the `message.received` listener and the `agent@1`/metrics services, clears queues and pacing state, and is idempotent; in-flight work checks the disposed flag after the model returns and before sending, and incomplete turns write no history.
 - Every chunk of a group reply carries a `reply` segment pointing to the original inbound `id`; newer group inbounds cannot reattach later chunks to a different `msg_id`.
-- `extractMessageText` renders `face` segments with the same placeholder as the adapter outbound path, `[face:<faceType>]` (`[face]` when missing), safely ignores mention/image and other non-text segments, and `buildReplyMessage` keeps structured `reply` + `text` segments.
+- `extractMessageText` renders `face` segments with the canonical display text `【表情: 名称】`/`[表情包: 名称]` (safe placeholder `[表情]` when unknown), matching adapter inbound rendering, safely ignores mention/image and other non-text segments, and `buildReplyMessage` keeps structured `reply` + `text` segments.
 
 ## Markdown downgrade and splitting rules
 
@@ -169,7 +169,7 @@ ctx.plugin(agentCommandModule, {
 
 ## QQ face syntax
 
-The default system prompt teaches the model to express QQ system faces as `【表情: 名称】` in the body (full/half-width colon and whitespace tolerated, aliases supported); the adapter encodes them into native QQ faces on outbound. `[表情包: 名称]`/`[表情包]` only marks sticker messages the counterpart sent — context only, stripped on outbound. Legacy `[face:N]` placeholders are no longer produced and are removed from historical text on outbound.
+The default system prompt teaches the model to express QQ system faces as `【表情: 名称】` in the body (full/half-width colon and whitespace tolerated, aliases supported); the adapter sends system faces as QQ official rich-media image messages (`msg_type:7`) on outbound and degrades to plain text with face marks stripped when images are unavailable, upload fails or image outbound is disabled (no more `0x14` native encoding). `[表情包: 名称]`/`[表情包]` only marks sticker messages the counterpart sent — context only, stripped on outbound. Legacy `[face:N]` placeholders are no longer produced and are removed from historical text on outbound.
 ## Current-message source context (sourceContext)
 
 Every model request injects the platform-neutral source context as a separate `system` message right before the current user turn (never mixed into user content, never written to session storage, history entries carry no source):

@@ -15,7 +15,7 @@
 | R-001 | `spdx-and-license` | 源文件带 `// SPDX-License-Identifier: MPL-2.0`（shebang 文件第 2 行），包与 manifest `license` 为 `MPL-2.0`。 | `check:spdx`（并入 `check:gates`） | active |
 | R-002 | `naming` | 包名、模块名、服务契约、事件与错误码遵循 `docs/conventions/naming.md`，禁止冒号服务名与默认导出。 | 代码评审 + 后续 lint | active |
 | R-003 | `scenario-coverage` | 功能完成须附正常、边界、权限拒绝、故障降级、模块交互五类场景 YAML，`expect` 必填且须含跨租户/故障注入/跨模块负向路径；`roost audit --tests` 必须落地并接入 `check:gates`。 | `roost audit --tests`（已落地为 `check:gates` 的 `tests-audit`，见 PM-0002） | active |
-| R-004 | `qq-face-text` | QQ 官方表情入站为 `<faceType=...>` 原始文本串，渲染与出站前须统一处理，禁止原样透传。 | 待补场景 | active |
+| R-004 | `qq-face-text` | QQ 官方表情入站为 `<faceType=...>` 原始文本串，渲染与出站前须统一处理，禁止原样透传；出站禁止 `0x14`，系统表情走富媒体图片并安全降级。 | 单测/端到端 + 真机冒烟待复测 | active |
 | R-005 | `coverage-source` | 覆盖率按 TS 源（`packages/*/src/*.ts`）统计，禁止只统计 `dist/*.js`。 | `check:gates` + Codecov patch | active |
 | R-006 | `fail-closed-boundaries` | 身份（限定 `platform:id` 与无冒号纯 id 分离）、复合键编码、未支持配置/保留字段显式拒绝、安全控制 fail-closed（写后确认、读异常拒绝）。 | 代码评审 + 负向测试（lint/校验后续落地） | active |
 | R-007 | `atomic-module-lifecycle` | 模块安装/生命周期原子化：任一步失败逆序回滚，不留监听/服务/定时器；内核 `apply` 失败自动执行 disposer。 | 失败注入测试 + 内核机制任务 | active |

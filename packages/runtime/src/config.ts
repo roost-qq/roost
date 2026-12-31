@@ -9,6 +9,7 @@ import { RuntimeError } from "./errors.js";
 
 export type RuntimeMode = "qq" | "local";
 export type AdapterId = "local" | "qq";
+export type FaceImagesMode = "auto" | "off";
 
 export const DEFAULT_CHAT_BOT_ID = "local-bot";
 export const DEFAULT_READY_TIMEOUT_MS = 15_000;
@@ -22,6 +23,8 @@ export const RUNTIME_ENV_KEYS = [
   "ROOST_AI_MAX_RETRIES",
   "ROOST_QQ_APP_ID",
   "ROOST_QQ_CLIENT_SECRET",
+  "ROOST_QQ_FACE_IMAGES",
+  "ROOST_QQ_FACE_IMAGE_DIR",
   "ROOST_DATA_DIR",
   "ROOST_OWNERS",
   "ROOST_ADMINS",
@@ -47,6 +50,11 @@ export interface QqRuntimeConfig {
   clientSecret: string;
 }
 
+export interface FaceImagesRuntimeConfig {
+  mode: FaceImagesMode;
+  localDir?: string;
+}
+
 export interface RuntimeConfigSummary {
   mode: RuntimeMode;
   model: string;
@@ -57,6 +65,8 @@ export interface RuntimeConfigSummary {
   adapters: AdapterId[];
   groupDefaultEnabled: boolean;
   chatBotId: string;
+  qqFaceImages: FaceImagesMode;
+  qqFaceImageDir: string | null;
   modules: string[];
 }
 
@@ -72,6 +82,7 @@ export interface ResolvedRuntimeConfig {
   systemPrompt?: string;
   readyTimeoutMs: number;
   adapters: AdapterId[];
+  faceImages: FaceImagesRuntimeConfig;
   summary: RuntimeConfigSummary;
 }
 
@@ -91,6 +102,8 @@ export interface RuntimeConfigOverrides {
   systemPrompt: string;
   readyTimeoutMs: number;
   adapters: AdapterId[];
+  faceImages: FaceImagesMode;
+  faceImageDir: string;
 }
 
 export interface LoadRuntimeConfigInput {
@@ -275,6 +288,28 @@ function buildSystemPrompt(value: unknown): string | undefined {
   return value;
 }
 
+function buildFaceImagesMode(value: unknown): FaceImagesMode {
+  if (value === undefined) return "auto";
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === "auto" || trimmed === "off") return trimmed;
+  }
+  invalid('ROOST_QQ_FACE_IMAGES must be "auto" or "off"');
+}
+
+function buildFaceImageDir(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.trim().length === 0) {
+    invalid("ROOST_QQ_FACE_IMAGE_DIR must be a non-empty path when set");
+  }
+  const trimmed = value.trim();
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const code = trimmed.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) invalid("ROOST_QQ_FACE_IMAGE_DIR must not contain control characters");
+  }
+  return trimmed;
+}
+
 export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig, "summary">; dataDir?: string }): RuntimeConfigSummary {
   const { config, dataDir } = input;
   const adapterModules = config.adapters.map((id) => (id === "local" ? "adapter-local" : "adapter-qq-official"));
@@ -288,6 +323,8 @@ export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig,
     adapters: [...config.adapters],
     groupDefaultEnabled: config.groupDefaultEnabled,
     chatBotId: config.chatBotId,
+    qqFaceImages: config.faceImages.mode,
+    qqFaceImageDir: config.faceImages.localDir ?? null,
     modules: [
       "host-node",
       "storage-sqlite",
@@ -318,7 +355,14 @@ function resolveCommon(env: Record<string, string | undefined>, overrides: Parti
       min: 1,
     }) ?? DEFAULT_READY_TIMEOUT_MS,
     adapters: resolveAdapters({ mode, value: overrides.adapters }),
+    faceImages: buildFaceImages({ env, overrides }),
   };
+}
+
+function buildFaceImages(input: { env: Record<string, string | undefined>; overrides: Partial<RuntimeConfigOverrides> }): FaceImagesRuntimeConfig {
+  const mode = buildFaceImagesMode(pick({ env: input.env, overrides: input.overrides, key: "ROOST_QQ_FACE_IMAGES", field: "faceImages" }));
+  const localDir = buildFaceImageDir(pick({ env: input.env, overrides: input.overrides, key: "ROOST_QQ_FACE_IMAGE_DIR", field: "faceImageDir" }));
+  return localDir === undefined ? { mode } : { mode, localDir };
 }
 
 export function loadRuntimeConfig(input: LoadRuntimeConfigInput): ResolvedRuntimeConfig {

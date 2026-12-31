@@ -32,6 +32,8 @@ related: [PKG-RUNTIME-EN, PKG-UI-CLI, PKG-ADAPTER-LOCAL]
 | `ROOST_AI_MAX_RETRIES` | 可选 | provider 默认 2 | 非负整数 |
 | `ROOST_QQ_APP_ID` | `qq` 适配器启用时必需 | — | 非空字符串（非密钥，listening 中可见） |
 | `ROOST_QQ_CLIENT_SECRET` | `qq` 适配器启用时必需 | — | 非空字符串；进入 `secrets` 脱敏表，绝不外显 |
+| `ROOST_QQ_FACE_IMAGES` | 可选 | `auto` | 表情图片出站模式：`auto`（按需下载/上传图片表情）或 `off`（关闭图片出站，全部剥离为纯文本，除 QQ API 外不发网络请求）；其他值显式拒绝（`ROOST-E-RUNTIME-002`） |
+| `ROOST_QQ_FACE_IMAGE_DIR` | 可选 | 空 | 本地表情图目录（`<faceId>.png`/`<faceId>.jpg` 覆盖，优先级最高）；非空路径、不含控制字符，写入摘要 `qqFaceImageDir` |
 | `ROOST_DATA_DIR` | 可选 | `~/.roost`（host-node 解析） | 非空路径；设置后写入摘要 `dataDir` |
 | `ROOST_OWNERS` | 可选 | 空 | 逗号分隔 `platform:id` 或纯 id（如 `local:local-user`）；条目非空、无空白/控制字符且符合身份语法 |
 | `ROOST_ADMINS` | 可选 | 空 | 同 `ROOST_OWNERS` |
@@ -40,7 +42,7 @@ related: [PKG-RUNTIME-EN, PKG-UI-CLI, PKG-ADAPTER-LOCAL]
 | `ROOST_SYSTEM_PROMPT` | 可选 | agent-command 默认提示词 | 字符串（允许空串表示不发 system 消息） |
 | `ROOST_READY_TIMEOUT_MS` | 可选 | `15000` | 正整数毫秒，约束启动/就绪等待 |
 
-`summary`（`RuntimeConfigSummary`）字段：`mode`、`model`、`baseUrl`（仅 `协议://主机[:端口]`，剥掉 userinfo/path/query/hash）、`dataDir`、`owners`（数量）、`admins`（数量）、`adapters`、`groupDefaultEnabled`、`chatBotId`、`modules`（装配的模块名列表）。摘要绝不包含 `apiKey`、`clientSecret` 或 `Authorization` 头。
+`summary`（`RuntimeConfigSummary`）字段：`mode`、`model`、`baseUrl`（仅 `协议://主机[:端口]`，剥掉 userinfo/path/query/hash）、`dataDir`、`owners`（数量）、`admins`（数量）、`adapters`、`groupDefaultEnabled`、`chatBotId`、`qqFaceImages`（`auto`/`off`）、`qqFaceImageDir`（未设置时 `null`）、`modules`（装配的模块名列表）。摘要绝不包含 `apiKey`、`clientSecret` 或 `Authorization` 头。
 
 ## `createRoostRuntime(options)`
 

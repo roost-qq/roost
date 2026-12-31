@@ -173,3 +173,59 @@ test("loadRuntimeConfig validates input object shapes", () => {
   assert.throws(() => loadRuntimeConfig({ env: [], mode: "local" }), /env must be an object/);
   assert.throws(() => loadRuntimeConfig({ env: AI_ENV, mode: "local", overrides: "x" }), /overrides must be an object/);
 });
+
+test("face image configuration defaults to auto with no local directory and appears in the summary", () => {
+  const config = loadRuntimeConfig({ env: { ...AI_ENV }, mode: "local" });
+  assert.deepEqual(config.faceImages, { mode: "auto" });
+  assert.equal(config.summary.qqFaceImages, "auto");
+  assert.equal(config.summary.qqFaceImageDir, null);
+});
+
+test("face image env variables are allowlisted, trimmed and exposed in the redacted summary", () => {
+  const config = loadRuntimeConfig({
+    env: {
+      ...AI_ENV,
+      ROOST_QQ_APP_ID: "app",
+      ROOST_QQ_CLIENT_SECRET: "secret-value-123",
+      ROOST_QQ_FACE_IMAGES: " off ",
+      ROOST_QQ_FACE_IMAGE_DIR: "  /opt/roost/faces  ",
+    },
+    mode: "qq",
+  });
+  assert.deepEqual(config.faceImages, { mode: "off", localDir: "/opt/roost/faces" });
+  assert.equal(config.summary.qqFaceImages, "off");
+  assert.equal(config.summary.qqFaceImageDir, "/opt/roost/faces");
+  assert.equal(JSON.stringify(config.summary).includes("secret-value-123"), false);
+  const auto = loadRuntimeConfig({
+    env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: "AUTO", ROOST_QQ_FACE_IMAGE_DIR: "relative/faces" },
+    mode: "local",
+  });
+  assert.equal(auto.faceImages.mode, "auto");
+  assert.equal(auto.faceImages.localDir, "relative/faces");
+});
+
+test("invalid face image configuration is rejected with code 002 without echoing values", () => {
+  for (const value of ["on", "true", "", "OFF!", "maybe", 123]) {
+    assert.throws(
+      () => loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: value }, mode: "local" }),
+      (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("ROOST_QQ_FACE_IMAGES") && (String(value).length === 0 || !error.message.includes(String(value))),
+    );
+  }
+  for (const value of ["", "   ", "bad\npath", "bad\u0000path", 42]) {
+    assert.throws(
+      () => loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGE_DIR: value }, mode: "local" }),
+      (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("ROOST_QQ_FACE_IMAGE_DIR"),
+    );
+  }
+});
+
+test("face image overrides take precedence over env values", () => {
+  const config = loadRuntimeConfig({
+    env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: "auto", ROOST_QQ_FACE_IMAGE_DIR: "/env/faces" },
+    mode: "local",
+    overrides: { faceImages: "off", faceImageDir: "/override/faces" },
+  });
+  assert.deepEqual(config.faceImages, { mode: "off", localDir: "/override/faces" });
+  assert.equal(config.summary.qqFaceImages, "off");
+  assert.equal(config.summary.qqFaceImageDir, "/override/faces");
+});

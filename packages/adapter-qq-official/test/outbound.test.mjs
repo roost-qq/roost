@@ -44,19 +44,19 @@ test("toQQPayload preserves empty content and supports optional truncation", () 
   assert.equal(truncated.content, "abc");
 });
 
-test("QQ_OFFICIAL_CAPABILITIES declares first-stage text capabilities", () => {
+test("QQ_OFFICIAL_CAPABILITIES declares media upload for face images", () => {
   assert.deepEqual(QQ_OFFICIAL_CAPABILITIES, {
     markdown: false,
     buttons: false,
     recall: false,
     edit: false,
-    mediaUpload: false,
+    mediaUpload: true,
     maxTextLen: 2000,
     rateLimit: 5,
   });
 });
 
-test("toQQPayload encodes structured system face segments into native 0x14 pairs", () => {
+test("toQQPayload strips structured system face segments instead of emitting 0x14", () => {
   const payload = toQQPayload(
     message([
       { type: "text", text: "hi " },
@@ -65,7 +65,8 @@ test("toQQPayload encodes structured system face segments into native 0x14 pairs
       { type: "face", kind: "system", name: "微笑", display: "【表情: 微笑】" },
     ]),
   );
-  assert.deepEqual([...payload.content].map((c) => c.codePointAt(0)), [104, 105, 32, 0x14, 187, 32, 97, 110, 100, 32, 0x14, 14]);
+  assert.equal(payload.content, "hi  and ");
+  assert.equal(payload.content.includes("\u0014"), false);
   assert.equal(payload.content.includes("【表情"), false);
 });
 
@@ -83,14 +84,17 @@ test("toQQPayload renders legacy or unknown face segments as a safe placeholder 
   assert.equal(payload.content.includes("\u0014"), false);
 });
 
-test("toQQPayload encodes canonical markup in text and drops stickers, unknown names and half marks", () => {
+test("toQQPayload strips canonical markup in text and drops stickers, unknown names and half marks", () => {
   const payload = toQQPayload(message([{ type: "text", text: "a【表情: 幽灵】b[表情包: 休息]c【表情: 不存在的脸】d【表情: 微】e" }]));
-  assert.deepEqual([...payload.content].map((c) => c.codePointAt(0)), [97, 0x14, 187, 98, 99, 100, 101]);
+  assert.equal(payload.content, "abcde");
+  assert.equal(payload.content.includes("\u0014"), false);
+  assert.equal(payload.content.includes("【表情"), false);
 });
 
-test("toQQPayload accepts alias names and full/half colons with whitespace", () => {
+test("toQQPayload strips alias names and full/half colons with whitespace", () => {
   const payload = toQQPayload(message([{ type: "text", text: "【表情：强】【表情 :  OK 】" }]));
-  assert.deepEqual([...payload.content].map((c) => c.codePointAt(0)), [0x14, 76, 0x14, 124]);
+  assert.equal(payload.content, "");
+  assert.equal(payload.content.includes("\u0014"), false);
 });
 
 test("toQQPayload removes legacy [face:N] placeholders and residual raw face markup", () => {
@@ -99,7 +103,8 @@ test("toQQPayload removes legacy [face:N] placeholders and residual raw face mar
   const raw = toQQPayload(
     message([{ type: "text", text: 'model <faceType=1,faceId="187",ext="eyJ0ZXh0Ijoi5bm954G1In0="> output' }]),
   );
-  assert.deepEqual([...raw.content].map((c) => c.codePointAt(0)), [109, 111, 100, 101, 108, 32, 0x14, 187, 32, 111, 117, 116, 112, 117, 116]);
+  assert.equal(raw.content, "model  output");
+  assert.equal(raw.content.includes("\u0014"), false);
   const malformed = toQQPayload(message([{ type: "text", text: "bad <faceType= unclosed <faceType=2" }]));
   assert.equal(malformed.content.includes("<faceType="), false);
   assert.equal(malformed.content, "bad  unclosed 2");
@@ -138,12 +143,13 @@ test("toQQPayload honors an injected codec instead of the QQ codec", () => {
   assert.equal(calls.length, 1);
 });
 
-test("toQQPayload truncation is surrogate-safe, pair-safe and sanitizes lone surrogates", () => {
-  // "a" + 0x14 + 187 + "bc": cutting at 2 would leave a dangling 0x14
+test("toQQPayload truncation is surrogate-safe and sanitizes lone surrogates without 0x14 residue", () => {
   const faceCut = toQQPayload(message([{ type: "text", text: "a【表情: 幽灵】bc" }]), { maxTextLen: 2 });
-  assert.equal(faceCut.content, "a");
+  assert.equal(faceCut.content, "ab");
   const faceCut3 = toQQPayload(message([{ type: "text", text: "a【表情: 幽灵】bc" }]), { maxTextLen: 3 });
-  assert.deepEqual([...faceCut3.content].map((c) => c.codePointAt(0)), [97, 0x14, 187]);
+  assert.equal(faceCut3.content, "abc");
+  const control = toQQPayload(message([{ type: "text", text: "a\u0014\u0000b" }]));
+  assert.equal(control.content, "ab");
   const emoji = toQQPayload(message([{ type: "text", text: "😀😀" }]), { maxTextLen: 3 });
   assert.equal(emoji.content, "😀");
   assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emoji.content), false);

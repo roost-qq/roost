@@ -373,7 +373,7 @@ process.stdout.write(JSON.stringify({ disposed }) + "\\n");`;
   assert.match(res.stderr, /roost echo: listening as app-ready/);
 });
 
-test("echo reply encodes real faces natively and never forwards raw markup or legacy placeholders", () => {
+test("echo reply keeps canonical faces in text and toQQPayload strips them without 0x14 or raw markup", () => {
   const withSystemFace = makeMessage({
     segments: [
       { type: "text", text: "hi " },
@@ -384,7 +384,8 @@ test("echo reply encodes real faces natively and never forwards raw markup or le
   const reply = buildEchoReply(withSystemFace, "app");
   assert.equal(reply.segments[0].text, "hi 【表情: 幽灵】 ok");
   const payload = toQQPayload(reply);
-  assert.deepEqual([...payload.content].map((c) => c.codePointAt(0)), [104, 105, 32, 0x14, 187, 32, 111, 107]);
+  assert.equal(payload.content, "hi  ok");
+  assert.equal(payload.content.includes("\u0014"), false);
   assert.equal(payload.content.includes("【表情"), false);
   assert.equal(payload.content.includes("[face:"), false);
 
@@ -415,5 +416,6 @@ test("echo reply encodes real faces natively and never forwards raw markup or le
   const rawMarkerText = makeMessage({ segments: [{ type: "text", text: "raw <faceType=1,faceId=\"187\",ext=\"eyJ0ZXh0Ijoi5bm954G1In0=\"> text" }] });
   const sanitized = toQQPayload(buildEchoReply(rawMarkerText, "app"));
   assert.equal(sanitized.content.includes("<faceType="), false);
-  assert.deepEqual([...sanitized.content].map((c) => c.codePointAt(0)), [114, 97, 119, 32, 0x14, 187, 32, 116, 101, 120, 116]);
+  assert.equal(sanitized.content.includes("\u0014"), false);
+  assert.equal(sanitized.content, "raw  text");
 });

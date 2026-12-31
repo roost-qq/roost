@@ -270,3 +270,40 @@ test("qq adapter apply failure and unready timeout release resources with redact
     }
   });
 });
+
+test("runtime passes face image mode and local directory to the QQ adapter config", async () => {
+  await withTempDir(async (dataDir) => {
+    let captured;
+    const { module } = makeFakeAdapterModule({ captureConfig: (config) => { captured = config; } });
+    const rt = await createRoostRuntime({
+      env: qqEnv(dataDir, { ROOST_QQ_FACE_IMAGES: "off", ROOST_QQ_FACE_IMAGE_DIR: "/opt/faces" }),
+      mode: "qq",
+      adapterModule: module,
+      fetchImpl: aiFetch,
+      readyTimeoutMs: 1000,
+    });
+    assert.equal(captured.faceImages, "off");
+    assert.equal(captured.faceImageDir, "/opt/faces");
+    assert.equal(rt.summary.qqFaceImages, "off");
+    assert.equal(rt.summary.qqFaceImageDir, "/opt/faces");
+    await rt.dispose();
+  });
+});
+
+test("runtime qqOptions face image overrides win over env defaults for tests", async () => {
+  await withTempDir(async (dataDir) => {
+    let captured;
+    const { module } = makeFakeAdapterModule({ captureConfig: (config) => { captured = config; } });
+    const rt = await createRoostRuntime({
+      env: qqEnv(dataDir, { ROOST_QQ_FACE_IMAGES: "auto" }),
+      mode: "qq",
+      adapterModule: module,
+      fetchImpl: aiFetch,
+      qqOptions: { faceImages: "off", faceImageDir: "/custom/faces" },
+      readyTimeoutMs: 1000,
+    });
+    assert.equal(captured.faceImages, "off");
+    assert.equal(captured.faceImageDir, "/custom/faces");
+    await rt.dispose();
+  });
+});

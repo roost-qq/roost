@@ -3,12 +3,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   QQ_FACE_ENCODE_PREFIX,
+  QQ_FACE_IMAGE_ALLOWED_HOSTS,
+  QQ_FACE_IMAGE_MAX_ID,
   QQ_FACE_TABLE,
   decodeFaceChars,
   encodeFaceMarks,
   faceIdByName,
+  faceImageFileName,
+  faceImageUrl,
   faceNameById,
   normalizeFaceTag,
+  planFaceOutbound,
   qqFaceCodec,
   stickerFaceNameFromExt,
   stripAllFaceMarks,
@@ -126,13 +131,11 @@ test("normalizeFaceTag ignores non-string ext payloads instead of echoing them",
   assert.equal(segment.display, "【表情: 幽灵】");
 });
 
-test("encodeFaceMarks maps canonical system marks to 0x14+faceId and tolerates colon/whitespace variants", () => {
-  assert.deepEqual([...encodeFaceMarks({ text: "嗨【表情: 幽灵】" })].map((c) => c.codePointAt(0).toString(16)), ["55e8", "14", "bb"]);
-  assert.deepEqual(
-    [...encodeFaceMarks({ text: "【表情：微笑】【表情 :  微笑 】" })].map((c) => c.codePointAt(0)),
-    [0x14, 14, 0x14, 14],
-  );
-  assert.deepEqual([...encodeFaceMarks({ text: "【表情: 强】" })].map((c) => c.codePointAt(0)), [0x14, 76]);
+test("encodeFaceMarks is a legacy alias that strips marks and never emits 0x14", () => {
+  assert.equal(encodeFaceMarks({ text: "嗨【表情: 幽灵】" }), "嗨");
+  assert.equal(encodeFaceMarks({ text: "【表情：微笑】【表情 :  微笑 】" }), "");
+  assert.equal(encodeFaceMarks({ text: "【表情: 强】" }), "");
+  assert.equal(encodeFaceMarks({ text: "嗨【表情: 幽灵】" }).includes("\u0014"), false);
 });
 
 test("encodeFaceMarks drops unknown names, stickers and truncated tails without residue", () => {
@@ -143,28 +146,101 @@ test("encodeFaceMarks drops unknown names, stickers and truncated tails without 
   assert.equal(encodeFaceMarks({ text: "" }), "");
 });
 
-test("encodeFaceMarks is idempotent over already-encoded text", () => {
+test("encodeFaceMarks never emits control characters and tolerates legacy 0x14 input", () => {
   const once = encodeFaceMarks({ text: "嗨【表情: 幽灵】" });
   assert.equal(encodeFaceMarks({ text: once }), once);
   assert.equal(encodeFaceMarks({ text: "嗨\u0014\u00bb" }), "嗨\u0014\u00bb");
 });
 
-test("stripAllFaceMarks removes every canonical mark without encoding", () => {
+test("stripAllFaceMarks removes every canonical mark (including bare) without encoding", () => {
   assert.equal(stripAllFaceMarks({ text: "a【表情: 幽灵】b[表情包: 休息]c[表情包]d【表情: 微" }), "abcd");
+  assert.equal(stripAllFaceMarks({ text: "x【表情】y【表情: 不存在】z" }), "xyz");
 });
 
-test("decodeFaceChars restores canonical markup from 0x14 pairs and keeps unknown ids", () => {
+test("decodeFaceChars restores canonical markup from legacy 0x14 pairs and keeps unknown ids", () => {
   assert.equal(decodeFaceChars({ text: "嗨\u0014\u00bb" }), "嗨【表情: 幽灵】");
   assert.equal(decodeFaceChars({ text: "a\u0014\u002fb" }), "a\u0014\u002fb");
   assert.equal(decodeFaceChars({ text: "plain" }), "plain");
-  assert.equal(decodeFaceChars({ text: encodeFaceMarks({ text: "【表情: 幽灵】" }) }), "【表情: 幽灵】");
+  assert.equal(decodeFaceChars({ text: "【表情: 幽灵】" }), "【表情: 幽灵】");
 });
 
-test("qqFaceCodec declares QQ capabilities and encodes/strips through the same contract", () => {
+test("qqFaceCodec strips instead of encoding and no longer declares native faces", () => {
   assert.equal(qqFaceCodec.platform, "qq-official");
-  assert.equal(qqFaceCodec.supportsNativeFaces, true);
+  assert.equal(qqFaceCodec.supportsNativeFaces, false);
   assert.equal(qqFaceCodec.markdownSafe, false);
-  assert.equal(qqFaceCodec.renderOutbound("hi 【表情: 幽灵】[表情包: 休息]"), "hi \u0014\u00bb");
+  assert.equal(qqFaceCodec.renderOutbound("hi 【表情: 幽灵】[表情包: 休息]"), "hi ");
+  assert.equal(qqFaceCodec.renderOutbound("hi 【表情: 幽灵】").includes("\u0014"), false);
   assert.equal(qqFaceCodec.stripFaceMarks("hi 【表情: 幽灵】[表情包]"), "hi ");
   assert.equal(QQ_FACE_ENCODE_PREFIX, 0x14);
+});
+
+test("planFaceOutbound returns ordered text/face segments for canonical marks, aliases and colon variants", () => {
+  assert.deepEqual(planFaceOutbound({ text: "嗨【表情: 幽灵】呀" }), [
+    { kind: "text", text: "嗨" },
+    { kind: "face", name: "幽灵", faceId: 187 },
+    { kind: "text", text: "呀" },
+  ]);
+  assert.deepEqual(planFaceOutbound("【表情：强】【表情 :  OK 】"), [
+    { kind: "face", name: "赞", faceId: 76 },
+    { kind: "face", name: "好", faceId: 124 },
+  ]);
+  assert.deepEqual(planFaceOutbound({ text: "a【表情: 幽灵】【表情: 微笑】b" }), [
+    { kind: "text", text: "a" },
+    { kind: "face", name: "幽灵", faceId: 187 },
+    { kind: "face", name: "微笑", faceId: 14 },
+    { kind: "text", text: "b" },
+  ]);
+});
+
+test("planFaceOutbound drops unknown names, stickers, partial tails and bare marks without residue", () => {
+  assert.deepEqual(planFaceOutbound({ text: "a【表情: 不存在的脸】b[表情包: 休息]c[表情包]d【表情: 微" }), [
+    { kind: "text", text: "abcd" },
+  ]);
+  assert.deepEqual(planFaceOutbound({ text: "x【表情】y【表情: 不存在的脸】z" }), [{ kind: "text", text: "xyz" }]);
+  assert.deepEqual(planFaceOutbound({ text: "   " }), []);
+  assert.deepEqual(planFaceOutbound({ text: "" }), []);
+  assert.deepEqual(planFaceOutbound(null), []);
+  assert.equal(planFaceOutbound({ text: "a【表情: 幽灵】b" }).some((s) => s.kind === "text" && /【表情|\[face:|<faceType/.test(s.text)), false);
+});
+
+test("planFaceOutbound cleans legacy [face:N] placeholders and raw <faceType=...> markup", () => {
+  assert.deepEqual(planFaceOutbound({ text: "old [face:4] and [face] tail" }), [{ kind: "text", text: "old  and  tail" }]);
+  assert.deepEqual(
+    planFaceOutbound({ text: 'model <faceType=1,faceId="187",ext="eyJ0ZXh0Ijoi5bm954G1In0="> output' }),
+    [
+      { kind: "text", text: "model " },
+      { kind: "face", name: "幽灵", faceId: 187 },
+      { kind: "text", text: " output" },
+    ],
+  );
+  assert.deepEqual(planFaceOutbound({ text: "bad <faceType= unclosed <faceType=2" }), [{ kind: "text", text: "bad  unclosed 2" }]);
+  assert.deepEqual(planFaceOutbound({ text: '<faceType=4,faceId="0">ok' }), [{ kind: "text", text: "ok" }]);
+});
+
+test("planFaceOutbound strips control characters and sanitizes lone surrogates while keeping newlines", () => {
+  const plan = planFaceOutbound({ text: "a\u0014\u0000b\r\nc\td\uD800e" });
+  assert.deepEqual(plan, [{ kind: "text", text: "ab\nc\td\uFFFDe" }]);
+  assert.equal(planFaceOutbound({ text: "x\u0014\u00bby" }).every((s) => s.kind === "text" && !s.text.includes("\u0014")), true);
+});
+
+test("planFaceOutbound handles many consecutive faces and long text without losing order", () => {
+  const text = `${"【表情: 幽灵】".repeat(20)}${"长".repeat(500)}`;
+  const plan = planFaceOutbound({ text });
+  assert.equal(plan.filter((s) => s.kind === "face").length, 20);
+  const tail = plan[plan.length - 1];
+  assert.equal(tail.kind, "text");
+  assert.equal(tail.text.length, 500);
+});
+
+test("face image mapping helpers derive deterministic QFace URLs and safe file names", () => {
+  assert.equal(faceImageUrl({ faceId: 14 }), "https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png");
+  assert.equal(faceImageUrl(187), "https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png");
+  assert.equal(faceImageUrl({ faceId: -1 }), undefined);
+  assert.equal(faceImageUrl({ faceId: 1.5 }), undefined);
+  assert.equal(faceImageUrl({ faceId: 100000 }), undefined);
+  assert.equal(faceImageFileName({ faceId: 14 }), "14.png");
+  assert.equal(faceImageFileName({ faceId: 14, mime: "image/jpeg" }), "14.jpg");
+  assert.equal(faceImageFileName({ faceId: -3 }), undefined);
+  assert.deepEqual([...QQ_FACE_IMAGE_ALLOWED_HOSTS], ["koishi.js.org", "qzonestyle.gtimg.cn"]);
+  assert.equal(QQ_FACE_IMAGE_MAX_ID, 9999);
 });

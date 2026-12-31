@@ -20,6 +20,7 @@
   "dependencies": {
     "@roost/face-markup": "workspace:*",
     "@roost/qq-face": "workspace:*",
+    "@roost/qq-media": "workspace:*",
     "@roost/sdk": "workspace:*"
   },
   "engines": { "node": ">=24" }
