@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createRuntimeEventLog,
   createSandboxHeadless,
   createSandboxRuntime,
   createSandboxSession,
@@ -213,4 +214,65 @@ test("headless output is pure JSON lines and rejects oversized lines", async () 
   await session.dispose();
   assert.equal(lines.length, 1);
   assert.doesNotThrow(() => JSON.parse(lines[0]));
+});
+
+test("event log eviction keeps the newest events and a monotonically bounded size", () => {
+  const log = createRuntimeEventLog(3);
+  const summaries = [];
+  for (let i = 1; i <= 5; i += 1) {
+    summaries.push(log.append("inbound", {
+      id: `m${i}`,
+      platform: "local",
+      botId: "local-bot",
+      channel: { id: "local", type: "private" },
+      sender: { id: "local-user" },
+      segments: [{ type: "text", text: `t${i}` }],
+      timestamp: i,
+    }));
+  }
+  assert.equal(summaries.map((event) => event.seq).join(","), "1,2,3,4,5", "seq increases across appends even while evicting");
+  assert.equal(log.size(), 3);
+  assert.deepEqual(log.list().map((event) => event.id), ["m3", "m4", "m5"], "only the newest events survive eviction");
+  log.close();
+  assert.equal(log.size(), 0);
+});
+
+test("session.send attributes replies by event seq past the log limit (501+ sends)", async () => {
+  const session = await createSandboxSession({ script: (request) => `reply:${request.lastUserText}` });
+  try {
+    for (let i = 1; i <= 501; i += 1) {
+      const delivery = await session.send({ text: `m${i}` });
+      assert.deepEqual(delivery.replies, [`reply:m${i}`], `send #${i} must return exactly its own reply`);
+    }
+    assert.ok(session.events().length <= 1000, "the event log stays bounded at its limit");
+    const events = session.events();
+    assert.ok(events.length > 0, "the newest events remain inspectable");
+    assert.equal(events.at(-1).kind, "outbound", "the last recorded event is the latest reply");
+  } finally {
+    await session.dispose();
+  }
+});
+
+test("concurrent session.send calls isolate their own replies", async () => {
+  const session = await createSandboxSession({ script: (request) => `reply:${request.lastUserText}` });
+  try {
+    const [a, b] = await Promise.all([
+      session.send({ text: "A-req" }),
+      session.send({ text: "B-req" }),
+    ]);
+    assert.deepEqual(a.replies, ["reply:A-req"], "request A must not receive request B's reply");
+    assert.deepEqual(b.replies, ["reply:B-req"], "request B must not receive request A's reply");
+    const [one, two] = await Promise.all([
+      session.send({ text: "one" }),
+      session.send({ text: "two" }),
+    ]);
+    assert.deepEqual(one.replies, ["reply:one"]);
+    assert.deepEqual(two.replies, ["reply:two"]);
+    const inbound = session.events().filter((event) => event.kind === "inbound").length;
+    const outbound = session.events().filter((event) => event.kind === "outbound").length;
+    assert.equal(inbound, 4, "each request recorded exactly one inbound event (bounded log may evict older ones)");
+    assert.ok(outbound >= 4, "each request produced its own outbound reply");
+  } finally {
+    await session.dispose();
+  }
 });

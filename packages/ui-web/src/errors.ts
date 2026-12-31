@@ -13,6 +13,7 @@ export type UiWebErrorCode =
   | "ROOST-E-WEB-007" // static asset not found / forbidden path
   | "ROOST-E-WEB-008" // server unavailable (shutting down)
   | "ROOST-E-WEB-009" // internal error (details withheld)
+  | "ROOST-E-WEB-010" // request Host not in the loopback allow-list
   | "ROOST-E-SANDBOX-001" // scenario not found / scenario tools unavailable
   | "ROOST-E-SANDBOX-002" // headless malformed or unknown command
   | "ROOST-E-SANDBOX-003" // sandbox startup / data dir failure
@@ -28,6 +29,7 @@ const STATUS_BY_CODE: Record<UiWebErrorCode, number> = {
   "ROOST-E-WEB-007": 404,
   "ROOST-E-WEB-008": 503,
   "ROOST-E-WEB-009": 500,
+  "ROOST-E-WEB-010": 403,
   "ROOST-E-SANDBOX-001": 404,
   "ROOST-E-SANDBOX-002": 400,
   "ROOST-E-SANDBOX-003": 500,

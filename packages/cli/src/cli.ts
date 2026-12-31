@@ -148,14 +148,16 @@ async function dispatchSandbox(options: CliOptions): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  const scenarioModules = { echo: (await import("./echo.js")).createEchoModule };
+  // Single shared scenario module registry (`test:scenario` uses the same):
+  // the sandbox must run the same scenario surface, never a drifting subset.
+  const { SCENARIO_MODULES } = await import("./scenario.js");
   process.exitCode = await runSandboxCommand({
     json: options.json,
     port,
     headless: options.headless === true,
     scenario: options.scenario,
     dataDir: options.dataDir,
-    scenarioModules,
+    scenarioModules: SCENARIO_MODULES,
   });
 }
 function printVersion(info: CliInfo, json: boolean): number {
