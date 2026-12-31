@@ -161,7 +161,7 @@
       "lang": "zh-CN",
       "type": "reference",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "glossary",
         "terminology"
@@ -171,7 +171,7 @@
         "GLOSSARY-EN"
       ],
       "path": "docs/GLOSSARY.md",
-      "hash": "3b3d03da9b0f3b8387d7668db68b2da7713e160c9d515891c3102276d06f8f0e"
+      "hash": "92366136bbccc48a34c854bb8921100fbdc4202c391d7f747ef0aee0e216ca5e"
     },
     {
       "id": "GLOSSARY-EN",
@@ -179,7 +179,7 @@
       "lang": "en",
       "type": "reference",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "glossary",
         "terminology"
@@ -189,7 +189,7 @@
         "GLOSSARY"
       ],
       "path": "docs/GLOSSARY.en.md",
-      "hash": "df6979868810dc5f381941f16ba6658855ccdb808453e87be02648a600b4b616"
+      "hash": "a7be6725c87f7e0193333948acf8f8e61f570c73f70fbeff6f19d9eec4b6bb9f"
     },
     {
       "id": "PM-0001",
@@ -275,39 +275,39 @@
       "lang": "zh-CN",
       "type": "plan",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "roost",
         "plan",
         "architecture",
         "governance"
       ],
-      "summary": "Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.5 增补模块粒度、功能包与依赖清理、跨平台身份与统一会话、会话作用域与兼容模块）。",
+      "summary": "Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.6 将定位升级为模块化、多平台、多模态智能体运行时，并补充输入/输出扩展面与演进预留原则）。",
       "related": [
         "ROOST-PLAN-001-EN"
       ],
       "path": "docs/plan/product-plan-v1.3.md",
-      "hash": "b499d779bcd24d1d55b5aa93a659e0f5713784fcef2b9a8e809e1c267ed75b05"
+      "hash": "5dec0b21cb10b28f27175358319773e0269c56bcfd12696587596a8e36474e89"
     },
     {
       "id": "ROOST-PLAN-001-EN",
-      "title": "Roost Product Line Plan (English Summary)",
+      "title": "Roost Product Plan (English Summary)",
       "lang": "en",
       "type": "plan-summary",
       "status": "active",
-      "updated": "2026-12-30",
+      "updated": "2026-12-31",
       "tags": [
         "roost",
         "plan",
         "architecture",
         "governance"
       ],
-      "summary": "English summary of the Roost product line plan (v1.5; adds module granularity, packs and dependency cleanup, cross-platform identity and unified sessions, session scopes and compatibility modules); the Chinese main text prevails on differences.",
+      "summary": "English summary of the Roost product plan (v1.6; positions Roost as a modular, multi-platform, multimodal agent runtime and adds input/output extensibility and evolution-headroom principles); the Chinese main text prevails on differences.",
       "related": [
         "ROOST-PLAN-001"
       ],
       "path": "docs/plan/product-plan-v1.3.en.md",
-      "hash": "3e38ebfea0860cbf194c8e2b9937cb8095c6d09ffb1bae8ba64e64ad18f5292d"
+      "hash": "56349d20a0c2b618525b3dc2566b786c34269f9a586d8c90f0d1199f9c641c00"
     }
   ]
 }
