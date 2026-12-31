@@ -1,25 +1,25 @@
 ---
 id: ROOST-PLAN-001-EN
-title: Roost Product Line Plan (English Summary)
+title: Roost Product Plan (English Summary)
 lang: en
 type: plan-summary
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [roost, plan, architecture, governance]
-summary: English summary of the Roost product line plan (v1.5; adds module granularity, packs and dependency cleanup, cross-platform identity and unified sessions, session scopes and compatibility modules); the Chinese main text prevails on differences.
+summary: English summary of the Roost product plan (v1.6; positions Roost as a modular, multi-platform, multimodal agent runtime and adds input/output extensibility and evolution-headroom principles); the Chinese main text prevails on differences.
 related: [ROOST-PLAN-001]
 translationOf: ROOST-PLAN-001
 ---
 
-# Roost Product Line Plan (English Summary)
+# Roost Product Plan (English Summary)
 
 > This English edition is a summary and key-table companion to the Chinese main text ([product-plan-v1.3.md](./product-plan-v1.3.md), ROOST-PLAN-001, v1.5). Where the two differ, the Chinese main text prevails.
 
 | Document | Value |
 |---|---|
 | Document ID | ROOST-PLAN-001-EN |
-| Version | v1.5 (adds module granularity, packs and dependency cleanup, cross-platform identity and unified sessions, session scopes and compatibility modules; summary) |
-| Release date | 2026-12-30 |
+| Version | v1.6 (repositions Roost as a modular, multi-platform, multimodal agent runtime; adds input/output extensibility and evolution-headroom principles; summary) |
+| Release date | 2026-12-31 |
 | Scope | Roost kernel, module system, marketplace and distributions |
 | Companion | Chinese edition: [product-plan-v1.3.md](./product-plan-v1.3.md) |
 | Maintained by | Roost core maintainers |
@@ -28,7 +28,7 @@ translationOf: ROOST-PLAN-001
 
 ### 1.1 Positioning
 
-Roost is a multi-platform, modular bot product line. Its core is a headless runtime kernel (`roost-core`) that neither depends on a UI nor binds to a shell. Every capability — shells, UIs, platform adapters, AI providers, agent runtimes, features and storage — is delivered as a removable module. Every distribution (CLI edition, WebUI edition, Windows / macOS / Linux desktop apps, DSH plugin, mobile apps, server container) is the result of combining the same kernel with a set of modules, declared as a Flavor manifest rather than maintained as a separate code line.
+Roost is a modular, multi-platform, multimodal **agent runtime** product line. Its core is a headless runtime kernel (`roost-core`) that neither depends on a UI nor binds to a shell. Every capability — shells, UIs, platform adapters, AI providers, agent runtimes, input/output codecs and capability negotiation, features and storage — is delivered as a removable module. It is not limited to chat bots: the input side keeps a platform-neutral extension surface for voice, image, files, sensors and events, while the output side keeps structured output intents and capability negotiation for text, speech, image, actions, devices and webhooks; 0.1 validates the kernel path vertically through the chat loop, and later directions plug in through the extension surfaces. Every distribution (CLI edition, WebUI edition, Windows / macOS / Linux desktop apps, DSH plugin, mobile apps, server container) is the result of combining the same kernel with a set of modules, declared as a Flavor manifest rather than maintained as a separate code line.
 
 Product name: **Roost**. Repositories use the `roost-*` prefix.
 
@@ -45,12 +45,12 @@ Product name: **Roost**. Repositories use the `roost-*` prefix.
 | Bilingual (zh/en) | Paired docs (`foo.md` + `foo.en.md`); site `/zh` and `/en`; glossary as single source of translation; `ctx.i18n` and module locale files; bilingual UI, CLI, errors and marketplace cards | Docs pairing and i18n-key gates pass; no residual text after switching language |
 | Contributor-friendly | Bilingual CONTRIBUTING and four tutorials; `roost dev` sandbox with `adapter-sandbox`; `roost new` / `roost test` / `roost publish`; staged CI feedback; 48h first response | New developer runs `roost dev` within 30 minutes of following CONTRIBUTING |
 | Automated | Single sources of truth (source, manifests, changesets, glossary); Actions and scripts generate docs, schemas, market index, checksums, changelogs, installers and site; `check:gen` re-runs generators with no diff | No manual sync changes in PRs; one merge completes the release pipeline |
-| Extensible / headroom | Versioned contracts; unknown manifest fields and `x-*` slots preserved; extensible enums; isolation tiers upgradeable in place; extensible message segments; multi-source feeds; migration framework; feature flags; staged rollout; plugin points | Adding a tier, channel, quality level or platform requires no change to existing module manifests |
+| Extensible / headroom | Versioned contracts; unknown manifest fields and `x-*` slots preserved; extensible enums; isolation tiers upgradeable in place; extensible message segments; platform-neutral input/output extension surface (multimodal Input Envelope, Output Intent/Output Sink and capability negotiation); multi-source feeds; migration framework; feature flags; staged rollout; plugin points; visible, adjustable prompts and configuration | Adding a tier, channel, quality level, platform, input modality or output sink requires no change to existing module manifests or core; unsupported inputs/outputs degrade or reject explicitly |
 
 ### 1.3 Scope
 
-- **Phase 0.x**: Windows / macOS / Linux, CLI edition, WebUI edition, DSH plugin form, core module migration, marketplace and Depot, bilingual documentation.
-- **Later**: Android standalone, iOS companion, custom bundle build service, WASM isolation tier, cloud sync, commercial modules.
+- **Phase 0.x**: Windows / macOS / Linux, CLI edition, WebUI edition, DSH plugin form, core module migration, marketplace and Depot, bilingual documentation; input/output extension contracts (reserved for multimodal inputs and multiple output sinks).
+- **Later**: Android standalone, iOS companion, custom bundle build service, WASM isolation tier, cloud sync, commercial modules; voice, vision, sensors, devices and automation outputs plug in through the extension surface.
 
 ### 1.4 Glossary
 
@@ -60,6 +60,11 @@ Product name: **Roost**. Repositories use the `roost-*` prefix.
 | 外壳 | shell | Process entry and host API implementation (`host-node`, `host-desktop`, …) |
 | 模块 | module | Removable unit declared by a manifest |
 | 适配器 | adapter | Platform I/O module (`adapter-qq-official`) |
+| 机器人 | bot | Platform-side account/bot instance (e.g. a QQ bot), not the project positioning itself |
+| 多模态 | multimodal | Support for text/voice/image/file/sensor/event inputs and outputs |
+| 模态 | modality | Content form of input/output (text/audio/image/file/sensor/event, etc.) |
+| 输入信封 | Input Envelope | Platform-neutral normalized input event (source, modality, content, attachments, trust level) |
+| 输出意图 / 输出端 | Output Intent / Output Sink | Structured output request and its delivery implementation (text/speech/image/actions/devices/webhooks, etc.) |
 | 智能体运行时 | agent runtime | Conversation orchestration (`agent-builtin`, `agent-dsh`) |
 | 组合包 | flavor | Preset combination of kernel and modules |
 | 依赖中枢 | Depot | Unified dependency declaration, resolution, fetching and mounting |
