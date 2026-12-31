@@ -8,7 +8,7 @@ R-003
 
 ## 来源
 
-规划文档 §2.23–§2.26、001/002 验收遗漏（真机群 @ 与 gateway 故障路径覆盖不足）、复盘 `PM-0001`、复盘 `PM-0002`（审查暴露跨租户/故障注入/跨模块交互场景缺失且门禁长期待落地）。
+规划文档（ROOST-PLAN-001）§2.23–§2.26、首轮交付验收遗漏（真机群 @ 与 gateway 故障路径覆盖不足）、复盘 `PM-0001`、复盘 `PM-0002`（审查暴露跨租户/故障注入/跨模块交互场景缺失且门禁长期待落地）。
 
 ## 规则描述
 
@@ -23,11 +23,11 @@ R-003
 - `scenario-classes`：`scenarios/README.md` 场景清单与文件双向一致且 id 一致，类别属于五类（`权限拒绝/静默`、`权限拒绝/来源隔离` 等子类计入 `权限拒绝`），每个有场景的模块五类齐全且至少有一条真实负向场景（`权限拒绝*`、`when` 非空、`expect` 为 `silent:true` 或非空 `replies`，且非占位）；
 - `scenario-count`：至少存在一个场景文件且其余场景检查全部通过（防止空目录假绿）。
 
-`--json` 输出结构化报告，违规退出码 1、用法错误 2、全绿 0。负向来源隔离场景 `SC-ADAPTER-QQ-008`（非 `qq-official` 平台消息被 echo 忽略）须在验收中通过改坏实证（撤销来源过滤后场景必须失败）。场景运行器、测试夹具与基础对话场景由 006 / 机制任务 / 后续批次实施；验收时主会话检查负向场景实际运行且能拦截改坏。
+`--json` 输出结构化报告，违规退出码 1、用法错误 2、全绿 0。负向来源隔离场景 `SC-ADAPTER-QQ-008`（非 `qq-official` 平台消息被 echo 忽略）须在验收中通过改坏实证（撤销来源过滤后场景必须失败）。场景运行器、测试夹具与基础对话场景由后续机制批次实施；验收时验收方检查负向场景实际运行且能拦截改坏。
 
 ## 生效版本
 
-0.1.0（规则即刻生效；`tests-audit` 门禁已随 023 落地）。
+0.1.0（规则即刻生效；`tests-audit` 门禁已接入 `check:gates`）。
 
 ## 状态
 
@@ -35,4 +35,4 @@ active
 
 ## 相关文档
 
-`scenarios/README.md`、`docs/postmortems/0001-qq-echo-legacy-gaps.md`、`docs/postmortems/0002-first-review-p1-postmortem.md`、`Roost产品线规划-v1.0.md` §2.23–§2.26。
+`scenarios/README.md`、`docs/postmortems/0001-qq-echo-legacy-gaps.md`、`docs/postmortems/0002-first-review-p1-postmortem.md`、规划文档（ROOST-PLAN-001）§2.23–§2.26。

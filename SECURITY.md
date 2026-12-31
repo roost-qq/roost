@@ -13,6 +13,8 @@ Please report vulnerabilities privately via GitHub Security Advisories or the se
 
 ## Response
 
-- 24 小时内确认，72 小时内初评；
+- 24 小时内确认，48 小时内首次实质响应，72 小时内初评；
 - 修复后发布公告与受影响版本表；
 - 确认后按流程分配 CVE 编号。
+
+（48 小时一般指一般合并请求的首次响应；安全报告以本节时限为准。）

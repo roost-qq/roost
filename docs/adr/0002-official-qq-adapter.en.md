@@ -30,7 +30,7 @@ The first platform target is the QQ Official Bot (QQ Open Platform). The adapter
 3. Capability declaration: `markdown`, `buttons`, `recall`, `edit`, `mediaUpload`, `maxTextLen`, `rateLimit`; feature modules degrade accordingly.
 4. Credentials (`appId`, `clientSecret`) come from the kernel secret store and never appear in logs or exported reports.
 5. **Only the QQ Official Bot is implemented initially**; OneBot, Telegram, Satori and others become separate modules on the same `adapter@1` contract, with no multi-platform branches inside this module.
-6. The layering and naming follow aurabot V2 (MIT); the implementation is rewritten under MPL-2.0 with attribution in `CREDITS.json`.
+6. The layering and naming follow aurabot V2 (MIT); the implementation is rewritten under MPL-2.0 with attribution kept in the release-stage `CREDITS.json` artifact (the repository currently embeds no third-party code; `CREDITS.json` is generated with the first release that includes third-party components).
 
 ## Consequences
 

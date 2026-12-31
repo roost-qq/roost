@@ -12,7 +12,7 @@ Coverage accounting audit in task 003 (PR #9) and the measurement requirements o
 
 ## Rule
 
-Code coverage must be accounted against TypeScript source files (`packages/*/src/*.ts`); when tests execute against build artifacts, lcov `SF:` entries must be mapped back to the corresponding TS sources. Reporting coverage solely for `dist/*.js` compiled artifacts, or substituting artifact coverage for source coverage, is prohibited. CI runs the test suite once to emit both junit and lcov reports; Codecov patch checks and coverage thresholds use the same source accounting, with patch coverage at or above 85%.
+Code coverage must be accounted against TypeScript source files (`packages/*/src/*.ts`); tests run TypeScript sources directly through the type-stripping loader and coverage is accounted on those sources (there is currently no dist→TS mapping step; if tests ever execute against build artifacts, lcov `SF:` entries must be mapped back to the corresponding TS sources). Reporting coverage solely for `dist/*.js` compiled artifacts, or substituting artifact coverage for source coverage, is prohibited. CI runs the test suite once to emit both junit and lcov reports; Codecov patch checks and coverage thresholds use the same source accounting, with patch coverage at or above 85%.
 
 ## Gate / Test
 

@@ -14,7 +14,7 @@ translationOf: CONV-BOUNDARIES
 
 # Boundary and secure-default conventions
 
-This convention details `R-006`–`R-009` for the kernel, SDK, all official modules and shells; code review, task briefs and the acceptance checklist all enforce it.
+This convention details `R-006`–`R-009` for the kernel, SDK, all official modules and shells; code review, change descriptions and the acceptance checklist all enforce it.
 
 ## 1. Identity and key encoding (R-006)
 
@@ -78,4 +78,4 @@ Every feature/fix touching these boundaries must add failing-first negative test
 8. Cancellation/timeout/bounded cleanup (never-resolving streams/cancel/waits, abort mid-chunk, abort during backoff, dispose abort);
 9. Cross-module composition scenarios (negative paths involving at least two merged modules).
 
-During acceptance the main session must construct these probes independently (not merely rerun tests) and confirm re-injecting the old defect is intercepted by tests.
+During acceptance the acceptor must construct these probes independently (not merely rerun tests) and confirm re-injecting the old defect is intercepted by tests.

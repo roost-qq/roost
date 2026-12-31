@@ -1,6 +1,6 @@
 # Roost
 
-> Roost is a modular, cross-platform bot runtime: one headless kernel plus removable modules.
+> Roost is a modular, multi-platform, multimodal agent runtime: one headless kernel plus removable modules for chat, voice, vision, sensors, tools and device/automation outputs.
 
 ## Core docs
 
@@ -10,7 +10,7 @@
 - [docs/CODEMAP.md](docs/CODEMAP.md) — generated package map
 - [docs/GLOSSARY.md](docs/GLOSSARY.md) · [docs/GLOSSARY.en.md](docs/GLOSSARY.en.md)
 - [docs/adr/0001-monorepo-and-kernel-contract.md](docs/adr/0001-monorepo-and-kernel-contract.md)
-- [docs/plan/product-plan-v1.3.md](docs/plan/product-plan-v1.3.md) · [product plan (en)](docs/plan/product-plan-v1.3.en.md) — product line plan (v1.5)
+- [docs/plan/product-plan-v1.6.md](docs/plan/product-plan-v1.6.md) · [product plan (en)](docs/plan/product-plan-v1.6.en.md) — product plan (v1.6, modular multi-platform multimodal agent runtime)
 
 ## By task
 
@@ -18,12 +18,12 @@
 - Change manifest / message model / contracts: `packages/sdk/src/index.ts`, `packages/sdk/schemas/manifest.schema.json`
 - Change dependency resolution: `packages/depot/src/index.ts`
 - Change Host API: `packages/host-node/src/index.ts`
-- Change CLI: `packages/cli/src/cli.ts`
+- Change CLI: `packages/cli/src/cli.ts` (dispatch) and `packages/ui-cli/src/**` (command catalog/audit/run/chat/serve/sandbox)
 - Contribute: [CONTRIBUTING.md](CONTRIBUTING.md) · [CONTRIBUTING.en.md](CONTRIBUTING.en.md)
 - Security: [SECURITY.md](SECURITY.md)
 
 ## Hard constraints
 
 - TypeScript source, `tsc`-emitted JS in `dist/`; tests run on TS sources (Node native type stripping) and `dist` is smoke-tested via CLI.
-- Zero runtime dependencies for kernel and base packages (`dependencies` empty or `workspace:*`); `node:*` imports only in `host-node` and `cli`, `node:crypto` only in `depot`, none in kernel / sdk / adapters / test-kit.
+- Zero runtime dependencies for kernel and base packages (`dependencies` empty or `workspace:*`); direct `node:*` imports follow the L1 allowlist (`NODE_ALLOWLIST` in `scripts/check-l1.mjs`): `host-node` and `cli` unrestricted, `depot` only `node:crypto`, `ui-cli` only `node:fs`/`node:path`, `ui-web` only `node:http`/`node:fs`/`node:path`/`node:url`/`node:os`; none in kernel / sdk / adapters / test-kit.
 - Generated files (`docs/CODEMAP.md`, `docs/index.json`) are never hand-edited; run `pnpm check:gen`.

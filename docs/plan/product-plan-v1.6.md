@@ -4,9 +4,9 @@ title: Roost 产品线规划
 lang: zh-CN
 type: plan
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [roost, plan, architecture, governance]
-summary: Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.5 增补模块粒度、功能包与依赖清理、跨平台身份与统一会话、会话作用域与兼容模块）。
+summary: Roost 新线内核、模块体系、市场、质量与治理的正式规划（中文主文，v1.6 将定位升级为模块化、多平台、多模态智能体运行时，并补充输入/输出扩展面与演进预留原则）。
 related: [ROOST-PLAN-001-EN]
 ---
 
@@ -15,18 +15,18 @@ related: [ROOST-PLAN-001-EN]
 | 文档信息 | 内容 |
 |---|---|
 | 文档编号 | ROOST-PLAN-001 |
-| 版本 | v1.5（增补模块粒度、功能包与依赖清理、跨平台身份与统一会话、会话作用域与兼容模块） |
-| 发布日期 | 2026-12-30 |
+| 版本 | v1.6（定位升级为模块化、多平台、多模态智能体运行时；补充输入/输出扩展面与演进预留原则） |
+| 发布日期 | 2026-12-31 |
 | 适用范围 | Roost 新线内核、模块体系、市场与发行 |
-| 文档语言 | 中文主文（英文版 [product-plan-v1.3.en.md](./product-plan-v1.3.en.md) 为摘要与关键表对照，差异以中文主文为准） |
-| 文档性质 | 独立主文（`type: plan`），不适用普通文档 400 行上限；索引按 `(id, lang)` 唯一 |
+| 文档语言 | 中文主文（英文版 [product-plan-v1.6.en.md](./product-plan-v1.6.en.md) 为摘要与关键表对照，差异以中文主文为准） |
+| 文档性质 | 独立主文（`type: plan`），与英文摘要（`type: plan-summary`）均不适用普通文档 400 行上限；索引按 `(id, lang)` 唯一 |
 | 维护 | Roost 核心维护组 |
 
 ## 1. 概述
 
 ### 1.1 产品定位
 
-Roost 是一条面向多平台的模块化机器人产品线。其核心是一个不依赖界面、不绑定外壳的运行时内核（`roost-core`），全部能力——外壳、界面、平台适配、AI 接入、智能体运行时、功能与存储——均以可装卸模块提供。任意发行形态都是"同一内核 + 一组模块"的组合结果：纯命令行版、WebUI 版、Windows / macOS / Linux 独立软件、DSH 插件、移动端应用、服务端容器，均通过组合包（Flavor）清单声明，而非独立代码线。
+Roost 是一个模块化、多平台、多模态的**智能体运行时（Agent Runtime）**产品线。其核心是一个不依赖界面、不绑定外壳的运行时内核（`@roost/kernel`，位于单仓 `roost-qq/roost`），全部能力——外壳、界面、平台适配、AI 接入、智能体运行时、输入/输出编解码与能力协商、功能与存储——均以可装卸模块提供。它面向的不只是聊天机器人：输入侧为语音/图像/文件/传感器/事件等通路保留平台中立的扩展面，输出侧为文本/语音/图像/动作/设备/Webhook 等输出端保留结构化输出意图与能力协商；0.1 以聊天闭环纵向验证整条内核链路，后续方向按扩展面逐步接入。任意发行形态都是"同一内核 + 一组模块"的组合结果：纯命令行版、WebUI 版、Windows / macOS / Linux 独立软件、DSH 插件、移动端应用、服务端容器，均通过组合包（Flavor）清单声明，而非独立代码线。
 
 产品名定为 **Roost**。仓库统一使用 `roost-*` 前缀。
 
@@ -43,31 +43,36 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | 优化好 | 快、省、稳且不回退 | 性能预算纳入 CI 基准测试；模块懒加载；流式直通；连接复用；SQLite WAL；缓存与背压；重负载下放 worker / 独立进程；内置指标 | 预算表（§2.10）每项均有基准测试；普通 PR 看趋势告警，候选发布对固定基准复测阻断 |
 | AI 友好 | 任何 AI 阅读仓库即可定位、修改并验证 | 根目录与每包 `AGENTS.md`；`llms.txt`；JSON Schema 全量发布；类型即文档；统一错误码与修复提示；`--json` 内省命令；固定模块目录布局；脚手架自带契约测试；文档带 front-matter 与机器可读索引 `docs/index.json` | 未接触仓库的 AI 仅凭 `AGENTS.md` 与模块文档即可完成适配器新增、功能修改与测试修复 |
 | 中英双语 | 文档、界面、错误信息、术语全双语 | 文档配对文件；站点 `/zh` 与 `/en`；术语表统一译法；内核 `ctx.i18n` 与模块语言包；界面、CLI、错误、市场卡片双语 | 文档与语言键双门禁全绿；切换语言后无残留 |
-| 开发者友好 | 新开发者半天内可提交首个合并请求 | 双语贡献指南与四篇开发教程；`roost dev` 沙箱与模拟平台适配器；`roost new` / `roost test` / `roost publish` 一条命令；CI 分阶段反馈；维护者 48 小时首响；翻译贡献通道 | 新开发者按贡献指南 30 分钟内跑通 `roost dev`；外部请求 48 小时内获得首次响应 |
+| 开发者友好 | 新开发者半天内可提交首个合并请求 | 双语贡献指南与四篇开发教程；`roost dev` 沙箱与模拟平台适配器；`roost new` / `roost test` / `roost publish` 一条命令；CI 分阶段反馈；维护者 48 小时首响（PR 一般响应；安全报告按 §6.3 时限）；翻译贡献通道 | 新开发者按贡献指南 30 分钟内跑通 `roost dev`；外部请求 48 小时内获得首次响应 |
 | 自动化 | 能生成的绝不手改，源头唯一 | 源头仅为源码、清单、变更集与术语表；Action 与脚本生成文档、Schema、市场索引、校验和、变更日志、安装包与站点；`check:gen` 重跑比对无差异 | 合并请求中不出现手工同步改动；`check:gen` 全绿；一次合并完成发版全链路 |
-| 可扩展 / 留冗余 | 当前不实现的能力，先预留接口与字段 | 契约版本化；清单保留未知字段与 `x-*` 扩展位；枚举保留扩展值；隔离档可原地升级；消息段可扩展；多源 feed；迁移框架；特性开关；灰度配置；插件点 | 新增隔离档、发布通道、质量等级或平台时无需改动既有模块清单；旧配置与新字段共存 |
+| 可扩展 / 留冗余 | 当前不实现的能力，先预留接口与字段；面向多平台、多模态与多输出端演进 | 契约版本化；清单保留未知字段与 `x-*` 扩展位；枚举保留扩展值；隔离档可原地升级；消息段可扩展；**平台中立的输入/输出扩展面（多模态 Input Envelope、Output Intent/Output Sink 与能力协商）；** 多源 feed；迁移框架；特性开关；灰度配置；插件点；提示词与配置可见可调 | 新增隔离档、发布通道、质量等级、平台、输入模态或输出端时无需改动既有模块清单或核心；旧配置与新字段共存；不支持的输入/输出能力显式降级/拒绝 |
 
 ### 1.3 范围
 
-- **首期（0.x）**：桌面三端（Windows / macOS / Linux）、纯 CLI 版、WebUI 版、DSH 插件形态、核心模块迁移、市场与依赖中枢、双语文档体系。
-- **后续**：Android 独立版、iOS 伴侣端、自定义组合构建服务、WASM 隔离档、云同步、商业化模块。
+- **首期（0.x）**：桌面三端（Windows / macOS / Linux）、纯 CLI 版、WebUI 版、DSH 插件形态、核心模块迁移、市场与依赖中枢、双语文档体系；输入/输出扩展面契约（多模态输入与多输出端预留）。
+- **后续**：Android 独立版、iOS 伴侣端、自定义组合构建服务、WASM 隔离档、云同步、商业化模块；语音/图像/传感器/设备与自动化输出等按扩展面接入。
 
 ### 1.4 术语表
 
 | 中文 | English | 说明 |
 |---|---|---|
-| 内核 | kernel | `roost-core`，无界面、不绑定外壳的运行时 |
+| 内核 | kernel | `@roost/kernel`，无界面、不绑定外壳的运行时 |
 | 外壳 | shell | 进程入口与宿主接口实现，如 `host-node`、`host-desktop` |
 | 模块 | module | 可装卸单元，清单声明类型、权限、依赖与平台 |
 | 适配器 | adapter | 平台消息收发模块，如 `adapter-qq-official` |
-| 智能体运行时 | agent runtime | 对话编排模块，如 `agent-builtin`、`agent-dsh` |
+| 智能体运行时 | agent runtime | 模型驱动、带上下文/工具/会话的运行时主体（对话为一类场景，不限于聊天） |
+| 机器人 | bot | 平台侧账户/机器人实例（如 QQ 机器人），不等同于项目整体定位 |
+| 多模态 | multimodal | 支持文本/语音/图像/文件/传感器/事件等多种输入与输出形态 |
+| 模态 | modality | 输入/输出的内容形态（text/audio/image/file/sensor/event 等） |
+| 输入信封 | Input Envelope | 平台中立的标准化输入事件（来源、模态、内容、附件、信任级别）；为后续输入/输出抽象规划的预留契约 |
+| 输出意图 / 输出端 | Output Intent / Output Sink | 结构化输出请求与其投递实现（文本/语音/图像/动作/设备/Webhook 等） |
+| 演进预留 | evolution headroom | 为后续平台/模态/输出端新增预留契约、能力协商与降级点，不预先堆实现 |
 | 组合包 | flavor | 内核与模块的预设组合清单 |
 | 依赖中枢 | Depot | 统一的依赖声明、解析、获取与挂载系统 |
 | 能力协商 | capability negotiation | 适配器声明能力，功能模块按能力降级 |
 | 可逆副作用 | reversible effect | 模块注册的一切资源在卸载时按后进先出顺序回滚 |
 | 隔离档 | isolation tier | in-process / worker / process 三档运行隔离 |
 | 契约 | contract | 版本化的服务接口定义 |
-| 质量等级 | quality tier | 模块质量分级：community / verified / official / core |
 | 发布通道 | release channel | snapshot / stable / lts；模块通道 edge / stable |
 
 ## 2. 总体架构
@@ -79,7 +84,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 外壳 shell        host-node · host-desktop · host-dsh · host-android · host-ios
 界面模块 ui        ui-cli · ui-web · ui-desktop · ui-mobile · ui-dsh
 业务模块          adapter · ai-provider · agent · feature · storage · panel · tool
-内核 roost-core   headless、无界面、不绑定外壳
+内核 @roost/kernel  headless、无界面、不绑定外壳
 宿主接口 Host API 由外壳注入：网络 · 文件 · 加密 · 定时 · SQLite · 通知；spawn 仅桌面
 ```
 
@@ -98,13 +103,13 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 
 | 层 | 约束 | 包含 |
 |---|---|---|
-| L1 内核与基础模块 | 零 npm 依赖，仅需 Node ≥ 24（LTS） | `roost-core`、`host-node`、`host-dsh`、`ui-cli`、`ui-web`、`adapter-qq-official`、`ai-provider-openai-compatible`、`agent-core`、`agent-command`、`storage-sqlite`、`depot`。仅使用 Node 内置与 Web 标准：`fetch`、`WebSocket`、`FormData`、`Blob`、`node:http(s)`、`node:net`、`node:tls`、`node:crypto`、`node:fs`、`node:zlib`、`node:sqlite`、`node:worker_threads`、`node:test` |
+| L1 内核与基础模块 | 零 npm 依赖，仅需 Node ≥ 24（LTS） | `@roost/kernel`、`host-node`、`host-dsh`、`ui-cli`、`ui-web`、`adapter-qq-official`、`ai-provider-openai-compatible`、`agent-core`、`agent-command`、`storage-sqlite`、`depot`。仅使用 Node 内置与 Web 标准：`fetch`、`WebSocket`、`FormData`、`Blob`；`node:*` 直接导入按 L1 白名单约束（见本节与 ADR-0001），其余内置模块为后续阶段目标 |
 | L2 扩展模块 | 可声明依赖，由安装器装入数据目录 | npm 包、原生预编译包、外部二进制（ffmpeg、Applio、虚拟环境）、资产（模型、音色、字体） |
 | L3 外壳 | 自带运行时，用户无需安装 | `host-desktop` 自带运行时；`host-android` / `host-ios` 内嵌 JS 引擎；`host-node` 安装包可自带便携运行时 |
 
-- L1 包 `dependencies` 必须为空（或仅工作区引用）；**L1 基础模块不直接导入 `node:*`，一律经 `ctx.host.*`（Host API）访问**；`node:*` 仅出现在 `host-node` 外壳实现内部，`host-android` / `host-ios` 以原生桥实现同一 Host API；`storage-sqlite` 在 `host-node` 使用 `node:sqlite`，移动端由宿主桥接原生 SQLite。
-- 版本门槛为 Node ≥ 24；更老版本降级为 JSON 存储并提示升级。`node:sqlite` 在 Node 24.15 进入候选发布阶段，`storage-sqlite` 保留 `better-sqlite3` 作为 L2 可选后端以规避 API 变动风险。
-- **TypeScript 发布规则（已实测约束）**：Node 24 默认设置下，仅含可擦除类型的 `.ts` 在普通目录可直接运行，但经 `node_modules` 包入口加载会报 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`。因此源码以 TS 为准，**CI 校验类型并生成发布用 JS**；测试分别覆盖普通目录、包安装与 Depot 挂载路径；低于 24 的版本不支持，统一以发布产物与 Node 24 LTS 验收。
+- L1 包 `dependencies` 必须为空（或仅工作区引用）；`node:*` 直接导入按 L1 白名单约束（与 `scripts/check-l1.mjs` 的 `NODE_ALLOWLIST` 一致）：`host-node` 与 `cli` 允许全部 `node:*`，`depot` 仅 `node:crypto`，`ui-cli` 仅 `node:fs` / `node:path`，`ui-web` 仅 `node:http` / `node:fs` / `node:path` / `node:url` / `node:os`；其余包（含 `kernel`、`sdk`、adapters、`test-kit`）不直接导入 `node:*`，一律经 `ctx.host.*`（Host API）访问；`host-android` / `host-ios` 以原生桥实现同一 Host API；`storage-sqlite` 在 `host-node` 使用 `node:sqlite`，移动端由宿主桥接原生 SQLite。规划中列举的 `node:net`、`node:tls`、`node:zlib`、`node:worker_threads`、`node:test` 等属后续阶段目标，加入白名单前禁止导入。
+- 版本门槛为 Node ≥ 24（LTS）硬门槛；低于 24 的版本不支持（旧线「降级 JSON 存储」为历史行为，新线不提供），统一以发布产物与 Node 24 LTS 验收。`node:sqlite` 在 Node 24.15 进入候选发布阶段，`storage-sqlite` 保留 `better-sqlite3` 作为 L2 可选后端以规避 API 变动风险。
+- **TypeScript 发布规则**：Node 24 默认设置下，仅含可擦除类型的 `.ts` 在普通目录可直接运行，但经 `node_modules` 包入口加载会报 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`。因此 TypeScript 为唯一源码真相，**`tsc` 生成 `dist/` 发布产物**；测试经类型剥离加载器直接运行 TS 源并按 TS 源统计覆盖率，`dist/` 用于发布、CLI 冒烟与测试审计；源码不另存 JS 副本，不引入第二真相来源。低于 24 的版本不支持，统一以发布产物与 Node 24 LTS 验收。
 - **前端依赖边界**："L1 零依赖"仅指后端运行时零外部依赖；`ui-web` 等前端构建依赖随包发布静态资源并照常审计所含依赖；禁止第三方导入的范围限于 L1 后端包与内核，不含前端构建期。
 - 语音编解码（`silk-wasm`）不进入 L1，由 Depot 按可选依赖安装，缺失时降级为不收发语音。
 
@@ -227,7 +232,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 - **快速上手**：`pnpm i && pnpm dev` 三端一致；`roost dev` 启动沙箱实例、热重载与 `adapter-sandbox` 模拟平台（无需真实凭据）；`pnpm test` 一键全量。
 - **贡献文档**：双语 `CONTRIBUTING`（环境、分支模型、提交规范、评审标准、贡献者协议）；`CODE_OF_CONDUCT`；`GOVERNANCE`；`docs/dev/` 四篇教程（第一个模块、第一个适配器、第一个 AI 提供方、第一个界面页），各带可运行示例。
 - **任务与社区**：问题模板（缺陷、功能、模块提案、翻译）；标签（`good first issue`、`help wanted`、`area:adapter`、`lang:en`、`lang:zh`）；模块提案须附清单草案、权限清单与平台范围；Discussions 答疑。
-- **评审体验**：合并请求模板检查清单（双语同步、生成物重跑、契约测试、性能未回归）；CI 分阶段反馈（lint 与类型 ≤ 1 分钟、单元测试 ≤ 3 分钟、全量 ≤ 10 分钟）；首次贡献自动欢迎；维护者 48 小时内首次响应；评审聚焦契约与边界，格式由工具保证。
+- **评审体验**：合并请求模板检查清单（双语同步、生成物重跑、契约测试、性能未回归）；CI 分阶段反馈（lint 与类型 ≤ 1 分钟、单元测试 ≤ 3 分钟、全量 ≤ 10 分钟）；首次贡献自动欢迎；维护者 48 小时内首次响应（PR 一般响应；安全报告按 §6.3 时限：24 小时确认、72 小时初评）；评审聚焦契约与边界，格式由工具保证。
 - **发布与署名**：`roost publish` 一条命令完成打包、签名与索引提交；变更集自动生成变更日志与版本；贡献者名单自动维护（含翻译贡献）。
 - **带练机制**：官方模块文档提供修改与扩展指引；定期发布入门模块任务；外部模块入选精选的标准公开。
 - **翻译贡献**：英文文档接受社区修正；术语变更须维护者确认；待校对段落使用 `lang:en` 标注。
@@ -251,6 +256,8 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | `CONTRIBUTORS.md` | 提交历史 | 贡献者机器人 | 合并请求 |
 | 语言键校验 | 源码与语言包 | `pnpm check:i18n` + 机器人评论 | 合并请求 |
 | `docs/index.json` / `docs/glossary.json` / `docs/adr/index.json` / `docs/rfcs/index.json` | 文档 front-matter 与目录 | `pnpm gen:docs-index` | 合并请求 |
+
+> 上表中 `pnpm gen:api`、`pnpm gen:schemas`、`pnpm gen:notices`、`pnpm gen:llms`、`pnpm gen:badges`、`llms-full.txt`、`CONTRIBUTORS.md`、市场索引、安装包矩阵、文档站与 `docs/glossary.json` / `docs/adr/index.json` / `docs/rfcs/index.json` 均为**规划目标态**生成器与生成物，尚未实现；当前已实现的生成物为 `docs/CODEMAP.md`（`pnpm gen:codemap`）、`docs/index.json`（`pnpm gen:docs-index`，仅覆盖 `docs/` 下带 front-matter 的文档）与 `docs/commands.json`（`pnpm gen:commands`）。
 | 依赖升级 | 依赖目录 | Renovate / Dependabot | 定时 |
 | 发布（标签、说明、校验和、市场、站点） | 发布请求合并 | 发布 Action | 发布请求合并 |
 
@@ -290,12 +297,12 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | 校验、测试与工具 | zod、vitest、i18next、changesets、REUSE | MIT / Apache-2.0 | 开发依赖或 SDK 依赖 |
 | 已有资产 | aurabot V2（MIT，30 模块、7 适配器）、qq-bot-roost、dsh-roost、插件仓 31 个插件、dsh-roost-personas | 自有（可重许可 MPL-2.0）/ MIT | 迁移或改写，保留归属 |
 
-- **复用不等于照抄**：统一封装为模块接口；上游更新经 `upstreams.json` 跟踪，每次次版本发布评估升级。
+- **复用不等于照抄**：统一封装为模块接口；上游更新经 `docs/upstreams.json`（规划目标态，建立后启用）跟踪，每次次版本发布评估升级。
 - **不自研清单**：SQLite 驱动、HTTP / WebSocket 客户端、Markdown 渲染、加密、图片编解码、ASR / TTS 推理引擎、浏览器自动化、各平台协议 SDK。
 
 ### 2.17 许可合规与署名机制
 
-**主许可（已定）**：核心 `roost-core`、官方模块与 `@roost/sdk` 采用 **MPL-2.0**（文件级 copyleft）。旧线（qq-bot-roost、dsh-roost、插件仓）已发布版本保持 AGPL-3.0-only 不变；新线自有代码由版权方重许可为 MPL-2.0。选择理由：① 修改 MPL 覆盖文件须以 MPL 公开（分发时触发源码提供义务；项目另行要求官方仓库公开，属自主政策而非许可义务）；② 更大作品（组合包、专有模块）可自由组合，专有模块可在 in-process 运行；③ §3.3 次级许可使 MPL 代码可被 GPL-2.0 / GPL-3.0 / LGPL / AGPL 吸收；④ §2.1(b) 专利授权；⑤ 不触发 AGPL 式网络源码义务。义务：修改过的 MPL 文件须以 MPL 公开（`sourceUrl` 与源码仓）；分发时附 MPL 文本与源码获取方式。
+**主许可（已定）**：核心（`@roost/kernel` 与基础包）、官方模块与 `@roost/sdk` 采用 **MPL-2.0**（文件级 copyleft）。旧线（qq-bot-roost、dsh-roost、插件仓）已发布版本保持 AGPL-3.0-only 不变；新线自有代码由版权方重许可为 MPL-2.0。选择理由：① 修改 MPL 覆盖文件须以 MPL 公开（分发时触发源码提供义务；项目另行要求官方仓库公开，属自主政策而非许可义务）；② 更大作品（组合包、专有模块）可自由组合，专有模块可在 in-process 运行；③ §3.3 次级许可使 MPL 代码可被 GPL-2.0 / GPL-3.0 / LGPL / AGPL 吸收；④ §2.1(b) 专利授权；⑤ 不触发 AGPL 式网络源码义务。义务：修改过的 MPL 文件须以 MPL 公开（`sourceUrl` 与源码仓）；分发时附 MPL 文本与源码获取方式。
 
 **出库许可**：核心、官方模块与 SDK 为 MPL-2.0；文档 CC-BY-SA-4.0（或 CC-BY-4.0，待定）；示例代码 MPL-2.0 或 MIT；应用"关于"页提供 MPL-2.0 文本、源码链接与第三方声明。
 
@@ -325,7 +332,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | GPL-2.0-only / GPL-3.0-or-later / AGPL-3.0 | 允许（提示合并分发的整体义务；AGPL 模块网络使用须提供源码） | 允许 |
 | 无许可 | 禁止 | 禁止 |
 
-- 文件级 copyleft 仅约束 MPL 文件本身，模块作为更大作品可专有；隔离档仅按信任级与能力选择（第三方默认 worker，`spawn` 或重依赖用 process），与许可解耦。
+- 文件级 copyleft 仅约束 MPL 文件本身，模块作为更大作品可专有；隔离档仅按信任级与能力选择（第三方默认 worker 属 1.x 开放不受信任插件后的目标态；0.x 仅运行受信任代码，`spawn` 或重依赖用 process），与许可解耦。
 - 清单字段：`license`（SPDX，必填）、`licenseClass: "oss" | "source-available" | "proprietary"`、`sourceUrl`（MPL / GPL / AGPL 类必填）、`attribution`。
 - 市场与安装：卡片展示许可徽章与源码链接；安装确认页展示许可与权限；支持"仅 OSI 开源"筛选；模块升级更换许可（如 MIT 转 BUSL）标红提示、保留历史、允许锁定旧版。
 - 组合包分发：自动聚合全部模块许可进 `THIRD-PARTY-NOTICES.md` 与"关于 → 开源许可"页；含专有模块时导出提示。
@@ -364,7 +371,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | Python | 低：资产重写，分发与移动端受限 | 异步开销较大 | 困难 | 不选 |
 
 - 机器人框架为 I/O 密集型，瓶颈在平台接口与模型响应；CPU 热点仅四类——音视频编解码、向量检索、分词与模型推理、大文本解析——均位于 L2 模块或 process 档，用 Rust（napi-rs）、WASM 或独立二进制实现，对外保持可替换模块接口。
-- TypeScript 实践：Node 24 原生运行 TS（类型剥离稳定），无构建产物双份真相；strict 模式；`node:sqlite` WAL；`worker_threads` 隔离重负载；`fetch` / `WebSocket` 连接复用；流式直通；零拷贝 `Buffer`；消息段结构化对象；基准门禁防回归。
+- TypeScript 实践：TypeScript 为唯一源码真相，`tsc` 生成 `dist/` 发布产物（测试直接运行 TS 源，`dist/` 用于发布与 CLI 冒烟），不保留双份真相；strict 模式；`node:sqlite` WAL；`worker_threads` 隔离重负载（属目标态隔离能力，按隔离档演进接入）；`fetch` / `WebSocket` 连接复用；流式直通；零拷贝 `Buffer`；消息段结构化对象；基准门禁防回归。
 - Rust 引入条件：性能剖析证明某热点占 CPU 超过 20% 且 TypeScript 优化到顶，以 napi-rs 扩展或独立进程模块实现。
 - Bun 定位：`host-node` 可选运行时（`roost --runtime bun`），非基线；持续集成以 Node LTS 为准。
 
@@ -372,19 +379,18 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 
 **存放规范（面向机器阅读）**：
 
-- 全部文档为纯 Markdown（UTF-8、LF），一事一文件、单文件 ≤ 400 行；H1 唯一，H2 / H3 语义化；代码块标注语言；图使用 Mermaid 文本而非图片。
-- 每篇文档带 YAML front-matter：`id`（稳定文档编号，如 `ARCH-002`）、`title`、`lang`、`type`（tutorial / how-to / reference / explanation / adr / rfc / policy / plan / plan-summary）、`status`（draft / active / deprecated）、`updated`、`tags`、`summary`（一句话摘要）、`related`（相关文档 id）。
-- 规划主文（`plan`）与摘要（`plan-summary`）均须声明篇幅、编号、关联与标题检查规则：主文不适用 400 行上限，摘要与主文的差异以主文为准；文件名与互引在发布时确认指向同一修订。
-- 双语配对：`foo.md`（`lang: zh-CN`）与 `foo.en.md`（`lang: en`）共享同一 `id`，并以 `translationOf` 互指。
-- 目录分层：`docs/`（概念与架构）、`docs/dev/`（开发指南）、`docs/api/`（生成）、`docs/adr/`、`docs/rfcs/`、`docs/policies/`（许可、安全、治理）、`docs/operations/`（部署运维）、`docs/glossary/`。
+- 全部文档为纯 Markdown（UTF-8、LF），一事一文件、普通文档单文件 ≤ 400 行；规划主文（`type: plan`）与英文摘要（`type: plan-summary`）豁免该上限。H1 唯一，H2 / H3 语义化；代码块标注语言；图使用 Mermaid 文本而非图片。
+- front-matter 适用于 `docs/` 下结构化文档与含 front-matter 的包 README：`id`（稳定文档编号，如 `ARCH-002`）、`title`、`lang`、`type`（tutorial / how-to / reference / explanation / adr / rfc / policy / plan / plan-summary / package-readme / readme / postmortem / convention）、`status`（draft / active / deprecated）、`updated`、`tags`、`summary`（一句话摘要）、`related`（相关文档 id）。根 `README` / `CONTRIBUTING`、`AGENTS.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、`NOTICE`、根 `rules/*`（以 SPDX 注释标识）、`docs/CODEMAP.md`（生成物）与 `scenarios/README.md` 不带 front-matter，为规范豁免对象。
+- 双语配对：`foo.md`（`lang: zh-CN`）与 `foo.en.md`（`lang: en`）成对存在；英文文档 id 为中文 id + `-EN` 后缀（如 `GLOSSARY` / `GLOSSARY-EN`、`ROOST-PLAN-001` / `ROOST-PLAN-001-EN`）；`related` 双向互指；英文侧以 `translationOf` 指向中文 id。当前 `translationOf` 覆盖 `docs/` 配对文档与已补齐的包 README（如 `host-android`），其余包 README 配对暂以 `related` 关联，后续统一补齐。规划主文与摘要的篇幅、编号、关联与标题检查规则随本节执行，摘要与主文的差异以主文为准。
+- 目录分层：现状为 `docs/`（概念与架构，含 `docs/adr/`、`docs/conventions/`、`docs/plan/`、`docs/postmortems/`）、根 `rules/`（规则库）与 `docs/GLOSSARY.md` / `docs/GLOSSARY.en.md`（术语表）；`docs/dev/`、`docs/api/`、`docs/rfcs/`、`docs/policies/`、`docs/operations/`、`docs/parity/`、`docs/reports/`、`docs/reuse-decisions.md`、`docs/upstreams.json` 均为规划目标态目录/文件，建立前不作为引用依据。
 
 **索引与发现（三层）**：
 
-1. `llms.txt` / `llms-full.txt`（仓库根，中英各一份）：按 llmstxt.org 约定给外部 AI 的入口——项目一句话、核心概念、按任务分组的文档链接（改模块、写适配器、接 AI、调权限、发版）与硬约束摘要。
-2. `docs/index.json`（自动生成）：全量文档清单，每项 `{id, title, lang, type, path, summary, tags, updated, hash}`；`docs/glossary.json`（术语中英映射与定义）；`docs/adr/index.json`、`docs/rfcs/index.json`（编号、标题、状态、日期、结论）；`docs/CODEMAP.json`（包、入口、导出、职责）。机器可读、可 diff、可被 AI 直接加载。
-3. `AGENTS.md`（根与每包）：人读路由表——"要改 X 先读 Y 再看 Z"，指向上述索引与文档 id。
+1. `llms.txt`（仓库根）：按 llmstxt.org 约定给外部 AI 的入口——项目一句话、核心概念、按任务分组的文档链接（改模块、写适配器、接 AI、调权限、发版）与硬约束摘要。双语 `llms.txt` 与 `llms-full.txt` 为规划目标态。
+2. `docs/index.json`（`pnpm gen:docs-index` 自动生成）：`docs/` 下带 front-matter 的结构化文档索引（不含 `docs/CODEMAP.md`），每项 `{id, title, lang, type, status, updated, tags, summary, related, path, hash}`；根文档、`rules/`、包 README 与 `scenarios/README.md` 当前不在覆盖范围内。`docs/glossary.json`、`docs/adr/index.json`、`docs/rfcs/index.json`、`docs/CODEMAP.json` 为规划目标态生成物，落地前不存在。机器可读、可 diff、可被 AI 直接加载。
+3. `AGENTS.md`（仓库根）：人读路由表——"要改 X 先读 Y 再看 Z"，指向上述索引与文档 id；每包 `AGENTS.md` 为规划目标态。
 
-**一致性门禁（`check:docs`）**：front-matter 必填字段齐全、`id` 唯一；`docs/index.json` 与文件系统重跑一致（`pnpm gen:docs-index`）；双语配对 `id` 对等；`related` 引用存在；内部链接与锚点有效；Mermaid 语法可解析；单文件行数上限；`llms.txt` 链接有效且随索引重生成。文档变更与代码同请求提交；修改清单、Schema 或 CLI 参数未更新对应参考文档即阻断。
+**一致性门禁（`check:docs`，当前已生效部分）**：根文档配对（README / CONTRIBUTING）、`docs/` 与 `rules/` 中英配对、`docs/` front-matter 必填字段（`id`、`title`、`lang`、`type`、`status`、`updated`、`summary`）、`lang` 取值（zh-CN / en）、英文 id 为中文 id 或中文 id + `-EN`、`docs/index.json` 重跑一致（`pnpm gen:docs-index --check`）。链接与锚点校验、Mermaid 可解析、单文件行数上限、`llms.txt` 链接有效、`related`/索引一致性检查为规划目标态（当前依赖评审与人工核验）。文档变更与代码同请求提交；修改清单、Schema 或 CLI 参数未更新对应参考文档即阻断。
 
 **AI 读取路径（写入根 `AGENTS.md`）**：先读 `llms.txt` → 按任务查 `docs/index.json` 选定文档 id → 读 `AGENTS.md` 路由表 → 修改代码 → `roost test` 自证；大文档按 `id` 引用而非复制，避免多处漂移。
 
@@ -400,11 +406,11 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 
 **Codecov 门禁**：
 
-- 单仓多包以 flags 划分：`kernel`、`sdk`、`depot`、`host-node`、`adapter-qq`、`ui-web`、`providers`；测试运行生成 lcov 与 Cobertura 报告上传。
-- 目标：**patch 覆盖率 ≥ 85%**（每个 PR 新增/修改行）；**project 覆盖率 ≥ 80% 且不下降**；核心包（kernel / sdk / depot）project ≥ 90%。
+- 当前生效口径：`codecov.yml` 仅 default 项目——project ≥ 80%（阈值 1%）、patch ≥ 85%；`pnpm test:coverage` 按 `packages/*/src/**/*.ts` 统计并产出 lcov 上传。
+- 按包 flags（`kernel`、`sdk`、`depot`、`host-node`、`adapter-qq`、`ui-web`、`providers`）、Cobertura 报告与核心包（kernel / sdk / depot）project ≥ 90% 为规划目标态。
 - 排除项仅限生成物、类型声明、测试与基准代码；修改 `codecov.yml` 排除规则须 CODEOWNERS 评审；覆盖率报告随 PR 评论展示。
 
-**门禁级别**：二者均为 `must`（阻塞）；夜间任务输出健康度与覆盖率趋势报告。
+**门禁级别（当前已生效 vs 规划目标态）**：当前 CI 实际执行 `install --frozen-lockfile → build → test:scenario → typecheck → check:gen → check:gates → test:coverage` 并上传 Codecov（上传步骤 `continue-on-error`）；分支保护必需检查为 `test`、`CodeScene Code Health Review (main)`（CodeScene GitHub App 提供）与 `codecov/patch`。CodeScene 改动集门禁进入 CI 独立步骤、Codecov 按包 flags 与核心包 project ≥ 90% 目标为规划目标态；`check:docs` 与夜间健康/覆盖率趋势报告同样按目标态推进。
 
 ### 2.22 前端架构与界面扩展（前后端分离、主题、插件界面）
 
@@ -516,7 +522,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 
 **规则库（规则即代码）**：
 
-- `docs/rules/` 维护规则条目（编号、来源复盘、规则描述、对应门禁 / lint / 测试、生效版本）；每条规则必须可执行或可检查，禁止只写口号。
+- 根 `rules/` 维护规则条目（编号、来源复盘、规则描述、对应门禁 / lint / 测试、生效版本）；每条规则必须可执行或可检查，禁止只写口号。
 - 规则与门禁同源：CI 门禁、`roost audit` 规则编号、CodeScene 自定义规则、lint 规则由规则库生成或引用；规则变更须评审（CODEOWNERS）。
 - 规则季度复核：过时规则降级或移除，防止规则膨胀与误伤；新增规则须有复盘来源。
 
@@ -578,7 +584,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 
 **模块粒度与规模预算**：
 
-- **三级规模预算**：单文件 ≤ 300 行（内核核心文件 ≤ 400 行，硬顶 800 行）；单函数 ≤ 50 行、圈复杂度 ≤ 10、认知复杂度 ≤ 15（CodeScene 规则与 lint 同源）；单模块 `src/**/*.ts` 总行数 ≤ 1200（内核、SDK、基础包）或 ≤ 2000（feature 模块），文件数 ≤ 12，公开导出 ≤ 20。
+- **规模预算（目标态与当前门禁）**：规划目标为三级预算——单文件 ≤ 300 行（内核核心文件 ≤ 400 行，硬顶 800 行）、单函数 ≤ 50 行、圈复杂度 ≤ 10、认知复杂度 ≤ 15（CodeScene 规则与 lint 同源）、单模块 `src/**/*.ts` 总行数 ≤ 1200（内核、SDK、基础包）或 ≤ 2000（feature 模块）、文件数 ≤ 12、公开导出 ≤ 20。**当前已生效门禁**：`check-lines` 单文件硬上限 800 行；`check-module-size`（经 `pnpm check:gates` 调用）按基础包 ≤ 1200 行、其余 ≤ 2000 行、文件数 ≤ 12、`index.ts` 导出行 ≤ 30 执行；manifest `budget` 只能收紧、不得超出默认上限。尚未收紧至目标阈值前，以当前门禁阈值为准。
 - **超预算即拆**：拆为同包内子文件仍超限时，按「能力分解」拆为多个单一职责模块（例如 `test-kit` 拆 `test-kit-core` 与 `test-kit-scenario`；`adapter-qq-official` 的 token、gateway、openapi、inbound、outbound 可独立演进）。
 - **清单字段**：manifest 必填 `budget`（`maxSrcLines`、`maxFiles`、`maxExports`）；`check:module-size` 门禁按包统计并阻断超预算提交；模块元数据（`quality`、`configFlow`、`connectivity`）供市场卡片、`roost audit` 与隐私说明使用。
 
@@ -648,7 +654,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | 插件各自 `node_modules`；Windows 目录占用导致重命名失败 | 内容寻址存储与引用计数，不就地修改模块目录；更新采用"新版本目录 + 原子切换指针" |
 | 运行副本被整包覆盖丢失改动 | 程序目录、数据目录与存储三分离，升级仅替换程序目录 |
 | 单文件 1.6 万行巨型文件 | 单文件行数上限 800 行（内核核心更严），模块边界强制 |
-| TS 源与 JS 产物分离，修改产物绕过门禁 | TypeScript 直接运行或产物不入库，消除双份真相 |
+| TS 源与 JS 产物分离，修改产物绕过门禁 | TypeScript 为唯一源码真相，`tsc` 生成 `dist/` 发布产物；测试直接运行 TS 源并按 TS 源统计覆盖率，源码不另存 JS 副本 |
 | 权限门禁失败导致整轮中止、自有作用域工具漏检 | 权限模型内核层统一；失败降级可解释，不整轮中止 |
 | 端口保留段 EACCES 与多实例端口冲突 | 端口探测、高位随机端口与实际端口回读；实例锁判活宁松勿严 |
 | 构建产物内嵌原文导致 CRLF 与哈希漂移 | 构建确定性：统一 LF，产物仅存哈希，持续集成双平台比对 |
@@ -701,7 +707,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 2. 阶段 1：基础对话闭环——AstrBot 式（0.1）
 3. 阶段 2：陪伴式对话——aurabot 式（0.2）
 4. 阶段 3：dsh-roost 替换线（0.3–0.5）
-5. 阶段 4：桌面软件与多形态（0.6–0.8）
+5. 阶段 4：桌面软件与多形态（0.6–0.7）
 6. 阶段 5：移动端与自定义构建（0.8–1.0）
 7. 阶段 6：1.0 与生态收尾
 
@@ -814,7 +820,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 - **双端测试**：以现有双端测试程序（`memory-link-peer.mjs`）为起点，在联动相关 CI 中确认测试实际运行（缺环境变量时跳过须显式标记，跳过的测试不计入接管验收）。
 - **验收场景**：原端停止后断网、目标端启动时崩溃、迁移中断后重跑、数据库升级后回退；任何时刻至多一端有权自动回复，账本不重复记账，重启不抢回，无法补收的消息窗口有明确提示。
 
-### 5.7 阶段 4：桌面软件与多形态（0.6–0.8）
+### 5.7 阶段 4：桌面软件与多形态（0.6–0.7）
 
 `host-desktop`（Tauri 2）、`ui-desktop`、三端安装包与自动更新、`desktop` / `companion` / `creator` 组合包、分发渠道与灰度 / 回滚、`roost build` 本地离线自定义构建。
 
@@ -855,7 +861,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | 阶段 1 | 0.1 | AstrBot 式基础对话闭环 | QQ 对话跑通，CLI 与 WebUI 一致 |
 | 阶段 2 | 0.2 | aurabot 式陪伴对话 | 接话判定、主动、记忆、人格生效 |
 | 阶段 3 | 0.3–0.5 | dsh-roost 替换线（`dsh-edition`）与数据迁移 | 对照矩阵无缺失项，迁移验证通过 |
-| 阶段 4 | 0.6–0.8 | 桌面软件、多组合包、分发渠道、本地构建 | 安装即用，三端多渠可用 |
+| 阶段 4 | 0.6–0.7 | 桌面软件、多组合包、分发渠道、本地构建 | 安装即用，三端多渠可用 |
 | 阶段 5 | 0.8–1.0 | Android 独立版、iOS 伴侣、在线构建（可选） | 移动端稳定，构建可用 |
 | 阶段 6 | 1.0 | 生态与治理收尾 | 旧线平滑切换，外部维护者出现 |
 
@@ -886,7 +892,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
   - **记忆关联层（`person@1` / 记忆服务关联能力）**：记忆按来源平台身份独立记录（`origin = {platform, botAccount, senderId, channelId, messageId?}`），不因关联复制、迁移或改写原始条目（追加式、保留来源）。关联是独立于身份绑定的可逆边：未做身份绑定也可把两个平台身份的个人记忆作用域关联或解除（例如用户在两平台给出同一口令、明确声明并经核对、或平台外稳定标识一致）；关联只影响记忆检索与共享范围，不传递任何权限。
 - **记忆关联模型（AI 可参与）**：
   - `MemoryLink { id, fromScope, toScope, status: proposed|confirmed|revoked, createdBy: ai|user|owner|system, evidence[], confidence, scopePolicy, createdAt, confirmedAt?, revokedAt? }`；作用域为个人记忆作用域（平台身份或已绑定主体）。边可设共享范围：默认仅共享长期事实/偏好等个人记忆，短期对话、日记与敏感类别默认不共享，可按类别开关。
-  - **AI 得知“确实是同一个”的途径**：① 两个平台给出相同一次性口令/确认流程（最可靠）；② 用户在会话中明确声明，且与已有事实一致或提交可核验证据；③ 平台外稳定标识（OIDC `sub`、同邮箱/手机哈希、同平台 `alt` 稳定 ID 等）一致；④ 用户或主人在面板确认。AI 仅在 ①–④ 之一成立且用户未反对时可直接建立 `confirmed` 关联；仅凭昵称、说话风格、时间巧合等推断只能创建 `proposed` 候选（进入隔离区，不参与检索合并），需用户确认后才转为 `confirmed`。实例配置 `memory.autoLink`：`ai-confirm`（默认，AI 可按上述依据确认个人非敏感关联并通知本人）、`propose-only`（只提议）、`off`（完全手动）。
+  - **AI 确认“同一人”的判定依据**：① 两个平台给出相同一次性口令/确认流程（最可靠）；② 用户在会话中明确声明，且与已有事实一致或提交可核验证据；③ 平台外稳定标识（OIDC `sub`、同邮箱/手机哈希、同平台 `alt` 稳定 ID 等）一致；④ 用户或所有者在面板确认。AI 仅在 ①–④ 之一成立且用户未反对时可直接建立 `confirmed` 关联；仅凭昵称、说话风格、时间巧合等推断只能创建 `proposed` 候选（进入隔离区，不参与检索合并），需用户确认后才转为 `confirmed`。实例配置 `memory.autoLink`：`ai-confirm`（默认，AI 可按上述依据确认个人非敏感关联并通知本人）、`propose-only`（只提议）、`off`（完全手动）。
   - **AI 工具与审计**：提供 `list_memory_links` / `link_memories` / `unlink_memories`（含 `evidence`、`scopePolicy`、`linkId`）等工具；每次创建/确认/解除/拆分记录执行者（`ai`/`user`/`owner`）、证据、时间与旧值快照；AI 不得关联他人与主人、不得将自身作为人类主体；普通成员无权对他人执行关联。
   - **关联效果**：检索默认只查当前入口平台身份的个人记忆；存在 `confirmed` 关联时按 `scopePolicy` 合并关联作用域检索，命中项标注来源平台、证据与置信度；冲突内容并存交模型判断，不静默覆盖。群公共记忆不随个人关联跨平台合并。
 - **解除与拆分（必须可逆）**：
@@ -945,7 +951,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
   - 转换内容：旧会话键 → `ChatRef` + 策略 → 新 `scopeId`；旧身份/账号/别名 → 平台身份 `(platform, botAccount, senderId)` 与可确定的稳定别名（`alt`）；无法确认归属的记录进入隔离区，不猜测；人格、`overrides`、按人配置与旧记忆转为新配置与带 `origin` 的记忆；DSH 会话经 DSH 导出接口导入新会话后端（继续 DSH 则新建新 DSH 会话，转独立形态则导入 `session-builtin`）；旧端数据只读保留并设回退期。
 - **多平台、多来源、多数据格式兼容（通过模块单独兼容）**：
   - 兼容能力做成可独立安装的兼容模块与迁移步骤插件，核心不含来源特例。兼容模块声明 `compat@1` 元数据（来源产品、数据格式版本、适用平台、迁移步骤、只读导出与校验接口），可独立版本化、测试、授权与卸载。
-  - 覆盖范围：平台协议（`adapter-*`，含 QQ 官方、Satori 及其他平台适配器）、旧线产品数据（`compat-dsh-roost`、`compat-qq-bot-roost`、`compat-aura复制`、`compat-roost-desktop`、`compat-roost-android` 等）、导入导出格式（`import-*`/`export-*`，会话、记忆、配置与账本）；第三方可按同一接口提供兼容模块。
+  - 覆盖范围：平台协议（`adapter-*`，含 QQ 官方、Satori 及其他平台适配器）、旧线产品数据（`compat-dsh-roost`、`compat-qq-bot-roost`、`compat-aurabot`、`compat-roost-desktop`、`compat-roost-android` 等）、导入导出格式（`import-*`/`export-*`，会话、记忆、配置与账本）；第三方可按同一接口提供兼容模块。
   - 数据格式兼容承诺：迁移中间格式与导入导出 schema 带版本号，读取保持向前兼容，通过迁移步骤串联升级；不支持的或有损字段列入迁移报告并隔离，不静默丢弃；兼容层不得把旧字段语义泄漏进内核模型。
   - 多来源兼容矩阵：每个产品/格式至少一条迁移用例与一条行为对照用例；兼容模块安装或卸载不改变内核与官方模块行为。
 - **生效阶段**：
@@ -964,13 +970,13 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 
 ### 6.1 仓库与版本
 
-- 仓库：`roost-core`（单仓：内核、SDK、`host-node`、`host-desktop`、`host-dsh`、`ui-cli`、`ui-web`、`ui-desktop`、`adapters/qq-official`、`providers`）；`roost-modules`（官方功能模块与市场索引）；`roost-mobile`（`host-android`、`host-ios`）；`roost-distros`（组合包清单）；`roost-site`（文档与下载）。
-- 版本：核心 0.x 允许破坏性变更并附迁移说明；内核 API 版本与产品版本独立；模块声明 `engines.kernel: "^1.0.0"` 与清单 schema 版本 `api: 1`；1.0 后服务契约按 `service@major` 演进。
+- 仓库：当前为单仓 `roost-qq/roost`，全部包位于 `packages/*`，内核包名 `@roost/kernel`；多仓拆分（`roost-modules` 官方功能模块与市场索引、`roost-mobile`（`host-android`、`host-ios`）、`roost-distros`（组合包清单）、`roost-site`（文档与下载））为远期目标态，拆分前均在单仓内以目录边界治理。
+- 版本：核心 0.x 允许破坏性变更并附迁移说明；内核 API 版本与产品版本独立（当前全部模块声明 `engines.kernel: "^0.1.0"`，内核 API 版本独立于产品 0.x 演进）；模块声明 `engines.kernel` 兼容范围与清单 schema 版本 `api: 1`；1.0 后服务契约按 `service@major` 演进。
 - 许可：核心、官方模块与 SDK 为 MPL-2.0；旧线保持 AGPL-3.0-only；第三方模块许可自选（含专有，标 `non-oss`）。
 
 ### 6.2 质量门禁
 
-`must`（阻塞）：L1 零依赖、清单 Schema、类型检查、单元与契约测试、场景测试与组合矩阵抽样、`roost audit --tests`、`check:gen`、许可审计、`roost api-check`、单文件行数、`check:module-size`（模块规模预算）、pack 清单 Schema 校验、双语文档配对、`check:docs`（front-matter、索引一致、链接与锚点）、CodeScene 改动集无 CodeHealth 下降、Codecov patch ≥ 85% 且 project 不下降、缺陷修复含回归测试与复盘条目（`roost audit --postmortem`）。
+`must`（阻塞，按生效阶段执行；下述各项中尚未落地者在 §2.21 标为规划目标态）：L1 零依赖、清单 Schema、类型检查、单元与契约测试、场景测试与组合矩阵抽样、`roost audit --tests`、`check:gen`、许可审计、`roost api-check`、单文件行数、`check:module-size`（模块规模预算）、pack 清单 Schema 校验、双语文档配对、`check:docs`（front-matter、索引一致；链接与锚点为目标态）、CodeScene 改动集无 CodeHealth 下降、Codecov patch ≥ 85% 且 project 不下降、缺陷修复含回归测试与复盘条目（`roost audit --postmortem`）。
 `should`（告警，`--strict` 阻塞）：基准测试（PR 看趋势告警，候选发布在固定机器、负载与模块集上复测并阻断）、夜间全量、兼容矩阵、语言键全量、`roost deps autoremove` 孤儿清理演练（`--dry-run` 报告）。
 0.x 阶段仅将 `must` 设为必过。阶段 0 仅以三项验证与已生效门禁为退出条件；未到生效阶段的设施不阻断原型验收。
 
@@ -979,7 +985,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 - **角色与权限阶梯**：贡献者 → triager → 模块 co-maintainer → 模块 maintainer（CODEOWNERS 内可合）→ 核心维护者 → 发布经理（合并发布请求）；每季度复核活跃度；强制双因素认证。
 - **提案流程**：影响契约、权限、许可或市场规则的变更须提交 `docs/rfcs/NNNN-title.md`（动机、设计、兼容性、迁移、未决问题；状态 draft → discussion（7 天）→ accepted → implemented → released）。
 - **发布通道**：snapshot 每日自动构建；stable 每 6 周一个次版本（按需补丁）；lts 每 4 个次版本切一个，支持 12 个月（安全与严重缺陷回移）；模块通道 edge → stable，市场默认 stable 可切 edge；发布请求由发布经理合并。
-- **安全响应**：`SECURITY.md` 私密报告通道；24 小时内确认，72 小时内初评；修复后分配 CVE、发布公告与受影响版本表；`roost yank <module@version>` 市场下架加客户端黑名单；长期支持通道安全回移。
+- **安全响应**：`SECURITY.md` 私密报告通道；24 小时内确认，48 小时内首次实质响应，72 小时内初评；修复后分配 CVE、发布公告与受影响版本表；`roost yank <module@version>` 市场下架加客户端黑名单；长期支持通道安全回移。
 - **质量分级与审核**：community（自动扫描与签名）→ verified（人工审权限与代码、测试覆盖、双语文档）→ official（官方维护、质量达到 gold 以上、默认组合包候选）→ core（随内核发布，L1）；市场卡片展示等级、权限、平台与兼容内核版本。
 - **模块生命周期**：proposed → community → verified → official → deprecated（两个次版本警告）→ orphaned（维护者失联，公开认领）→ removed（名称保留 12 个月不复用）。
 - **社区运营**：文档站接受直接修订；论坛与 Discussions 分区（公告、求助、模块发布、开发、提案）；每月社区更新（变更摘要、新模块、贡献者致谢）；社区 feed 展示区。
@@ -1004,8 +1010,8 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 |---|---|
 | 范围膨胀（5 系统 × 多外壳 × 多模块） | 内核只写一次；外壳保持轻薄（宿主接口、打包、安装）；形态由组合包表达；移动端后置 |
 | 契约反复 | P0 冻结 v0 契约；以真实模块验证；0.9 前变更须附迁移说明；1.0-rc 后冻结 |
-| 分层依赖被破坏 | `must` 门禁：L1 包依赖为空、禁止第三方导入；`node:*` 仅 `host-node` 外壳可用；新增 L1 依赖须修订架构决策记录 |
-| Node 版本门槛 | 明确 Node ≥ 24；启动检查并给出可读提示；老版本降级 JSON 存储 |
+| 分层依赖被破坏 | `must` 门禁：L1 包依赖为空、禁止第三方导入；`node:*` 导入按 L1 白名单（`host-node` 与 `cli` 全量、`depot` 仅 `node:crypto`、`ui-cli` 仅 `node:fs`/`node:path`、`ui-web` 仅 `node:http`/`node:fs`/`node:path`/`node:url`/`node:os`）；新增 L1 依赖须修订架构决策记录 |
+| Node 版本门槛 | 明确 Node ≥ 24（LTS）硬门槛；启动检查并给出可读提示；低于 24 不支持（旧线 JSON 存储降级不适用于新线） |
 | 生态开放与安全冲突 | 三档隔离、细粒度权限、签名、审核、权限撤销即时生效；移动端无 `spawn` |
 | 性能回归 | 预算纳入 CI 基准；重负载下放 worker 或独立进程；模块声明内存预算 |
 | 兼容矩阵维护成本 | 仅承诺最近三个次版本；自动运行；废弃前置两个次版本 |
@@ -1023,7 +1029,7 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | MPL 文件级 copyleft 被绕过（重写替代文件） | 商标、官方市场签名、官方发行版与生态锁定；核心与官方模块文件改动必须开源；许可审计检查 `sourceUrl` |
 | 分发渠道多导致版本不一致 | 同一发布 Action 从同一产物派生所有渠道；发布清单自动核对各渠道版本一致 |
 | 双语与文档漂移 | 双语文档门禁、术语表唯一译法、合并请求清单、机器翻译校对 |
-| 外部贡献质量参差 | 契约测试、审核、维护者 48 小时首响、入门任务带练；格式由工具保证 |
+| 外部贡献质量参差 | 契约测试、审核、维护者 48 小时内首次响应（PR 一般响应；安全报告按 §6.3 时限：24 小时确认、72 小时初评）、入门任务带练；格式由工具保证 |
 | 单兵带宽 | P0 与 P1 单仓小步；先以 `lite-cli` 纵向打通（QQ 与 AI）再横向扩展界面与组合包 |
 
 ## 8. 待定事项
@@ -1077,3 +1083,4 @@ Roost 是一条面向多平台的模块化机器人产品线。其核心是一�
 | D-15 | 模块粒度与功能包（v1.3） | 模块三级规模预算（单文件 300 / 内核核心 400 / 硬顶 800，单函数 50 行与复杂度上限，单模块总行数与导出数预算）与 `check:module-size` 门禁；功能包（pack）为纯清单（只引用已发布模块与版本范围，不内嵌代码），与 Flavor 正交；Depot 区分显式安装与依赖引入，提供 `why` / `autoremove` / `pin` / `cleanup`；服务支持多实例与按范围覆盖；manifest 增 `budget` / `quality` / `configFlow` / `connectivity` 元数据 |
 | D-16 | 跨平台身份与统一会话（v1.4） | 两层分离：可追责身份（`identity@1`，平台身份经显式证明绑定为 `principalId`，禁昵称/头像/同号/风格启发式合并，权限/审计只认此层）与记忆关联层（`person@1`，记忆按平台来源独立记录并保留 `origin`，AI 或用户确认同一人（同口令/明确声明核验/外部稳定标识/面板确认）后可建立 `confirmed` 关联，证据不足仅 `proposed` 隔离；`unlink` 立即停止互通、两边原始记忆保留、误合并可拆分回滚）；群/频道会话永不跨平台合并，统一会话默认关闭；回复只回来源入口、主动消息必须指定目标；关联/绑定均不传递权限；0.1 不启用，0.2 上 `person@1` 与 AI 工具，0.3–0.6 多平台/联邦/时序图实现 |
 | D-17 | 会话作用域与兼容模块（v1.5） | 会话按可配置作用域策略分割：容器（`per-chat` 默认/`per-thread`/`per-guild`/`linked-channels`）、群内成员（`group-shared`/`per-member`/`hybrid` 推荐默认）、私聊 `dmScope`（`per-channel-peer` 默认/`per-account-channel-peer`/`per-peer`/`main` 仅单人）及独立记忆作用域；`scopeId` 为不透明新命名空间，不复用旧 `chatId`/`sessionKey`，安全默认防多用户泄漏；DSH 形态由 `session-dsh` 消费 `scopeId`，`dsh-edition` 默认对齐用户可见行为；运行时不保留旧格式兼容分支，旧数据经 `roost migrate` 离线转换（干跑/幂等/快照/回滚/报告），兼容性由行为回归用例保证；多平台、多来源、多数据格式兼容以独立 `compat@1`/`adapter-*`/`import-*`/`export-*` 模块实现，核心不含来源特例 |
+| D-18 | 定位升级与输入/输出扩展面（v1.6） | 定位升级为模块化、多平台、多模态智能体运行时（对话为一类场景，不限于聊天）；平台中立的输入/输出扩展面——多模态输入（语音/图像/文件/传感器/事件）经 Input Envelope 标准化，输出端（文本/语音/图像/动作/设备/Webhook）经 Output Intent/Output Sink 结构化投递，配能力协商与降级点，为后续平台/模态/输出端演进预留契约（演进预留），不预先堆实现；提示词与配置可见可调，约定最小有效提示与来源上下文；0.1 以聊天闭环纵向验证整条内核链路，后续方向按扩展面逐步接入 |

@@ -29,7 +29,7 @@ related: [ADR-0002-EN]
 3. 能力声明 `capabilities`：`markdown`、`buttons`、`recall`、`edit`、`mediaUpload`、`maxTextLen`、`rateLimit`；功能模块按能力降级。
 4. 凭据（`appId`、`clientSecret`）由内核密钥保管注入，不写入日志与导出报告。
 5. **首期只实现 QQ 官方机器人**；OneBot、Telegram、Satori 等后续以同一 `adapter@1` 契约新增独立模块，不在本模块内做多平台分支。
-6. 参考 aurabot V2（MIT）的分层方式与目录命名，按 MPL-2.0 重写实现并在 `CREDITS.json` 保留归属。
+6. 参考 aurabot V2（MIT）的分层方式与目录命名，按 MPL-2.0 重写实现；归属信息在发布阶段的 `CREDITS.json` 生成物中保留（当前仓库未内嵌第三方代码，`CREDITS.json` 随首次含第三方组件的发布生成）。
 
 ## 影响
 

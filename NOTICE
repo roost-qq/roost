@@ -5,5 +5,7 @@ This Source Code Form is subject to the terms of the Mozilla Public
 License, v. 2.0. If a copy of the MPL was not distributed with this
 file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-Third-party components, assets and their licenses are listed in
-THIRD-PARTY-NOTICES.md and per-module CREDITS.json files.
+Third-party attribution: this repository currently embeds no third-party code or assets.
+`THIRD-PARTY-NOTICES.md` and per-module `CREDITS.json` files are release-stage
+generated artifacts (planned via `pnpm gen:notices`, plan §2.17) and will ship
+with release artifacts once third-party components are introduced.

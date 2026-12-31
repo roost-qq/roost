@@ -12,7 +12,7 @@ Task 001 adapter contract audit (`docs/conventions/naming.md`) and task 002 CLI 
 
 ## Rule
 
-Package names, module names, service contracts, event names, error codes, and code identifiers must follow `docs/conventions/naming.md`: concrete service names use `<domain>.<name>@<major>` (for example `adapter.qq-official@1`), event names use `<domain>.<past-tense-verb>` (for example `message.received`), and error codes use `ROOST-E-<DOMAIN>-<NNN>` (for example `ROOST-E-CLI-002`). Colon-separated service names (such as `adapter:qq-official`) and default exports are prohibited; all exports must be named, boolean fields use `is` / `has` / `can` prefixes, and duration fields carry unit suffixes.
+Package names, module names, service contracts, event names, error codes, and code identifiers must follow `docs/conventions/naming.md`: concrete service names use `<domain>.<name>@<major>` (for example `adapter.qq-official@1`), event names use `<domain>.<past-tense-verb>` (for example `message.received`), and error codes use `ROOST-E-<DOMAIN>-<NNN>` (for example `ROOST-E-CLI-002`). Colon-separated service names (such as `adapter:qq-official`) and default exports are prohibited; all exports must be named, boolean fields use `is` / `has` / `can` prefixes, and duration fields carry unit suffixes. Exceptions for legacy base feature package names (e.g. `session-builtin`), `platform:<name>` platform declarations in `provides`, `scenarios/<module>/<slug>.scenario.yaml` scenario file names and pnpm script aliases (e.g. `test:scenario`) follow the matching clauses in `docs/conventions/naming.md`.
 
 ## Gate / Test
 

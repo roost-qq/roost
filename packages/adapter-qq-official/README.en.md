@@ -84,7 +84,7 @@ Scenario tests exercise C2C and group @ echo behavior in the sandbox adapter, co
 | `SC-ADAPTER-QQ-006` | Failure degradation | `scenarios/adapter-qq-official/echo-degrade-send-error.scenario.yaml` | `given.sendError: once` swallows the first send failure; the second reply succeeds |
 | `SC-ADAPTER-QQ-007` | Module interaction | `scenarios/adapter-qq-official/echo-interaction-routing.scenario.yaml` | Session routing across alternating C2C and group @ events |
 
-`SC-ADAPTER-QQ-005` is a placeholder for the permission-denial category: no permission model exists yet, so it only verifies silence when no handler module is loaded. R-004 face parsing/outbound normalization is implemented at the adapter boundary with unit tests; scenario registration and real-device face echo smoke tests are handled later by the main session/023.
+`SC-ADAPTER-QQ-005` is a placeholder for the permission-denial category: no permission model exists yet, so it only verifies silence when no handler module is loaded. R-004 face parsing/outbound normalization is implemented at the adapter boundary with unit tests; scenario registration and real-device face echo smoke tests are handled by subsequent batches.
 
 ## Tests
 

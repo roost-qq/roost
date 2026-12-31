@@ -4,9 +4,9 @@ title: ADR-0001 Monorepo layout and kernel contract baseline
 lang: en
 type: adr
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [adr, monorepo, kernel]
-summary: Roost uses a single-repo multi-package layout; the kernel has zero runtime dependencies and reaches platform capabilities only through the Host API; packages ship tsc-emitted JS.
+summary: Roost uses a single-repo multi-package layout; the kernel has zero runtime dependencies; direct node:* imports follow the L1 allowlist; TypeScript is the single source of truth, tests run TS sources and tsc emits dist/ release artifacts.
 related: [ADR-0001]
 translationOf: ADR-0001
 ---
@@ -22,8 +22,8 @@ The new Roost line must host kernel, SDK, Depot, shells and modules while reusin
 1. pnpm workspace monorepo with packages under `packages/*`, scope `@roost/*`.
 2. `@roost/kernel` has zero runtime dependencies, uses Node built-ins and Web standards only, and is not bound to any shell.
 3. Modules register through `apply(ctx, config)`; every side effect goes through reversible interfaces (`ctx.effect`, `ctx.on`, `ctx.provide`), rolled back in LIFO order on unload.
-4. `@roost/host-node` is the only package importing `node:fs`, `node:crypto` and `node:os` directly and exposes the Host API.
-5. TypeScript is the source of truth; release artifacts are emitted by `tsc` into `dist/`; tests run against release artifacts.
+4. Direct `node:*` imports follow the L1 allowlist (identical to `NODE_ALLOWLIST` in `scripts/check-l1.mjs`): `host-node` and `cli` may import all `node:*`; `depot` only `node:crypto`; `ui-cli` only `node:fs` / `node:path`; `ui-web` only `node:http` / `node:fs` / `node:path` / `node:url` / `node:os`; all other packages import no `node:*` directly and reach platform capabilities through the Host API of `@roost/host-node`.
+5. TypeScript is the single source of truth; release artifacts are emitted by `tsc` into `dist/`; `pnpm test` / `test:coverage` run TypeScript sources directly through the type-stripping loader (`packages/kernel/test/ts-loader.mjs`) with coverage accounted on TS sources; `dist/` serves releases, CLI smoke tests and `tests-audit`.
 6. Main license is MPL-2.0; new files carry SPDX headers.
 
 ## Consequences
