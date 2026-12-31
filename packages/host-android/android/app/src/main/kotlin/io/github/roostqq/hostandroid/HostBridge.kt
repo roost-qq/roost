@@ -2,7 +2,11 @@
 package io.github.roostqq.hostandroid
 
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -44,7 +48,29 @@ class HostBridge(
         val target = resolve(file)
         val parent = target.parentFile ?: throw IOException("host: no parent directory for $file")
         if (!parent.exists() && !parent.mkdirs()) throw IOException("host: cannot create directory ${parent.path}")
-        target.writeText(text, Charsets.UTF_8)
+        val temp = File(parent, target.name + "." + UUID.randomUUID().toString() + ".tmp")
+        try {
+            FileOutputStream(temp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            moveReplacing(temp, target)
+        } finally {
+            try {
+                Files.deleteIfExists(temp.toPath())
+            } catch (error: IOException) {
+                // Best-effort cleanup; the previous target content is untouched on failure.
+            }
+        }
+    }
+
+    private fun moveReplacing(temp: File, target: File) {
+        try {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (error: AtomicMoveNotSupportedException) {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     fun exists(file: String): Boolean = resolve(file).exists()

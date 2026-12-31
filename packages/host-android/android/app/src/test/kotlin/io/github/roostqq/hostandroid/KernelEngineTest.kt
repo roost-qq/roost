@@ -152,6 +152,32 @@ class KernelEngineTest {
         store2.close()
     }
 
+    @Test
+    fun nestedCorruptStateDegradesStartupWithoutBlocking() {
+        val dir = temp.newFolder("data")
+        File(dir, HostLifecycle.STATE_FILE).writeText(
+            "{\"version\":1,\"entries\":{\"boots\":\"not-json\",\"lastBoot\":\"{broken\"}}",
+        )
+        val (store1, engine1, report1) = startEngine(dir)
+        assertTrue(report1.getBoolean("ok"))
+        assertEquals("CORRUPT", report1.getJSONObject("storage").getString("status"))
+        assertTrue(report1.getJSONObject("storage").getBoolean("degraded"))
+        assertEquals(1, report1.getInt("bootCount"))
+        assertEquals(0, report1.getInt("restoredFromPrevious"))
+        assertTrue(report1.isNull("previousStop"))
+        assertTrue(report1.getJSONObject("probe").getBoolean("ok"))
+        engine1.stop()
+        engine1.close()
+        store1.close()
+
+        val (store2, engine2, report2) = startEngine(dir)
+        assertEquals("LOADED", report2.getJSONObject("storage").getString("status"))
+        assertEquals(2, report2.getInt("bootCount"))
+        engine2.stop()
+        engine2.close()
+        store2.close()
+    }
+
     private fun indexOf(array: JSONArray, value: String): Int {
         for (index in 0 until array.length()) {
             if (array.getString(index) == value) return index

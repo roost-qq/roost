@@ -66,12 +66,23 @@
     var storeRemove = bridge("__roost_store_remove");
     var storeFlush = bridge("__roost_store_flush");
     var storeStatus = bridge("__roost_store_status");
+
+    function inspect(key) {
+      var raw = storeGet(String(key));
+      if (raw === null || raw === undefined) return { present: false, parsed: true, value: undefined };
+      try {
+        return { present: true, parsed: true, value: JSON.parse(String(raw)) };
+      } catch (error) {
+        return { present: true, parsed: false, value: undefined, error: errorText(error) };
+      }
+    }
+
     return {
       version: 1,
+      inspect: inspect,
       get: function (key) {
-        var raw = storeGet(String(key));
-        if (raw === null || raw === undefined) return undefined;
-        return JSON.parse(String(raw));
+        var item = inspect(key);
+        return item.present && item.parsed ? item.value : undefined;
       },
       put: function (key, value) {
         storePut(String(key), JSON.stringify(value));
@@ -83,7 +94,11 @@
         return JSON.parse(String(storeFlush()));
       },
       status: function () {
-        return JSON.parse(String(storeStatus()));
+        try {
+          return JSON.parse(String(storeStatus()));
+        } catch (error) {
+          return { status: "UNKNOWN", readOnly: true, error: errorText(error) };
+        }
       }
     };
   }
@@ -98,25 +113,109 @@
       previousBoots: 0,
       previousStop: null,
       lastFlush: null,
-      pongSeen: 0
+      pongSeen: 0,
+      stateStatus: "ok",
+      stateIssues: [],
+      storageError: null
     };
   }
 
+  function errorText(error) {
+    if (error && typeof error.message === "string") return error.message;
+    return String(error);
+  }
+
+  function isFiniteNumber(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+
+  function isNonNegativeNumber(value) {
+    return isFiniteNumber(value) && value >= 0;
+  }
+
+  function isNonNegativeInteger(value) {
+    return isFiniteNumber(value) && value >= 0 && Math.floor(value) === value;
+  }
+
+  function isPlainObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function isValidBoots(value) {
+    return isNonNegativeInteger(value);
+  }
+
+  function isValidLastBoot(value) {
+    if (!isPlainObject(value)) return false;
+    return (
+      isNonNegativeNumber(value.at) &&
+      typeof value.uuid === "string" &&
+      value.uuid.length > 0 &&
+      isNonNegativeInteger(value.bootCount)
+    );
+  }
+
+  function isValidLastStop(value) {
+    if (!isPlainObject(value)) return false;
+    return isNonNegativeNumber(value.at) && isNonNegativeInteger(value.bootCount);
+  }
+
+  var STATE_VALIDATORS = {
+    boots: isValidBoots,
+    lastBoot: isValidLastBoot,
+    lastStop: isValidLastStop
+  };
+
+  function resetStoredKey(storage, runtime, key) {
+    try {
+      storage.remove(key);
+      runtime.events.push("state:reset:" + key);
+    } catch (error) {
+      runtime.events.push("state:reset-failed:" + key);
+    }
+  }
+
+  function validateStoredState(storage, runtime) {
+    var issues = [];
+    var keys = ["boots", "lastBoot", "lastStop"];
+    for (var i = 0; i < keys.length; i += 1) {
+      var key = keys[i];
+      var item = storage.inspect(key);
+      if (!item.present) continue;
+      if (!item.parsed || !STATE_VALIDATORS[key](item.value)) {
+        issues.push(key);
+        resetStoredKey(storage, runtime, key);
+      }
+    }
+    return { status: issues.length === 0 ? "ok" : "corrupt", issues: issues };
+  }
+
   function asBootCount(value) {
-    return typeof value === "number" ? value : 0;
+    return isNonNegativeInteger(value) ? value : 0;
+  }
+
+  function asPreviousStop(value) {
+    return isValidLastStop(value) ? value : null;
   }
 
   function persistBoot(host, storage, runtime) {
     var previousBoots = asBootCount(storage.get("boots"));
-    var previousStop = storage.get("lastStop");
+    var previousStop = asPreviousStop(storage.get("lastStop"));
     var bootCount = previousBoots + 1;
-    storage.put("boots", bootCount);
-    storage.put("lastBoot", { at: host.now(), uuid: host.uuid(), bootCount: bootCount });
-    runtime.bootCount = bootCount;
     runtime.previousBoots = previousBoots;
-    runtime.previousStop = previousStop === undefined ? null : previousStop;
-    runtime.lastFlush = storage.flush();
-    runtime.events.push("boot:" + bootCount);
+    runtime.previousStop = previousStop;
+    try {
+      storage.put("boots", bootCount);
+      storage.put("lastBoot", { at: host.now(), uuid: host.uuid(), bootCount: bootCount });
+      runtime.bootCount = bootCount;
+      runtime.lastFlush = storage.flush();
+      runtime.events.push("boot:" + bootCount);
+    } catch (error) {
+      runtime.storageError = errorText(error);
+      runtime.lastFlush = { ok: false, error: runtime.storageError };
+      runtime.events.push("storage:write-failed");
+      host.log("warn", "shell: storage write failed: " + runtime.storageError);
+    }
   }
 
   function registerPing(ctx, host, runtime) {
@@ -149,7 +248,8 @@
         storage.put("lastStop", { at: host.now(), bootCount: runtime.bootCount });
         storage.flush();
       } catch (error) {
-        runtime.events.push("cleanup:error:" + String(error && error.message ? error.message : error));
+        runtime.storageError = errorText(error);
+        runtime.events.push("cleanup:error:" + runtime.storageError);
       }
       host.log("info", "shell: module disposer ran");
     };
@@ -190,18 +290,42 @@
   }
 
   async function runProbe(host, bootCount) {
-    var marker = "roost-android:" + bootCount + ":" + host.uuid();
-    await host.fs.mkdirp("probe");
-    await host.fs.writeText("probe/last-boot.txt", marker + "\n");
-    var exists = await host.fs.exists("probe/last-boot.txt");
-    var text = await host.fs.readText("probe/last-boot.txt");
-    return { exists: exists, match: text === marker + "\n", sha256: host.sha256(marker) };
+    var marker = "roost-android:" + bootCount + ":" + host.uuid() + ":\u2713";
+    var expected = marker + "\n";
+    var result = {
+      ok: false,
+      path: "probe/last-boot.txt",
+      exists: false,
+      match: false,
+      sha256: host.sha256(marker),
+      reason: null
+    };
+    try {
+      await host.fs.mkdirp("probe");
+      await host.fs.writeText(result.path, expected);
+      result.exists = Boolean(await host.fs.exists(result.path));
+      if (!result.exists) {
+        result.reason = "probe file missing after write";
+        return result;
+      }
+      var text = await host.fs.readText(result.path);
+      result.match = text === expected;
+      if (!result.match) {
+        result.reason = "probe content mismatch";
+        return result;
+      }
+      result.ok = true;
+      return result;
+    } catch (error) {
+      result.reason = "probe failed: " + errorText(error);
+      return result;
+    }
   }
 
   function buildStartReport(ctx, storage, fiber, probe) {
     var runtime = shellState.runtime;
     return JSON.stringify({
-      ok: true,
+      ok: probe.ok === true,
       engine: "quickjs-ng",
       module: "roost.minimal",
       fiberState: fiber.state,
@@ -210,6 +334,9 @@
       bootCount: runtime.bootCount,
       restoredFromPrevious: runtime.previousBoots,
       previousStop: runtime.previousStop,
+      stateStatus: runtime.stateStatus,
+      stateIssues: runtime.stateIssues.slice(),
+      lastFlush: runtime.lastFlush,
       storage: storage.status(),
       probe: probe,
       events: runtime.events.slice()
@@ -256,29 +383,39 @@
     });
   }
 
+  function initializeShell() {
+    var kernel = global.RoostKernel;
+    if (!kernel || typeof kernel.createContext !== "function") {
+      throw new Error("shell: RoostKernel bundle missing");
+    }
+    var ctx = kernel.createContext();
+    var host = createHost();
+    var storage = createStorage();
+    var runtime = createRuntimeState();
+    var validation = validateStoredState(storage, runtime);
+    runtime.stateStatus = validation.status;
+    runtime.stateIssues = validation.issues;
+    shellState = { ctx: ctx, fiber: null, stopped: false, runtime: runtime };
+    ctx.provide("host", host);
+    ctx.provide("storage", storage);
+    var fiber = ctx.plugin(minimalModule());
+    shellState.fiber = fiber;
+    if (fiber.state !== "ACTIVE") throw new Error("shell: module did not activate: " + fiber.state);
+    ctx.on("roost.pong", function () {
+      runtime.pongSeen += 1;
+    });
+    return { ctx: ctx, host: host, storage: storage, fiber: fiber };
+  }
+
   global.RoostShell = {
     version: "0.1.0",
 
     start: async function () {
       if (shellState !== null) throw new Error("shell: already started");
-      var kernel = global.RoostKernel;
-      if (!kernel || typeof kernel.createContext !== "function") {
-        throw new Error("shell: RoostKernel bundle missing");
-      }
-      var ctx = kernel.createContext();
-      var host = createHost();
-      var storage = createStorage();
-      shellState = { ctx: ctx, fiber: null, stopped: false, runtime: createRuntimeState() };
-      ctx.provide("host", host);
-      ctx.provide("storage", storage);
-      var fiber = ctx.plugin(minimalModule());
-      shellState.fiber = fiber;
-      if (fiber.state !== "ACTIVE") throw new Error("shell: module did not activate: " + fiber.state);
-      ctx.on("roost.pong", function () {
-        shellState.runtime.pongSeen += 1;
-      });
-      var probe = await runProbe(host, shellState.runtime.bootCount);
-      return buildStartReport(ctx, storage, fiber, probe);
+      var parts = initializeShell();
+      var probe = await runProbe(parts.host, shellState.runtime.bootCount);
+      if (!probe.ok) shellState.runtime.events.push("probe:failed");
+      return buildStartReport(parts.ctx, parts.storage, parts.fiber, probe);
     },
 
     ping: function (message) {
