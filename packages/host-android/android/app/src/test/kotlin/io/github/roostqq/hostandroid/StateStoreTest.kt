@@ -503,4 +503,96 @@ class StateStoreTest {
         assertEquals(1, status.getInt("version"))
         assertNotNull(status.getString("path"))
     }
+
+    @Test
+    fun oversizedSerializedStateIsRejectedBeforeWritingAndKeepsPreviousState() {
+        val dir = temp.newFolder("data")
+        val store = StateStore(stateFile(dir))
+        store.open()
+        store.put("boots", "7")
+        store.flush()
+        val beforePrimary = stateFile(dir).readText()
+        val beforeBackup = File(dir, "${HostLifecycle.STATE_FILE}.bak").readText()
+
+        store.put("custom", "\"" + "x".repeat(1_100_000) + "\"")
+        val error = assertThrows(IllegalStateException::class.java) { store.flush() }
+        assertTrue(error.message!!.contains("above the"))
+        assertTrue(error.message!!.contains("remove entries"))
+
+        // Nothing was written: primary and backup keep the previous readable state.
+        assertEquals(beforePrimary, stateFile(dir).readText())
+        assertEquals(beforeBackup, File(dir, "${HostLifecycle.STATE_FILE}.bak").readText())
+        assertTrue(tempFiles(dir).isEmpty())
+        assertFalse(store.isReadOnly)
+
+        // The error is bounded: after shrinking the state the store stays writable.
+        store.remove("custom")
+        store.flush()
+        store.close()
+        val reopened = StateStore(stateFile(dir))
+        assertEquals(StateStore.LoadStatus.LOADED, reopened.open().status)
+        assertEquals("7", reopened.get("boots"))
+        reopened.close()
+    }
+
+    @Test
+    fun serializedStateExactlyAtLimitFlushesAndRereads() {
+        val dir = temp.newFolder("data")
+        val store = StateStore(stateFile(dir))
+        store.open()
+        var padding = "x".repeat(1_050_000)
+        store.put("custom", "\"" + padding + "\"")
+        while (true) {
+            try {
+                store.flush()
+                break
+            } catch (error: IllegalStateException) {
+                val match = Regex("is (\\d+) bytes, above").find(error.message!!)
+                    ?: throw AssertionError("unexpected rejection: ${error.message}")
+                val actual = match.groupValues[1].toLong()
+                val over = (actual - StateStore.MAX_STATE_BYTES).toInt()
+                assertTrue("oversized state must be rejected before writing: ${error.message}", over > 0)
+                // Each 'x' serializes to exactly one UTF-8 byte, so shrinking the
+                // padding by `over` lands the next flush exactly on the limit.
+                padding = padding.dropLast(over)
+                store.put("custom", "\"" + padding + "\"")
+            }
+        }
+        store.close()
+
+        val reopened = StateStore(stateFile(dir))
+        val load = reopened.open()
+        assertEquals(StateStore.LoadStatus.LOADED, load.status)
+        assertFalse(load.readOnly)
+        assertEquals("\"" + padding + "\"", reopened.get("custom"))
+        assertEquals(StateStore.MAX_STATE_BYTES, stateFile(dir).length())
+        reopened.close()
+    }
+
+    @Test
+    fun multiByteUtf8ContentBeyondLimitIsRejectedByByteCount() {
+        val cases = listOf(
+            "cjk" to "\u4e2d".repeat(360_000), // 3 bytes per char: 1,080,000 bytes but only 360,000 chars
+            "emoji" to "\uD83D\uDE00".repeat(300_000), // 4 bytes per char: 1,200,000 bytes but only 300,000 chars
+        )
+        for ((name, payload) in cases) {
+            val dir = temp.newFolder("utf8-$name")
+            val store = StateStore(stateFile(dir))
+            store.open()
+            store.put("boots", "3")
+            store.flush()
+            val beforePrimary = stateFile(dir).readText()
+            store.put("custom", "\"" + payload + "\"")
+            val error = assertThrows(IllegalStateException::class.java) { store.flush() }
+            val bytes = Regex("is (\\d+) bytes, above").find(error.message!!)!!.groupValues[1].toLong()
+            assertTrue("$name: byte count must exceed the limit", bytes > StateStore.MAX_STATE_BYTES)
+            assertTrue(
+                "$name: char count alone would fit under the limit",
+                payload.length < StateStore.MAX_STATE_BYTES,
+            )
+            assertEquals("$name: primary file untouched", beforePrimary, stateFile(dir).readText())
+            assertTrue("$name: no temp files left behind", tempFiles(dir).isEmpty())
+            store.close()
+        }
+    }
 }

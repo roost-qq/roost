@@ -438,33 +438,90 @@ function resolveActivationTimeout(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : DEFAULT_ACTIVATION_TIMEOUT_MS;
 }
 
-async function waitForFiber(input: { fiber: Fiber; deadline: number; timeoutMs: number; id: string }): Promise<void> {
+/** Deadline breach error: distinguishable from module failures so late results stay ignorable. */
+class ScenarioDeadlineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ScenarioDeadlineError";
+  }
+}
+
+/**
+ * Race `promise` against one shared deadline. The timer is always cleared and
+ * a late settlement of the losing promise is swallowed by the race (no
+ * unhandled rejection). The post-race wall-clock check closes the microtask
+ * hole: an already-resolved promise would otherwise beat a 0ms timer even
+ * when the deadline has passed and the scenario would wrongly pass.
+ */
+async function raceDeadline<T>(input: { promise: Promise<T>; deadline: number; timeoutError: () => Error }): Promise<T> {
   const remaining = Math.max(0, input.deadline - Date.now());
-  let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      reject(new Error(`scenario ${input.id}: module "${input.fiber.name}" activation timed out after ${input.timeoutMs}ms`));
-    }, remaining);
+    timer = setTimeout(() => reject(input.timeoutError()), remaining);
   });
   try {
-    await Promise.race([input.fiber.ready, timeout]);
-  } catch (error) {
-    if (timedOut) throw error;
-    throw new Error(`scenario ${input.id}: module "${input.fiber.name}" failed to activate: ${errorText(error)}`);
+    const value = await Promise.race([input.promise, timeout]);
+    if (Date.now() >= input.deadline) throw input.timeoutError();
+    return value;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
 }
 
-async function loadScenarioModule(input: { resolved: ResolvedScenarioModule; appId: string; now: () => number; host: TestHost; id: string }): Promise<Fiber> {
-  let mod: ModuleDefinition;
+async function waitForFiber(input: { fiber: Fiber; deadline: number; timeoutMs: number; id: string }): Promise<void> {
   try {
-    mod = await input.resolved.factory({ appId: input.appId, now: input.now, config: input.resolved.config });
+    await raceDeadline({
+      promise: input.fiber.ready,
+      deadline: input.deadline,
+      timeoutError: () =>
+        new ScenarioDeadlineError(`scenario ${input.id}: module "${input.fiber.name}" activation timed out after ${input.timeoutMs}ms`),
+    });
+  } catch (error) {
+    if (error instanceof ScenarioDeadlineError) throw error;
+    throw new Error(`scenario ${input.id}: module "${input.fiber.name}" failed to activate: ${errorText(error)}`);
+  }
+}
+
+/** Run the module factory under the shared deadline, wrapping failures in readable scenario errors. */
+async function createScenarioModule(input: {
+  resolved: ResolvedScenarioModule;
+  appId: string;
+  now: () => number;
+  id: string;
+  deadline: number;
+  timeoutMs: number;
+}): Promise<ModuleDefinition> {
+  let factoryResult: ModuleDefinition | Promise<ModuleDefinition>;
+  try {
+    factoryResult = input.resolved.factory({ appId: input.appId, now: input.now, config: input.resolved.config });
   } catch (error) {
     throw new Error(`scenario ${input.id}: module factory failed: ${errorText(error)}`);
   }
+  try {
+    // Module creation shares the activation deadline: a factory that never
+    // settles (or settles after the deadline) must not hang the run past it.
+    return await raceDeadline({
+      promise: Promise.resolve(factoryResult),
+      deadline: input.deadline,
+      timeoutError: () =>
+        new ScenarioDeadlineError(`scenario ${input.id}: module factory timed out after ${input.timeoutMs}ms`),
+    });
+  } catch (error) {
+    if (error instanceof ScenarioDeadlineError) throw error;
+    throw new Error(`scenario ${input.id}: module factory failed: ${errorText(error)}`);
+  }
+}
+
+async function loadScenarioModule(input: {
+  resolved: ResolvedScenarioModule;
+  appId: string;
+  now: () => number;
+  host: TestHost;
+  id: string;
+  deadline: number;
+  timeoutMs: number;
+}): Promise<Fiber> {
+  const mod = await createScenarioModule(input);
   try {
     return input.host.load(mod);
   } catch (error) {
@@ -489,10 +546,19 @@ async function createScenarioRuntime(input: ScenarioRuntimeInput): Promise<{ hos
   const deadline = Date.now() + input.activationTimeoutMs;
   try {
     const fibers: Fiber[] = [host.load(adapter.module)];
-    for (const resolved of input.modules) fibers.push(await loadScenarioModule({ resolved, appId: input.appId, now, host, id: input.id }));
+    for (const resolved of input.modules) {
+      fibers.push(
+        await loadScenarioModule({
+          resolved, appId: input.appId, now, host, id: input.id,
+          deadline, timeoutMs: input.activationTimeoutMs,
+        }),
+      );
+    }
     for (const fiber of fibers) await waitForFiber({ fiber, deadline, timeoutMs: input.activationTimeoutMs, id: input.id });
     return { host, adapter };
   } catch (error) {
+    // Releasing the host disposes the adapter and every module created before
+    // the failure; results that arrive after the deadline are ignored.
     await host.dispose().catch(() => {});
     throw error;
   }

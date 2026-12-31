@@ -89,6 +89,21 @@ function withDeadline<T>(promise: Promise<T>, deadline: number, timeoutMs: numbe
 function resolveTimeout(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : DEFAULT_ECHO_READY_TIMEOUT_MS;
 }
+
+/**
+ * Fetch the sendable bot service from the adapter. Same contract as the echo
+ * module itself: a bot under `adapter.<platform>` exposing `send`
+ * (AdapterBot.send). Without it there is nothing to send replies with, so
+ * "listening" would be a false readiness report.
+ */
+function requireSendableBot(ctx: { get<T>(name: string): T | undefined }): EchoBot {
+  const bot = ctx.get<EchoBot>(ADAPTER_SERVICE);
+  if (!bot || typeof bot.send !== "function") {
+    throw new Error(`roost echo: adapter did not provide a sendable bot service (${ADAPTER_SERVICE})`);
+  }
+  return bot;
+}
+
 export async function startEcho(options: EchoOptions): Promise<{ dispose: () => Promise<void> }> {
   const ctx = createContext();
   const logger = options.logger ?? ((line: string) => console.log(line));
@@ -98,8 +113,8 @@ export async function startEcho(options: EchoOptions): Promise<{ dispose: () => 
     const echoFiber = ctx.plugin(createEchoModule({ appId: options.appId, logger }));
     const adapterFiber = ctx.plugin(options.module ?? qqOfficialModule, { appId: options.appId, clientSecret: options.clientSecret });
     await withDeadline(Promise.all([echoFiber.ready, adapterFiber.ready]), deadline, timeoutMs, "adapter startup");
-    const bot = ctx.get<EchoBot>(ADAPTER_SERVICE);
-    if (bot?.ready) await withDeadline(Promise.resolve(bot.ready), deadline, timeoutMs, "gateway READY");
+    const bot = requireSendableBot(ctx);
+    if (bot.ready) await withDeadline(Promise.resolve(bot.ready), deadline, timeoutMs, "gateway READY");
   } catch (error) {
     await ctx.dispose().catch(() => {});
     const message = errorText(error);

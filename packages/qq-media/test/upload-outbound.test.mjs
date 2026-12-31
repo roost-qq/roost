@@ -104,9 +104,12 @@ test("concurrent identical uploads are deduplicated to a single POST", async () 
     release = resolve;
   });
   let count = 0;
+  let entered;
+  const enteredPromise = new Promise((resolve) => { entered = resolve; });
   const { uploader } = createUploader({
     handler: async () => {
       count += 1;
+      entered();
       await gate;
       return jsonResponse({ file_info: "FI-SHARED", ttl: 3600 });
     },
@@ -114,7 +117,7 @@ test("concurrent identical uploads are deduplicated to a single POST", async () 
   const png = makePng();
   const first = uploader.uploadImage({ scene: "group", target: "g", bytes: png });
   const second = uploader.uploadImage({ scene: "group", target: "g", bytes: png });
-  for (let i = 0; i < 50 && count === 0; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  await enteredPromise;
   assert.equal(count, 1);
   release();
   const [a, b] = await Promise.all([first, second]);

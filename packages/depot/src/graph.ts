@@ -34,6 +34,13 @@ export interface AutoremovePlan {
 export interface CleanupPlanItem {
   name: string;
   version: string;
+  /**
+   * Timestamp of the planned entry, present whenever the source entry carried
+   * a finite `createdAt`. Two records that share name, version and `createdAt`
+   * are interchangeable for cleanup purposes (expiry depends only on the
+   * timestamp), so this triple is the precise identity a plan must carry.
+   */
+  createdAt?: number;
 }
 
 const MS_PER_DAY = 86400000;
@@ -124,29 +131,51 @@ export function removeNodes(graph: DependencyGraph, names: Iterable<string>): De
 export function planCleanup(
   entries: Array<{ name: string; version: string; createdAt: number }>,
   options: CleanupOptions,
-): Array<{ name: string; version: string }> {
+): CleanupPlanItem[] {
   const cutoff = options.now - options.retentionDays * MS_PER_DAY;
   const inUse = new Set(options.inUse ?? []);
-  return entries
-    .filter((entry) => {
-      if (inUse.has(entry.name)) return false;
-      if (typeof entry.createdAt !== "number" || !Number.isFinite(entry.createdAt)) return false;
-      return entry.createdAt < cutoff;
-    })
-    .map((entry) => ({ name: entry.name, version: entry.version }));
+  const planned: CleanupPlanItem[] = [];
+  for (const entry of entries) {
+    if (inUse.has(entry.name)) continue;
+    if (typeof entry.createdAt !== "number" || !Number.isFinite(entry.createdAt)) continue;
+    if (entry.createdAt >= cutoff) continue;
+    planned.push({ name: entry.name, version: entry.version, createdAt: entry.createdAt });
+  }
+  return planned;
 }
 
-function entryKey(item: CleanupPlanItem): string {
-  return `${item.name}\u0000${item.version}`;
+function finiteStamp(value: unknown): string | null {
+  return typeof value === "number" && Number.isFinite(value) ? String(value) : null;
 }
 
-function countKeys(items: CleanupPlanItem[]): Map<string, number> {
+/** Plan items without `createdAt` keep legacy name+version multiset semantics ("*"). */
+function planIdentityKey(item: CleanupPlanItem): string {
+  const stamp = finiteStamp(item.createdAt) ?? "*";
+  return `${item.name}\u0000${item.version}\u0000${stamp}`;
+}
+
+function planCounts(planned: CleanupPlanItem[]): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const item of items) {
-    const key = entryKey(item);
+  for (const item of planned) {
+    const key = planIdentityKey(item);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
+}
+
+/** Consume one planned slot for `entry`: timestamp-precise first, legacy wildcard second. */
+function consumePlannedSlot(counts: Map<string, number>, entry: CleanupPlanItem): boolean {
+  const base = `${entry.name}\u0000${entry.version}\u0000`;
+  const stamp = finiteStamp(entry.createdAt);
+  const candidates = stamp === null ? [`${base}*`] : [`${base}${stamp}`, `${base}*`];
+  for (const key of candidates) {
+    const count = counts.get(key) ?? 0;
+    if (count > 0) {
+      counts.set(key, count - 1);
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Apply a previewed cleanup plan strictly: remove only the planned multiset, keeping every other entry. */
@@ -154,33 +183,25 @@ export function applyCleanupPlan<T extends CleanupPlanItem>(
   entries: T[],
   planned: CleanupPlanItem[],
 ): { kept: T[]; removed: T[] } {
-  const remaining = countKeys(planned);
+  const remaining = planCounts(planned);
   const kept: T[] = [];
   const removed: T[] = [];
   for (const entry of entries) {
-    const key = entryKey(entry);
-    const count = remaining.get(key) ?? 0;
-    if (count > 0) {
-      remaining.set(key, count - 1);
-      removed.push(entry);
-    } else {
-      kept.push(entry);
-    }
+    if (consumePlannedSlot(remaining, entry)) removed.push(entry);
+    else kept.push(entry);
   }
   return { kept, removed };
 }
 
-function sameCounts(left: Map<string, number>, right: Map<string, number>): boolean {
-  if (left.size !== right.size) return false;
-  for (const [key, count] of left) {
-    if (right.get(key) !== count) return false;
-  }
-  return true;
-}
-
 /** Verify that the removed entries are exactly the previewed multiset. */
 export function cleanupPlanMatches(planned: CleanupPlanItem[], removed: CleanupPlanItem[]): boolean {
-  return sameCounts(countKeys(planned), countKeys(removed));
+  const plannedMap = planCounts(planned);
+  const removedMap = planCounts(removed as CleanupPlanItem[]);
+  if (plannedMap.size !== removedMap.size) return false;
+  for (const [key, count] of plannedMap) {
+    if (removedMap.get(key) !== count) return false;
+  }
+  return true;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

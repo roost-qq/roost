@@ -410,6 +410,105 @@ test("runScenario disposes loaded modules when later modules fail, reject or tim
   }
 });
 
+test("runScenario passes when async factories complete within the shared deadline", async () => {
+  const modules = {
+    slowButInTime: () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve(replyModule("slow-but-in-time", "in time", 0)), 2);
+      }),
+  };
+  const result = await runScenario(
+    {
+      id: "SC-TIMEOUT-002",
+      given: { modules: ["slowButInTime"] },
+      when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1", channel: "g1" }],
+      expect: { replies: [{ segments: [{ type: "text", text: "in time" }], channel: "g1" }] },
+    },
+    { modules, activationTimeoutMs: 500 },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.actual.length, 1);
+});
+
+test("runScenario releases earlier modules when an async factory never settles", async () => {
+  let disposed = false;
+  const modules = {
+    first: () => trackedModule("first", () => { disposed = true; }),
+    hanging: () => new Promise(() => {}),
+  };
+  const started = Date.now();
+  await assert.rejects(
+    () =>
+      runScenario(
+        {
+          id: "SC-TIMEOUT-003",
+          given: { modules: ["first", "hanging"] },
+          when: [],
+          expect: { silent: true },
+        },
+        { modules, activationTimeoutMs: 10 },
+      ),
+    /scenario SC-TIMEOUT-003: module factory timed out after 10ms/,
+  );
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 500, `run must fail at the deadline, not hang (took ${elapsed}ms)`);
+  assert.equal(disposed, true, "the first module was released when the factory deadline fired");
+});
+
+test("runScenario rejects instead of passing when a factory settles after the deadline", async () => {
+  const disposed = [];
+  const modules = {
+    first: () => trackedModule("first", (info) => disposed.push(info)),
+    lateFactory: () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve(replyModule("late-factory", "late", 0)), 55);
+      }),
+  };
+  const started = Date.now();
+  await assert.rejects(
+    () =>
+      runScenario(
+        {
+          id: "SC-TIMEOUT-004",
+          given: { modules: ["first", "lateFactory"] },
+          when: [{ event: "message", type: "c2c", id: "m1", content: "hello", sender: "u1", channel: "g1" }],
+          expect: { silent: true },
+        },
+        { modules, activationTimeoutMs: 10 },
+      ),
+    /scenario SC-TIMEOUT-004: module factory timed out after 10ms/,
+  );
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 50, `timeout must fire at the 10ms deadline, not after the 55ms factory (took ${elapsed}ms)`);
+  assert.equal(disposed.length, 1, "the adapter and the first module were released");
+});
+
+test("runScenario ignores a factory rejection that lands after the deadline", async () => {
+  const modules = {
+    first: () => trackedModule("first", () => {}),
+    lateReject: () =>
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error("late factory boom")), 55);
+      }),
+  };
+  await assert.rejects(
+    () =>
+      runScenario(
+        {
+          id: "SC-TIMEOUT-005",
+          given: { modules: ["first", "lateReject"] },
+          when: [],
+          expect: { silent: true },
+        },
+        { modules, activationTimeoutMs: 10 },
+      ),
+    /scenario SC-TIMEOUT-005: module factory timed out after 10ms/,
+  );
+  // The late rejection lands here; the deadline race already swallowed it, so
+  // this wait must complete without surfacing an unhandled rejection.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+});
+
 test("fixture factories and fake LLM expose the minimal contracts", async () => {
   const message = makeMessage({ id: "x" });
   assert.equal(message.id, "x");

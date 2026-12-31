@@ -4,7 +4,7 @@ title: host-android 最小 Android 壳
 lang: zh-CN
 type: package-readme
 status: draft
-updated: 2026-12-31
+updated: 2027-01-01
 summary: 在 QuickJS-ng 中运行同一份 @roost/kernel，验证服务注入、事件往返、可逆清理、存储持久化与生命周期。
 tags: [host, android, shell, verification]
 related: [HOST-ANDROID-README-EN]
@@ -76,7 +76,7 @@ APK 输出：`packages/host-android/android/app/build/outputs/apk/debug/app-debu
 | `IO_ERROR` | 读取失败（权限/磁盘/目录占位/超限） | 不备份、不覆盖，原文件保留 | 拒绝（`IllegalStateException`，只读） |
 | `FUTURE_VERSION` | 版本号大于 1（主文件或备份） | 不备份、不恢复、不降级覆盖，原文件保留 | 拒绝（`IllegalStateException`，只读） |
 
-- 嵌套校验：每个条目的值必须是严格 JSON；`boots` 为非负整数，`lastBoot` 为 `{at: 非负数字, uuid: 非空字符串, bootCount: 非负整数}`，`lastStop` 为 `{at: 非负数字, bootCount: 非负整数}`，未知键允许任意合法 JSON。`put` 拒绝非法 JSON/字段类型，`flush` 写入前再次校验全部条目并确认序列化结果可解析；写入使用唯一临时文件（`<name>.<uuid>.tmp`）+ `fsync` + 原子重命名，失败时清理临时文件且不改动目标文件。
+- 嵌套校验：每个条目的值必须是严格 JSON；`boots` 为非负整数，`lastBoot` 为 `{at: 非负数字, uuid: 非空字符串, bootCount: 非负整数}`，`lastStop` 为 `{at: 非负数字, bootCount: 非负整数}`，未知键允许任意合法 JSON。`put` 拒绝非法 JSON/字段类型，`flush` 写入前再次校验全部条目并确认序列化结果可解析，且按 UTF-8 字节数检查序列化结果不超过 1 MiB 读取上限——超限拒绝写入（主文件与备份均不改动），收缩状态后可继续写入；写入使用唯一临时文件（`<name>.<uuid>.tmp`）+ `fsync` + 原子重命名，失败时清理临时文件且不改动目标文件。
 - `shell.js` 在启动时用相同规则校验 `boots`/`lastBoot`/`lastStop`：非法值不抛错，重置为默认状态并在启动报告中标记 `stateStatus: "corrupt"` 与 `stateIssues`（键名，不含值）。存储只读时写入失败被捕获，报告 `lastFlush.ok=false` 并记录 `storage:write-failed`，不会假报保存成功；`HostLifecycle` 在只读存储下停止时跳过刷盘并记录只读原因。
 - 文件探针：`RoostShell.start()` 在私有目录写入 `probe/last-boot.txt`（含 UTF-8 标记）后回读并逐字比较，只有文件存在且内容一致才令 `probe.ok`/报告 `ok` 为 `true`；文件缺失、写入未落盘、内容不符或读写抛错均返回 `ok:false` 与可读 `reason`，`HostLifecycle.start()` 据此判定启动失败并清理半初始化资源。
 
