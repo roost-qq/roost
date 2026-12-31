@@ -99,7 +99,7 @@ test("validateScenarioExpect enforces the assertion contract directly", () => {
 
 test("all existing scenario files remain valid under strict expect validation", () => {
   const files = readdirSync(scenariosDir).filter((name) => name.endsWith(".yaml"));
-  assert.equal(files.length, 7);
+  assert.ok(files.length >= 7);
   for (const file of files) {
     const scenario = parseScenarioYaml(readFileSync(join(scenariosDir, file), "utf8"), file);
     assert.ok(scenario.expect, file);

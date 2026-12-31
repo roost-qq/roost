@@ -17,9 +17,10 @@
     "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --import ./packages/kernel/test/ts-loader.mjs --test --experimental-test-coverage --test-coverage-include=\"packages/*/src/**/*.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-report.junit.xml --test-reporter=lcov --test-reporter-destination=coverage/lcov.info packages/*/test/*.test.mjs",
     "gen:codemap": "node scripts/gen-codemap.mjs",
     "gen:docs-index": "node scripts/gen-docs-index.mjs",
-    "check:gen": "node scripts/gen-codemap.mjs --check && node scripts/gen-docs-index.mjs --check",
+    "check:gen": "node scripts/gen-codemap.mjs --check && node scripts/gen-docs-index.mjs --check && node scripts/gen-commands.mjs --check",
     "check:gates": "node scripts/check-gates.mjs",
-    "cli": "node packages/cli/dist/cli.js"
+    "cli": "node packages/cli/dist/cli.js",
+    "gen:commands": "node scripts/gen-commands.mjs"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

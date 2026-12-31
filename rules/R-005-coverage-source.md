@@ -16,11 +16,17 @@ R-005
 
 ## 对应门禁 / 测试
 
-`check:gates`（003 落地）+ Codecov patch 检查（分支保护必需检查）；覆盖率自检以 `SF:` 全部落在 `packages/*/src/*.ts` 且无 `dist/` 为准。
+`check:gates`（003 落地）+ Codecov patch 检查（分支保护必需检查）；自 023 起新增自动检查 `scripts/check-coverage-source.mjs`（`check:gates` 的 `coverage-source` 项）：
+
+- 根 `package.json` 的 `scripts["test:coverage"]` 必须启用 `--experimental-test-coverage` 并包含 `--test-coverage-include="packages/*/src/**/*.ts"`（包含项不得出现 `dist`）且输出 lcov 报告；
+- `codecov.yml` 必须存在，`coverage.status.patch.default.target` 不得低于 85%，`ignore` 不得包含 `dist` 路径或忽略 TS 源文件，覆盖率路径过滤（`paths` / `include`）不得指向 `dist` 且须指向 `src`；
+- 当 `coverage/lcov.info` 存在时，全部 `SF:` 必须是相对路径且匹配 `packages/<pkg>/src/**/*.ts`，不得为绝对路径、包含 `..` 或 `dist/`；文件不存在时跳过该子项但仍校验配置（不假失败）。
+
+违规时输出 `文件:行号` 与原因并使 `check:gates` 失败。
 
 ## 生效版本
 
-0.1.0（规则即刻生效；门禁随 003 落地）。
+0.1.0（规则即刻生效；门禁随 003 落地，`coverage-source` 自动检查随 023 落地）。
 
 ## 状态
 
