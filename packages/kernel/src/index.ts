@@ -22,6 +22,13 @@ export interface Fiber {
   readonly name: string;
   readonly state: FiberState;
   readonly config: unknown;
+  /**
+   * Resolves once the fiber is ACTIVE. If apply throws or rejects, the kernel
+   * rolls the fiber back and then rejects `ready` with the original error.
+   * An internal handler is attached so ignoring `ready` never triggers an
+   * unhandledRejection; callers may still await it to observe failures.
+   */
+  readonly ready: Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -45,6 +52,42 @@ interface FiberImpl extends Fiber {
   disposers: Disposer[];
   children: Set<FiberImpl>;
   pending: boolean;
+  owner: Kernel;
+  resolveReady: () => void;
+  rejectReady: (error: unknown) => void;
+}
+
+interface ReadyDeferred {
+  ready: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
+function createReadyDeferred(): ReadyDeferred {
+  let resolve!: () => void;
+  let reject!: (error: unknown) => void;
+  const ready = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  // Keep an internal rejection handler: callers that ignore `ready` must not
+  // produce unhandledRejection; awaiting `ready` still observes the error.
+  ready.catch(() => {});
+  return { ready, resolve, reject };
+}
+
+function attachRollbackErrors(error: unknown, errors: unknown[]): void {
+  if (errors.length === 0) return;
+  if (typeof error !== "object" || error === null) return;
+  try {
+    Object.defineProperty(error, "rollbackErrors", {
+      value: errors,
+      enumerable: false,
+      configurable: true,
+    });
+  } catch {
+    /* frozen/non-extensible error: the original error still propagates */
+  }
 }
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
@@ -122,14 +165,19 @@ export class Kernel implements Context {
 
   plugin<C>(mod: ModuleDefinition<C>, config?: C): Fiber {
     if (this.disposed) throw new Error("kernel: context disposed, cannot load plugin");
+    const deferred = createReadyDeferred();
     const fiber: FiberImpl = {
       id: this.nextFiberId++,
       name: mod.name,
       state: "PENDING",
       config,
+      ready: deferred.ready,
+      resolveReady: deferred.resolve,
+      rejectReady: deferred.reject,
       disposers: [],
       children: new Set(),
       pending: true,
+      owner: this,
       dispose: async () => {
         await this.disposeFiber(fiber);
       },
@@ -149,13 +197,22 @@ export class Kernel implements Context {
   private readonly pendingFibers = new Map<FiberImpl, ModuleDefinition>();
 
   private activatePending(): void {
+    let firstError: unknown;
+    let hasError = false;
     for (const [fiber, mod] of [...this.pendingFibers]) {
       const missing = (mod.inject ?? []).filter((name) => !this.services.has(name));
-      if (missing.length === 0) {
-        this.pendingFibers.delete(fiber);
+      if (missing.length !== 0) continue;
+      this.pendingFibers.delete(fiber);
+      try {
         this.startFiber(fiber, mod);
+      } catch (error) {
+        if (!hasError) {
+          firstError = error;
+          hasError = true;
+        }
       }
     }
+    if (hasError) throw firstError;
   }
 
   private startFiber<C>(fiber: FiberImpl, mod: ModuleDefinition<C>): void {
@@ -176,28 +233,94 @@ export class Kernel implements Context {
     try {
       const result = mod.apply(child, fiber.config as C);
       if (isPromiseLike(result)) {
-        void result.then(
+        Promise.resolve(result).then(
           (cleanup) => {
-            if (typeof cleanup === "function") fiber.disposers.push(cleanup);
-            if (fiber.state === "LOADING") fiber.state = "ACTIVE";
+            void this.completeFiber(fiber, cleanup);
           },
           (error) => {
-            fiber.state = "DISPOSED";
-            this.fiberSet.delete(fiber);
-            this.parent?.fiber.children.delete(fiber);
-            throw error;
+            void this.failFiber(fiber, error);
           },
         );
       } else {
         if (typeof result === "function") fiber.disposers.push(result);
         fiber.state = "ACTIVE";
+        fiber.resolveReady();
       }
     } catch (error) {
-      fiber.state = "DISPOSED";
-      this.fiberSet.delete(fiber);
-      this.parent?.fiber.children.delete(fiber);
+      const rollbackErrors = this.rollbackFiberSync(fiber);
+      attachRollbackErrors(error, rollbackErrors);
+      fiber.rejectReady(error);
       throw error;
     }
+  }
+
+  private async completeFiber(fiber: FiberImpl, cleanup: unknown): Promise<void> {
+    if (fiber.state === "LOADING") {
+      if (typeof cleanup === "function") fiber.disposers.push(cleanup as Disposer);
+      fiber.state = "ACTIVE";
+      fiber.resolveReady();
+      return;
+    }
+    // Disposed while the async apply was still pending: release late cleanup.
+    if (typeof cleanup === "function") {
+      try {
+        await (cleanup as Disposer)();
+      } catch {
+        /* late cleanup errors are ignored; the fiber is already disposed */
+      }
+    }
+    fiber.resolveReady();
+  }
+
+  private async failFiber(fiber: FiberImpl, error: unknown): Promise<void> {
+    const rollbackErrors = await this.rollbackFiber(fiber);
+    attachRollbackErrors(error, rollbackErrors);
+    fiber.rejectReady(error);
+  }
+
+  private rollbackFiberSync(fiber: FiberImpl): unknown[] {
+    if (fiber.state === "DISPOSED") return [];
+    const errors: unknown[] = [];
+    fiber.state = "DISPOSED";
+    fiber.pending = false;
+    fiber.owner.pendingFibers.delete(fiber);
+    fiber.owner.fiberSet.delete(fiber);
+    fiber.owner.parent?.fiber.children.delete(fiber);
+    for (const child of [...fiber.children].reverse()) {
+      errors.push(...child.owner.rollbackFiberSync(child));
+    }
+    fiber.children.clear();
+    for (const disposer of fiber.disposers.splice(0).reverse()) {
+      try {
+        const result = disposer();
+        if (isPromiseLike(result)) void Promise.resolve(result).catch(() => {});
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    return errors;
+  }
+
+  private async rollbackFiber(fiber: FiberImpl): Promise<unknown[]> {
+    if (fiber.state === "DISPOSED") return [];
+    const errors: unknown[] = [];
+    fiber.state = "DISPOSED";
+    fiber.pending = false;
+    fiber.owner.pendingFibers.delete(fiber);
+    fiber.owner.fiberSet.delete(fiber);
+    fiber.owner.parent?.fiber.children.delete(fiber);
+    for (const child of [...fiber.children].reverse()) {
+      errors.push(...(await child.owner.rollbackFiber(child)));
+    }
+    fiber.children.clear();
+    for (const disposer of fiber.disposers.splice(0).reverse()) {
+      try {
+        await disposer();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    return errors;
   }
 
   private track(disposer: Disposer): void {
@@ -210,7 +333,7 @@ export class Kernel implements Context {
     fiber.state = "UNLOADING";
     fiber.pending = false;
     this.pendingFibers.delete(fiber);
-    for (const child of [...fiber.children]) await this.disposeFiber(child);
+    for (const child of [...fiber.children]) await child.owner.disposeFiber(child);
     fiber.children.clear();
     const list = fiber.disposers.splice(0).reverse();
     for (const disposer of list) await disposer();

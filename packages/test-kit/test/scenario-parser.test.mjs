@@ -61,6 +61,8 @@ nested:
       value: 1
     - name: b
       value: 2
+expect:
+  silent: true
 `;
   const parsed = parseScenarioYaml(yaml);
   assert.equal(parsed.id, "SC-PARSER-001");

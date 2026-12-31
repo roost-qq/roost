@@ -8,6 +8,7 @@ import { createVirtualClock, type VirtualClock } from "./clock.js";
 import { createTestHost, type TestHost } from "./host.js";
 import { createSandboxAdapter, type SandboxAdapter } from "./sandbox.js";
 import type { ScenarioDocument, ScenarioExpectedReply } from "./scenario.js";
+import { validateScenarioExpect } from "./scenario.js";
 
 const SEND_ERROR_CODE = "ROOST-E-SANDBOX-001";
 
@@ -378,7 +379,7 @@ function splitScenario(scenario: ScenarioDocument): ScenarioParts {
   if (id.length === 0) throw new Error("scenario: id is required");
   const given = raw.given === undefined ? {} : asRecord({ value: raw.given, label: `scenario ${id}: given` });
   const when = raw.when === undefined ? [] : asArray({ value: raw.when, label: `scenario ${id}: when` });
-  const expect = raw.expect === undefined ? {} : asRecord({ value: raw.expect, label: `scenario ${id}: expect` });
+  const expect = validateScenarioExpect(id, raw.expect);
   const parts: ScenarioParts = { id, given, when, expect };
   const moduleName = optionalString(raw.module);
   if (moduleName !== undefined) parts.module = moduleName;

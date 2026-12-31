@@ -16,7 +16,29 @@ export {
   type SandboxAdapterOptions,
   type SandboxBot,
   type SandboxConfig,
+  type SandboxInstallOptions,
 } from "./sandbox.js";
+export {
+  createSandboxHub,
+  type HubC2CInput,
+  type HubGroupAtInput,
+  type SandboxAccountSpec,
+  type SandboxHub,
+  type SandboxHubOptions,
+} from "./hub.js";
+export {
+  createDeferred,
+  createFaultyKv,
+  createPartialInstallModule,
+  neverSettles,
+  type Deferred,
+  type FaultyKv,
+  type FaultyKvCall,
+  type FaultyKvOptions,
+  type KvFaultOp,
+  type PartialInstallModule,
+  type PartialInstallOptions,
+} from "./faults.js";
 export {
   createFakeLlm,
   type FakeLlm,
@@ -36,6 +58,7 @@ export {
 export {
   ScenarioParseError,
   parseScenarioYaml,
+  validateScenarioExpect,
   type ScenarioDocument,
   type ScenarioExpectation,
   type ScenarioExpectedReply,
