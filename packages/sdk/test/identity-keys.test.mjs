@@ -126,13 +126,20 @@ test("decodeKey rejects non-strings, invalid JSON and non-string arrays", () => 
   }
 });
 
-test("resolveScopeId output remains unchanged alongside new key helpers", async () => {
-  const { resolveScopeId } = await import("../src/index.ts");
+test("resolveScopeId emits structured v2 ids alongside new key helpers", async () => {
+  const { decodeScopeId, resolveScopeId } = await import("../src/index.ts");
   const scope = resolveScopeId({
     platform: "qq-official",
     botAccount: "bot-1",
     container: { kind: "group", id: "g1" },
   });
-  assert.match(scope, /^scp_[A-Za-z0-9_-]+$/);
-  assert.equal(scope, "scp_c2NwMR9xcS1vZmZpY2lhbB9ib3QtMR9ncm91cB9nMQ");
+  assert.match(scope, /^scp2_[A-Za-z0-9_-]+$/);
+  assert.equal(scope, "scp2_WyJzY3AyIiwicXEtb2ZmaWNpYWwiLCJib3QtMSIsImdyb3VwIiwiZzEiXQ");
+  assert.deepEqual(decodeScopeId(scope), {
+    platform: "qq-official",
+    botAccount: "bot-1",
+    kind: "group",
+    tail: ["g1"],
+  });
+  assert.equal(decodeScopeId("scp_c2NwMR9xcS1vZmZpY2lhbB9ib3QtMR9ncm91cB9nMQ"), undefined);
 });

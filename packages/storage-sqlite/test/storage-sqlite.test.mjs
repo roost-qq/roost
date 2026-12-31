@@ -9,7 +9,7 @@ import { CONTRACTS, validateManifest } from "@roost/sdk";
 import { createNodeHost, hostNodeModule } from "@roost/host-node";
 import { STORAGE_SCHEMA_VERSION, storageSqliteModule } from "../src/index.ts";
 import { createKvService } from "../src/kv.ts";
-import { ensureStorageSchema } from "../src/schema.ts";
+import { SCHEMA_MIGRATIONS_TABLE, ensureStorageSchema, readStorageUserVersion } from "../src/schema.ts";
 
 async function withTempDir(fn) {
   const dir = mkdtempSync(join(tmpdir(), "roost-storage-"));
@@ -210,7 +210,7 @@ test("storage-sqlite wraps generic open errors and tolerates close failures duri
 
     const fakeDb = {
       exec() {
-        throw new Error("boom");
+        throw new Error("file is not a database");
       },
       run() {
         throw new Error("boom");
@@ -234,46 +234,63 @@ test("storage-sqlite wraps generic open errors and tolerates close failures duri
   });
 });
 
-test("storage schema rolls back failed migrations and rechecks user_version inside the transaction", () => {
-  const calls = [];
-  const failing = {
+function failingStorageSchemaDb(calls) {
+  return {
     get(sql) {
       calls.push(["get", sql]);
-      return { user_version: 0 };
+      return sql === "PRAGMA user_version" ? { user_version: 0 } : undefined;
     },
     exec(sql) {
       calls.push(["exec", sql]);
-      if (sql.startsWith("CREATE TABLE")) throw new Error("disk full");
+      if (sql.startsWith("CREATE TABLE IF NOT EXISTS kv")) throw new Error("disk full");
       if (sql === "ROLLBACK") throw new Error("rollback failed");
     },
-    run() {},
+    run(sql, params) {
+      calls.push(["run", sql, params]);
+    },
     all() {},
     close() {},
   };
-  assert.throws(() => ensureStorageSchema(failing), /disk full/);
-  assert.ok(calls.some(([kind, sql]) => kind === "exec" && sql === "ROLLBACK"));
-  assert.equal(calls.some(([kind, sql]) => kind === "exec" && sql.startsWith("PRAGMA user_version")), false);
+}
 
-  const concurrent = [];
-  let reads = 0;
-  const migratedElsewhere = {
+function recordedStorageSchemaDb(calls) {
+  return {
     get(sql) {
-      concurrent.push(["get", sql]);
-      reads += 1;
-      return { user_version: reads === 1 ? 0 : STORAGE_SCHEMA_VERSION };
+      calls.push(["get", sql]);
+      if (sql === "PRAGMA user_version") return { user_version: 1 };
+      if (sql.includes("sqlite_master")) return { name: SCHEMA_MIGRATIONS_TABLE };
+      return { version: STORAGE_SCHEMA_VERSION };
     },
     exec(sql) {
-      concurrent.push(["exec", sql]);
+      calls.push(["exec", sql]);
     },
-    run() {},
+    run(sql, params) {
+      calls.push(["run", sql, params]);
+    },
     all() {},
     close() {},
   };
-  ensureStorageSchema(migratedElsewhere);
+}
+
+test("storage schema rolls back failed migrations inside the transaction", () => {
+  const calls = [];
+  assert.throws(() => ensureStorageSchema(failingStorageSchemaDb(calls)), /disk full/);
+  assert.ok(calls.some(([kind, sql]) => kind === "exec" && sql === "ROLLBACK"));
+  assert.equal(calls.some(([kind, sql]) => kind === "exec" && sql.startsWith("PRAGMA user_version")), false);
+  assert.equal(calls.some(([kind]) => kind === "run"), false);
+});
+
+test("storage schema skips completed module records after BEGIN IMMEDIATE", () => {
+  const concurrent = [];
+  ensureStorageSchema(recordedStorageSchemaDb(concurrent));
   assert.deepEqual(
     concurrent.filter(([kind]) => kind === "exec").map(([, sql]) => sql),
     ["BEGIN IMMEDIATE", "COMMIT"],
   );
+  assert.equal(concurrent.some(([kind]) => kind === "run"), false);
+  const beginIndex = concurrent.findIndex(([kind, sql]) => kind === "exec" && sql === "BEGIN IMMEDIATE");
+  const readIndex = concurrent.findIndex(([kind]) => kind === "get");
+  assert.ok(beginIndex >= 0 && readIndex > beginIndex, "version checks happen after BEGIN IMMEDIATE");
 });
 
 test("kv service wraps underlying failures and propagates close errors", async () => {

@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { createContext } from "@roost/kernel";
 import { CONTRACTS, validateManifest } from "@roost/sdk";
 import { createNodeHost, hostNodeModule } from "@roost/host-node";
-import { SESSION_SCHEMA_VERSION, resolveScopeId, sessionBuiltinModule } from "../src/index.ts";
-import { ensureSessionSchema } from "../src/schema.ts";
+import { SESSION_SCHEMA_VERSION, decodeScopeId, resolveScopeId, sessionBuiltinModule } from "../src/index.ts";
+import { SCHEMA_MIGRATIONS_TABLE, SESSION_MODULE_NAME, ensureSessionSchema } from "../src/schema.ts";
 import { createSessionService } from "../src/service.ts";
 
 async function withTempDir(fn) {
@@ -164,7 +164,7 @@ test("history applies limit, maxMessages, maxChars, system rules and window conf
 test("resolveScopeId is deterministic, opaque and separates platform/bot/container", () => {
   const group = { platform: "qq", botAccount: "bot-1", container: { kind: "group", id: "g1" } };
   const groupId = resolveScopeId(group);
-  assert.ok(groupId.startsWith("scp_"));
+  assert.ok(groupId.startsWith("scp2_"));
   assert.equal(groupId.includes(":"), false);
   assert.equal(resolveScopeId(group), groupId);
   assert.notEqual(resolveScopeId({ ...group, platform: "telegram" }), groupId);
@@ -417,7 +417,7 @@ test("session module wraps generic open failures and tolerates cleanup close err
 
     const fakeDb = {
       exec() {
-        throw new Error("boom");
+        throw new Error("file is not a database");
       },
       run() {
         throw new Error("boom");
@@ -441,46 +441,63 @@ test("session module wraps generic open failures and tolerates cleanup close err
   });
 });
 
-test("session schema rolls back failed migrations and rechecks user_version inside the transaction", () => {
-  const calls = [];
-  const failing = {
+function failingSessionSchemaDb(calls) {
+  return {
     get(sql) {
       calls.push(["get", sql]);
-      return { user_version: 0 };
+      return sql === "PRAGMA user_version" ? { user_version: 0 } : undefined;
     },
     exec(sql) {
       calls.push(["exec", sql]);
-      if (sql.startsWith("CREATE TABLE")) throw new Error("disk full");
+      if (sql.startsWith("CREATE TABLE IF NOT EXISTS sessions")) throw new Error("disk full");
       if (sql === "ROLLBACK") throw new Error("rollback failed");
     },
-    run() {},
+    run(sql, params) {
+      calls.push(["run", sql, params]);
+    },
     all() {},
     close() {},
   };
-  assert.throws(() => ensureSessionSchema(failing), /disk full/);
-  assert.ok(calls.some(([kind, sql]) => kind === "exec" && sql === "ROLLBACK"));
-  assert.equal(calls.some(([kind, sql]) => kind === "exec" && sql.startsWith("PRAGMA user_version")), false);
+}
 
-  const concurrent = [];
-  let reads = 0;
-  const migratedElsewhere = {
+function recordedSessionSchemaDb(calls) {
+  return {
     get(sql) {
-      concurrent.push(["get", sql]);
-      reads += 1;
-      return { user_version: reads === 1 ? 0 : SESSION_SCHEMA_VERSION };
+      calls.push(["get", sql]);
+      if (sql === "PRAGMA user_version") return { user_version: 1 };
+      if (sql.includes("sqlite_master")) return { name: SCHEMA_MIGRATIONS_TABLE };
+      return { version: SESSION_SCHEMA_VERSION };
     },
     exec(sql) {
-      concurrent.push(["exec", sql]);
+      calls.push(["exec", sql]);
     },
-    run() {},
+    run(sql, params) {
+      calls.push(["run", sql, params]);
+    },
     all() {},
     close() {},
   };
-  ensureSessionSchema(migratedElsewhere);
+}
+
+test("session schema rolls back failed migrations inside the transaction", () => {
+  const calls = [];
+  assert.throws(() => ensureSessionSchema(failingSessionSchemaDb(calls)), /disk full/);
+  assert.ok(calls.some(([kind, sql]) => kind === "exec" && sql === "ROLLBACK"));
+  assert.equal(calls.some(([kind, sql]) => kind === "exec" && sql.startsWith("PRAGMA user_version")), false);
+  assert.equal(calls.some(([kind]) => kind === "run"), false);
+});
+
+test("session schema skips completed module records after BEGIN IMMEDIATE", () => {
+  const concurrent = [];
+  ensureSessionSchema(recordedSessionSchemaDb(concurrent));
   assert.deepEqual(
     concurrent.filter(([kind]) => kind === "exec").map(([, sql]) => sql),
     ["BEGIN IMMEDIATE", "COMMIT"],
   );
+  assert.equal(concurrent.some(([kind]) => kind === "run"), false);
+  const beginIndex = concurrent.findIndex(([kind, sql]) => kind === "exec" && sql === "BEGIN IMMEDIATE");
+  const readIndex = concurrent.findIndex(([kind]) => kind === "get");
+  assert.ok(beginIndex >= 0 && readIndex > beginIndex, "version checks happen after BEGIN IMMEDIATE");
 });
 
 test("session service wraps storage failures for history, stats, scopes and close", async () => {
@@ -600,7 +617,139 @@ test("resolveScopeId distinguishes threads and includes parentId", () => {
   const withParent = resolveScopeId(base);
   const withoutParent = resolveScopeId({ ...base, container: { kind: "thread", id: "t1" } });
   const otherParent = resolveScopeId({ ...base, container: { kind: "thread", id: "t1", parentId: "g2" } });
-  assert.ok(withParent.startsWith("scp_"));
+  assert.ok(withParent.startsWith("scp2_"));
   assert.notEqual(withParent, withoutParent);
   assert.notEqual(withParent, otherParent);
+  assert.deepEqual(decodeScopeId(withParent), {
+    platform: "qq",
+    botAccount: "bot-1",
+    kind: "thread",
+    tail: ["t1", "g1"],
+  });
+});
+
+test("resolveScopeId v2 structured encoding prevents separator and control-character collisions", () => {
+  const separatorCollisionA = {
+    platform: "qq",
+    botAccount: "bot\u001fgroup\u001fg1",
+    container: { kind: "group", id: "x" },
+  };
+  const separatorCollisionB = {
+    platform: "qq",
+    botAccount: "bot",
+    container: { kind: "group", id: "g1\u001fgroup\u001fx" },
+  };
+  assert.notEqual(resolveScopeId(separatorCollisionA), resolveScopeId(separatorCollisionB));
+
+  const colonA = { platform: "qq", botAccount: "b:c", container: { kind: "group", id: "d" } };
+  const colonB = { platform: "qq", botAccount: "b", container: { kind: "group", id: "c:d" } };
+  assert.notEqual(resolveScopeId(colonA), resolveScopeId(colonB));
+
+  const nulA = { platform: "qq", botAccount: "bot", container: { kind: "group", id: "a\u0000b" } };
+  const nulB = { platform: "qq", botAccount: "bot", container: { kind: "group", id: "a" } };
+  assert.notEqual(resolveScopeId(nulA), resolveScopeId(nulB));
+
+  const newlineA = { platform: "qq", botAccount: "bot", container: { kind: "group", id: "a\nb" } };
+  assert.notEqual(resolveScopeId(newlineA), resolveScopeId(nulB));
+
+  const quotesA = { platform: "qq", botAccount: "bot", container: { kind: "group", id: '["a","b"]' } };
+  const quotesB = { platform: "qq", botAccount: "bot", container: { kind: "group", id: '["a"]' } };
+  assert.notEqual(resolveScopeId(quotesA), resolveScopeId(quotesB));
+
+  const ids = new Set([
+    resolveScopeId(separatorCollisionA),
+    resolveScopeId(separatorCollisionB),
+    resolveScopeId(colonA),
+    resolveScopeId(colonB),
+    resolveScopeId(nulA),
+    resolveScopeId(nulB),
+    resolveScopeId(newlineA),
+    resolveScopeId(quotesA),
+    resolveScopeId(quotesB),
+  ]);
+  assert.equal(ids.size, 9);
+  for (const id of ids) assert.match(id, /^scp2_[A-Za-z0-9_-]+$/);
+});
+
+test("resolveScopeId v2 round-trips Unicode, NUL and lone surrogates deterministically", () => {
+  const unicode = {
+    platform: "平台:qq",
+    botAccount: "机器人😀",
+    container: { kind: "channel", id: "频道\u0000一" },
+  };
+  const unicodeId = resolveScopeId(unicode);
+  assert.equal(resolveScopeId({ ...unicode, container: { ...unicode.container } }), unicodeId);
+  assert.deepEqual(decodeScopeId(unicodeId), {
+    platform: "平台:qq",
+    botAccount: "机器人😀",
+    kind: "channel",
+    tail: ["频道\u0000一"],
+  });
+
+  const loneA = { platform: "qq\ud800", botAccount: "bot", container: { kind: "group", id: "g1" } };
+  const loneB = { platform: "qq\ud801", botAccount: "bot", container: { kind: "group", id: "g1" } };
+  const loneAId = resolveScopeId(loneA);
+  assert.notEqual(loneAId, resolveScopeId(loneB));
+  assert.equal(resolveScopeId(loneA), loneAId);
+  assert.equal(decodeScopeId(loneAId).platform, "qq\ud800");
+
+  const containerLone = { platform: "qq", botAccount: "bot", container: { kind: "group", id: "g\udc00" } };
+  assert.notEqual(resolveScopeId(containerLone), resolveScopeId({ ...containerLone, container: { kind: "group", id: "g\udc01" } }));
+  assert.equal(decodeScopeId(resolveScopeId(containerLone)).tail[0], "g\udc00");
+});
+
+test("resolveScopeId isolates platform, bot account, container and peer fields", () => {
+  const group = { platform: "qq", botAccount: "bot-1", container: { kind: "group", id: "g1" } };
+  const dm = { platform: "qq", botAccount: "bot-1", container: { kind: "dm", id: "channel-1" }, peerId: "peer-a" };
+  assert.notEqual(resolveScopeId({ ...group, platform: "telegram" }), resolveScopeId(group));
+  assert.notEqual(resolveScopeId({ ...group, botAccount: "bot-2" }), resolveScopeId(group));
+  assert.notEqual(resolveScopeId({ ...group, container: { kind: "group", id: "g2" } }), resolveScopeId(group));
+  assert.notEqual(resolveScopeId({ ...group, container: { kind: "channel", id: "g1" } }), resolveScopeId(group));
+  assert.notEqual(resolveScopeId({ ...dm, peerId: "peer-b" }), resolveScopeId(dm));
+  assert.notEqual(resolveScopeId({ ...dm, platform: "telegram" }), resolveScopeId(dm));
+  assert.notEqual(resolveScopeId({ ...dm, botAccount: "bot-2" }), resolveScopeId(dm));
+  assert.notEqual(
+    resolveScopeId({ ...dm, container: { kind: "dm", id: "channel-2" } }, { dmScope: "per-channel" }),
+    resolveScopeId(dm, { dmScope: "per-channel" }),
+  );
+  assert.deepEqual(decodeScopeId(resolveScopeId(dm)), {
+    platform: "qq",
+    botAccount: "bot-1",
+    kind: "dm",
+    tail: ["peer", "peer-a"],
+  });
+  assert.deepEqual(decodeScopeId(resolveScopeId(dm, { dmScope: "per-channel" })), {
+    platform: "qq",
+    botAccount: "bot-1",
+    kind: "dm",
+    tail: ["channel", "channel-1"],
+  });
+});
+
+test("resolveScopeId rejects empty or malformed chat fields and decodeScopeId rejects legacy or malformed ids", () => {
+  const base = { platform: "qq", botAccount: "bot-1", container: { kind: "group", id: "g1" } };
+  assert.throws(() => resolveScopeId({ ...base, botAccount: "" }), /botAccount must be a non-empty string/);
+  assert.throws(() => resolveScopeId({ ...base, container: { kind: "group", id: "" } }), /container\.id must be a non-empty string/);
+  assert.throws(() => resolveScopeId({ ...base, container: { kind: "", id: "g1" } }), /container\.kind must be a non-empty string/);
+  assert.throws(() => resolveScopeId({ ...base, container: null }), /chat\.container is required/);
+  assert.throws(
+    () => resolveScopeId({ platform: "qq", botAccount: "bot", container: { kind: "dm", id: "c1" }, peerId: "" }),
+    /peerId must be a non-empty string/,
+  );
+
+  const legacyPayload = Buffer.from(["scp1", "qq", "bot-1", "group", "g1"].join("\u001f"), "utf8").toString("base64url");
+  assert.equal(decodeScopeId(`scp_${legacyPayload}`), undefined);
+  assert.equal(decodeScopeId(""), undefined);
+  assert.equal(decodeScopeId("scp2_"), undefined);
+  assert.equal(decodeScopeId("scp2_A"), undefined);
+  assert.equal(decodeScopeId("scp2_!!!!"), undefined);
+  assert.equal(decodeScopeId(`scp2_${Buffer.from("not-json").toString("base64url")}`), undefined);
+  assert.equal(decodeScopeId(`scp2_${Buffer.from(JSON.stringify({ a: 1 })).toString("base64url")}`), undefined);
+  assert.equal(
+    decodeScopeId(`scp2_${Buffer.from(JSON.stringify(["scp1", "qq", "bot", "group", "g1"])).toString("base64url")}`),
+    undefined,
+  );
+  assert.equal(decodeScopeId(`scp2_${Buffer.from(JSON.stringify(["scp2", "qq", "bot"])).toString("base64url")}`), undefined);
+  assert.equal(decodeScopeId(`scp2_${Buffer.from([0xff, 0xff]).toString("base64url")}`), undefined);
+  assert.equal(decodeScopeId(null), undefined);
 });

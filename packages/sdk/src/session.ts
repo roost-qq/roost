@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * Session contracts (`session@1`) and the 0.1 default scope policy.
- * Scope identifiers live in a fresh, opaque namespace (`scp_` prefix); legacy
- * `chatId`/`sessionKey` templates are never parsed or emitted here.
+ * Scope identifiers live in a fresh, opaque namespace (`scp2_` prefix); legacy
+ * `chatId`/`sessionKey` templates are never parsed or emitted here. Scope ids
+ * use structured key encoding (`encodeKey` + base64url) so field values that
+ * contain separators or control characters can never collide.
  */
+import { decodeKey, encodeKey } from "./keys.js";
 export type SessionRole = "system" | "user" | "assistant" | "tool";
 
 export interface SessionOrigin {
@@ -92,7 +95,8 @@ export const DEFAULT_SCOPE_POLICY: Readonly<Required<Pick<ScopePolicy, "containe
 };
 
 const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const SEPARATOR = "\u001f";
+const SCOPE_ID_PREFIX = "scp2_";
+const SCOPE_KEY_VERSION = "scp2";
 
 function encodeBase64Url(text: string): string {
   const bytes = new TextEncoder().encode(text);
@@ -107,6 +111,18 @@ function encodeBase64Url(text: string): string {
     if (i + 2 < bytes.length) out += BASE64URL[b2 & 0x3f]!;
   }
   return out;
+}
+
+function decodeBase64Url(text: string): string | undefined {
+  if (!/^[A-Za-z0-9_-]*$/.test(text)) return undefined;
+  try {
+    const standard = text.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(`${standard}${"=".repeat((4 - (text.length % 4)) % 4)}`);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
 }
 
 function requireNonEmpty(label: string, value: unknown): string {
@@ -189,16 +205,41 @@ function validatePolicy(policy: ScopePolicy): SupportedDmScope {
   return resolveDmScope(policy);
 }
 
+export interface DecodedScopeId {
+  platform: string;
+  botAccount: string;
+  kind: string;
+  tail: string[];
+}
+
 /**
  * Deterministically derive an opaque scope id from a chat reference.
  * Defaults: group/channel/thread `per-chat` (group-shared); dm `per-channel-peer`.
  * Unsupported explicit policies are rejected before any id is generated.
+ * The id is `scp2_` followed by base64url(`encodeKey(fields)`), a collision-free
+ * structured encoding of `["scp2", platform, botAccount, kind, ...tail]`.
  */
 export function resolveScopeId(chat: ChatRef, policy: ScopePolicy = {}): string {
   const dmScope = validatePolicy(policy);
   const parts = readScopeParts(chat);
   const tail =
     parts.kind === "dm" ? dmScopeFields(chat, parts, dmScope) : containerScopeFields(chat, parts);
-  const fields = ["scp1", parts.platform, parts.botAccount, parts.kind, ...tail];
-  return `scp_${encodeBase64Url(fields.join(SEPARATOR))}`;
+  const fields = [SCOPE_KEY_VERSION, parts.platform, parts.botAccount, parts.kind, ...tail];
+  return `${SCOPE_ID_PREFIX}${encodeBase64Url(encodeKey(fields))}`;
+}
+
+/**
+ * Decode a `scp2_` scope id back into its structured fields. Legacy `scp_`
+ * ids and malformed inputs return `undefined`; they are never reinterpreted.
+ */
+export function decodeScopeId(scopeId: string): DecodedScopeId | undefined {
+  if (typeof scopeId !== "string") return undefined;
+  if (!scopeId.startsWith(SCOPE_ID_PREFIX)) return undefined;
+  const json = decodeBase64Url(scopeId.slice(SCOPE_ID_PREFIX.length));
+  if (json === undefined) return undefined;
+  const fields = decodeKey(json);
+  if (!fields) return undefined;
+  if (fields.length < 4) return undefined;
+  if (fields[0] !== SCOPE_KEY_VERSION) return undefined;
+  return { platform: fields[1]!, botAccount: fields[2]!, kind: fields[3]!, tail: fields.slice(4) };
 }

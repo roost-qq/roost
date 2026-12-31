@@ -4,7 +4,7 @@ title: "@roost/session-builtin built-in session store module"
 lang: en
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [session, sqlite, scope]
 summary: Built-in session@1 service over Host SQLite providing per-scope history append, window trimming, reset statistics and the 0.1 default scopeId resolution.
 related: [PKG-SESSION-BUILTIN]
@@ -31,13 +31,19 @@ The module declares `inject: ["host@1"]`. When both `window` and a per-call `his
 
 ## Schema version and compatibility
 
-The database uses `PRAGMA user_version` (currently `1`); migrations are an ordered array applied in a transaction. Tables:
+The database records versions per module in `roost_schema_migrations(module TEXT PRIMARY KEY, version INTEGER NOT NULL)` (currently `session-builtin` = `1`); migrations are an ordered array whose checks and writes run inside one `BEGIN IMMEDIATE` transaction. When sharing one SQLite file with `@roost/storage-sqlite`, each module tracks its own version without overwriting the other, and both table sets are created in either initialization order. Tables:
 
 - `sessions(scope_id PRIMARY KEY, created_at, updated_at, reset_count)`;
 - `session_messages(id PRIMARY KEY, scope_id REFERENCES sessions ON DELETE CASCADE, seq, role, content, segments, origin, meta, at, UNIQUE(scope_id, seq))`;
 - index `session_messages(scope_id, seq)`.
 
-`segments`, `origin` and `meta` are stored as JSON text. On read, malformed JSON drops only that optional field instead of failing the whole history. A database newer than the code is refused and preserved; a corrupt file produces a clear error without overwriting the original.
+Compatibility and upgrade rules:
+
+- Legacy databases created by older versions (old `sessions`/`session_messages` tables with `PRAGMA user_version = 1` and no module record) are treated as current: no DDL is re-run and the module record is backfilled; existing data is preserved.
+- Fresh databases, or databases where another module already set `user_version = 1` without this module's tables, run this module's migrations from 0 and write its record regardless of the global `user_version`.
+- A module record or legacy global `user_version` newer than the code is refused and the original database is preserved; a corrupt file produces a clear error without overwriting the original. The global `PRAGMA user_version` is still advanced to `1` for compatibility with older tools.
+
+`segments`, `origin` and `meta` are stored as JSON text. On read, malformed JSON drops only that optional field instead of failing the whole history.
 
 ## Writes and concurrency
 
@@ -54,12 +60,13 @@ The pure function `trimWindow(entries, { maxMessages?, maxChars?, includeSystem?
 
 ## scopeId rules and limitations (0.1)
 
-`resolveScopeId(chat, policy?)` returns an opaque identifier prefixed with `scp_`, deterministically derived from platform, bot account, container kind and container id via dependency-free base64url encoding. It is stable across processes and neither parses nor emits legacy `chatId`/`sessionKey` templates.
+`resolveScopeId(chat, policy?)` returns an opaque identifier prefixed with `scp2_`, containing `base64url(encodeKey(["scp2", platform, botAccount, kind, ...tail]))`: structured JSON-array encoding guarantees that fields containing `:`, U+001F, NUL, quotes, Unicode or lone surrogates can never collide. The output is deterministic, URL/key safe and stable across processes, and neither parses nor emits legacy `chatId`/`sessionKey` templates. `decodeScopeId(id)` restores the structured fields of a `scp2_` id; legacy `scp_` ids and malformed inputs return `undefined`.
 
 - Groups, channels and threads default to `per-chat`: isolated by `platform + botAccount + container.kind + container.id` (threads also include `parentId`).
 - Private chats default to `per-channel-peer`: isolated by `platform + botAccount + peerId`, where `peerId` falls back to `senderId` and then `container.id`.
 - Private chat `per-channel`: isolated by `platform + botAccount + container.id`, ignoring `peerId`.
 - 0.1 supports only the two `dmScope` values above, the `per-chat` container mode and `group: "group-shared"` (the default, accepted explicitly). `per-thread`, `per-guild`, `linked-channels`, `per-member`, `hybrid`, `per-peer`, `main` and similar modes, as well as any explicit `memoryScope` or `threadInherit` value (including `"none"`), arrive in 0.2+; passing them now raises a clear `scope:`-prefixed error before any identifier is generated.
+- New/old key compatibility and migration: new versions emit only `scp2_`. Historical `scp_` rows written by older versions stay in the database and are not rewritten automatically, and `resolveScopeId` will never emit them again. Callers or migration tools that need to continue old session history must map or move that data explicitly from the legacy `scp_` ids; 0.1 ships no automatic migration.
 
 ## Failure conditions
 

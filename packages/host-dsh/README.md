@@ -4,7 +4,7 @@ title: "@roost/host-dsh DSH 宿主外壳插件"
 lang: zh-CN
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [host, dsh, shell]
 summary: 以 DeepSeek Harness（DSH）插件形态运行同一 @roost/kernel，挂载最小探针模块并产出激活证据。
 related: [PKG-HOST-DSH-EN]
@@ -14,7 +14,7 @@ related: [PKG-HOST-DSH-EN]
 
 ## 用途
 
-`@roost/host-dsh` 是 Roost 的 DSH 宿主外壳（`kind: shell`，`platforms: ["dsh"]`）。它以 DSH 0.4.0-rc.2 的 Cordis 插件形态装载，在 DSH 进程内创建同一个 `@roost/kernel` 内核，通过 `@roost/host-node` 的 `createNodeHost` 提供 `host@1` 服务，挂载最小演示模块 `host-dsh-probe`，完成一次事件往返，并把激活证据写入隔离数据目录。
+`@roost/host-dsh` 是 Roost 的 DSH 宿主外壳（`kind: shell`，`platforms: ["dsh"]`）。它以 DSH 0.4.0-rc.2 的 Cordis 插件形态装载，在 DSH 进程内创建同一个 `@roost/kernel` 内核，通过 `@roost/host-node` 的 `createNodeHostRuntime` 提供 `host@1` 服务并持有可释放全部数据库连接的 runtime，挂载最小演示模块 `host-dsh-probe`，完成一次事件往返，并把激活证据写入隔离数据目录。
 
 本包只允许依赖 `@roost/*` 工作区包，不引入第三方依赖，也不直接导入 `node:*`。
 
@@ -101,7 +101,9 @@ HOST-DSH-READY plugin=@roost/host-dsh node=v24.22.3 platform=win32/x64 fibers=ho
 
 ## 探针模块与清理
 
-`host-dsh-probe` 注入 `host@1`，提供 `host-dsh.probe@1`，监听 `probe.ping` 并回复 `probe.pong`，通过 `ctx.effect` 注册定时器副作用。清理函数（`await kernel.dispose()`）会释放 fiber、服务、监听器与定时器；重复调用幂等。
+`host-dsh-probe` 注入 `host@1`，提供 `host-dsh.probe@1`，监听 `probe.ping` 并回复 `probe.pong`，通过 `ctx.effect` 注册定时器副作用。清理函数先 `await kernel.dispose()` 释放 fiber、服务、监听器与定时器，再调用 `host-node` runtime 的 `closeAll()` 关闭经 `host.sql` 打开的全部连接（含探针或模块直接打开的连接）；重复调用幂等且不抛错。启动失败路径同样执行该清理。
+
+`apply` 在注册 `ctx.effect` 时若抛出异常或返回被拒绝的 Promise，会立即释放内核、runtime 句柄与探针计时器，清理已挂载的上下文句柄，然后重抛原始错误。
 
 ## 已知限制与失败条件
 

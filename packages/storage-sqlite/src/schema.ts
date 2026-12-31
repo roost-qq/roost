@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Schema versioning for storage-sqlite: `PRAGMA user_version` plus an ordered
- * migration array. Newer databases are refused and left untouched.
+ * Schema versioning for storage-sqlite. Each module records its own version in
+ * `roost_schema_migrations(module, version)` so sharing one SQLite file with
+ * other modules never lets one module skip another's migrations. Migration
+ * checks and writes run inside one `BEGIN IMMEDIATE` transaction; newer
+ * versions are refused without modifying the database.
  */
 import type { HostDatabase } from "@roost/sdk";
 
 export const STORAGE_SCHEMA_VERSION = 1;
+export const STORAGE_MODULE_NAME = "storage-sqlite";
+export const SCHEMA_MIGRATIONS_TABLE = "roost_schema_migrations";
+
+const LEGACY_TABLES = ["kv"] as const;
 
 export interface StorageMigration {
   version: number;
@@ -36,13 +43,55 @@ function newerVersionError(version: number, targetVersion: number): Error {
   );
 }
 
+function tableExists(db: HostDatabase, name: string): boolean {
+  const row = db.get<{ name?: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", [name]);
+  return row !== undefined;
+}
+
+function readModuleVersion(db: HostDatabase): number | undefined {
+  const row = db.get<{ version?: number }>(
+    `SELECT version FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE module = ?`,
+    [STORAGE_MODULE_NAME],
+  );
+  return typeof row?.version === "number" ? row.version : undefined;
+}
+
+function writeModuleVersion(db: HostDatabase, targetVersion: number): void {
+  db.run(
+    `INSERT INTO ${SCHEMA_MIGRATIONS_TABLE}(module, version) VALUES (?, ?) ON CONFLICT(module) DO UPDATE SET version = excluded.version`,
+    [STORAGE_MODULE_NAME, targetVersion],
+  );
+}
+
+function readRecordedVersion(db: HostDatabase): number | undefined {
+  if (!tableExists(db, SCHEMA_MIGRATIONS_TABLE)) return undefined;
+  return readModuleVersion(db);
+}
+
+function legacyVersion(db: HostDatabase, globalVersion: number): number {
+  if (globalVersion < 1) return 0;
+  return LEGACY_TABLES.every((table) => tableExists(db, table)) ? globalVersion : 0;
+}
+
+function resolveCurrentVersion(db: HostDatabase, globalVersion: number, targetVersion: number): {
+  recorded: number | undefined;
+  current: number;
+} {
+  const recorded = readRecordedVersion(db);
+  if (recorded !== undefined) {
+    if (recorded > targetVersion) throw newerVersionError(recorded, targetVersion);
+    return { recorded, current: recorded };
+  }
+  if (globalVersion > targetVersion) throw newerVersionError(globalVersion, targetVersion);
+  return { recorded: undefined, current: legacyVersion(db, globalVersion) };
+}
+
 function runStorageMigrations(db: HostDatabase, fromVersion: number, targetVersion: number): void {
   for (const migration of STORAGE_MIGRATIONS) {
     if (migration.version > fromVersion && migration.version <= targetVersion) {
       db.exec(migration.sql);
     }
   }
-  db.exec(`PRAGMA user_version = ${targetVersion}`);
 }
 
 function rollbackQuietly(db: HostDatabase): void {
@@ -53,12 +102,17 @@ function rollbackQuietly(db: HostDatabase): void {
   }
 }
 
-function applyStorageMigrations(db: HostDatabase, fromVersion: number, targetVersion: number): void {
+function applyStorageMigrations(db: HostDatabase, targetVersion: number): void {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const current = Math.max(fromVersion, readStorageUserVersion(db));
-    if (current > targetVersion) throw newerVersionError(current, targetVersion);
+    const globalVersion = readStorageUserVersion(db);
+    const { recorded, current } = resolveCurrentVersion(db, globalVersion, targetVersion);
+    if (!tableExists(db, SCHEMA_MIGRATIONS_TABLE)) {
+      db.exec(`CREATE TABLE IF NOT EXISTS ${SCHEMA_MIGRATIONS_TABLE} (module TEXT PRIMARY KEY, version INTEGER NOT NULL)`);
+    }
     if (current < targetVersion) runStorageMigrations(db, current, targetVersion);
+    if (recorded !== targetVersion) writeModuleVersion(db, targetVersion);
+    if (globalVersion < targetVersion) db.exec(`PRAGMA user_version = ${targetVersion}`);
     db.exec("COMMIT");
   } catch (error) {
     rollbackQuietly(db);
@@ -67,8 +121,5 @@ function applyStorageMigrations(db: HostDatabase, fromVersion: number, targetVer
 }
 
 export function ensureStorageSchema(db: HostDatabase, targetVersion = STORAGE_SCHEMA_VERSION): void {
-  const version = readStorageUserVersion(db);
-  if (version > targetVersion) throw newerVersionError(version, targetVersion);
-  if (version === targetVersion) return;
-  applyStorageMigrations(db, version, targetVersion);
+  applyStorageMigrations(db, targetVersion);
 }

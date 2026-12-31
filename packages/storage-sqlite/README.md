@@ -4,7 +4,7 @@ title: "@roost/storage-sqlite SQLite 键值存储模块"
 lang: zh-CN
 type: readme
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [storage, sqlite, storage-kv]
 summary: 基于 Host SQLite 实现 storage.kv@1 的命名空间键值存储模块，支持 schema 版本校验、事务写入、损坏与版本过新保护。
 related: [PKG-STORAGE-SQLITE-EN]
@@ -40,11 +40,14 @@ related: [PKG-STORAGE-SQLITE-EN]
 
 ## Schema 版本与兼容
 
-数据库使用 `PRAGMA user_version` 记录结构版本，当前版本为 `1`。迁移步骤以数组形式定义，打开旧库时在 `BEGIN IMMEDIATE` 事务内按序执行并更新版本号；事务内会重新读取 `user_version`，若另一连接已完成迁移则跳过重复执行，若版本高于目标则回滚并拒绝打开。
+数据库使用按模块隔离的迁移记录表 `roost_schema_migrations(module TEXT PRIMARY KEY, version INTEGER NOT NULL)`（当前记录 `storage-sqlite` = `1`），迁移步骤以数组形式定义；打开时在 `BEGIN IMMEDIATE` 事务内读取记录与 `PRAGMA user_version` 并复核，事务内完成迁移与记录更新，失败时回滚并保留原错误。与 `@roost/session-builtin` 共用同一 SQLite 文件时，两模块各自记录版本、互不覆盖，任意初始化顺序都会建齐各自表。
 
-- 库版本高于代码支持的版本时拒绝打开，原库保持不变，不会重建或清空。
-- 打开失败（例如文件损坏）时返回明确错误，不覆盖、不新建文件顶替原库。
-- 本任务不包含旧数据迁移；历史格式转换由后续兼容模块承担。
+- 已有本模块记录：记录版本高于目标时拒绝打开并保留原库；等于目标时跳过迁移；低于目标时按数组补齐并更新记录。
+- 旧库（无迁移表、存在 `kv` 旧表且 `PRAGMA user_version = 1`）：识别为已到当前版本，不重复执行 DDL，直接补写本模块记录，既有数据保留。
+- 旧表不存在（即使全局 `user_version` 已被另一模块设为 `1`）：本模块从 0 执行自身迁移并写入记录。
+- 旧全局 `PRAGMA user_version` 高于支持版本且无本模块记录/旧表：在创建迁移表前拒绝打开，原库与既有表保持不变。
+- 打开失败（例如文件损坏）时返回明确错误，不覆盖、不新建文件顶替原库。全局 `PRAGMA user_version` 仍会推进到 `1` 以兼容旧工具读取。
+- 键值数据格式本身不做转换；历史格式迁移由后续兼容模块承担。
 
 ## 失败条件
 

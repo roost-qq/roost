@@ -2,4 +2,4 @@
 /**
  * Scope resolution for session-builtin (0.1: per-chat + per-channel-peer).
  */
-export { resolveScopeId } from "@roost/sdk";
+export { decodeScopeId, resolveScopeId } from "@roost/sdk";

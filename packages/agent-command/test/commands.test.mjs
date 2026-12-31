@@ -135,7 +135,7 @@ test("/status is owner/admin only, shows scope/state and redacts secrets", async
     env.emit(groupMsg("/status", "admin1", { id: "m3" }));
     await env.settle();
     const text = replyText(env.adapter.sent.at(-1));
-    assert.ok(text.includes("作用域: scp_"));
+    assert.ok(text.includes("作用域: scp2_"));
     assert.ok(text.includes("maxMessages=12"));
     assert.ok(text.includes("maxChars=900"));
     assert.ok(text.includes("群开关: 开启"));
@@ -432,7 +432,7 @@ test("metrics snapshot is a defensive copy and service exposes resolveScope/when
     assert.equal(env.metrics.snapshot().ignoredByReason.tampered, undefined);
     const message = textMessage("hi");
     const scope = env.agent.resolveScope(message);
-    assert.ok(scope.startsWith("scp_"));
+    assert.ok(scope.startsWith("scp2_"));
     assert.equal(env.ctx.get(CONTRACTS.session) !== undefined, true);
     assert.equal(env.ctx.get(AGENT_SERVICE).name, "agent-command");
     env.emit(message);
