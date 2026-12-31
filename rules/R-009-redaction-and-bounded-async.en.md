@@ -20,11 +20,11 @@ Postmortem `PM-0002` (review #23 incomplete redaction, delayed cancellation, `ex
 
 ## Gate / Test
 
-Code review plus fault-injection/pathological-stream tests (never-resolving cancel/sleep, abort mid-chunk, redaction across cause chains/custom headers/statusText, `extra` reserved fields, baseUrl boundaries); first regression suite in task 021; failed turns and log bodies in a later agent batch.
+Code review plus fault-injection/pathological-stream tests (never-resolving cancel/sleep, abort mid-chunk, redaction across cause chains/custom headers/statusText, `extra` reserved fields, baseUrl boundaries); fault fixtures landed in 022; first regression suite in 021; failed-turn history exclusion and redacted/code-point-bounded error summaries/log bodies landed in 024.
 
 ## Effective version
 
-0.1.0 (effective immediately; fixes in 021 and later batches).
+0.1.0 (effective immediately; fixes in 021/022/024).
 
 ## Status
 
