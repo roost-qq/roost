@@ -4,6 +4,7 @@
  */
 export { AccessTokenProvider, type AccessTokenOptions } from "./access-token.js";
 export {
+  DEFAULT_HEARTBEAT_TIMEOUT_MS,
   QQGateway,
   QQ_OP,
   type QQGatewayOptions,

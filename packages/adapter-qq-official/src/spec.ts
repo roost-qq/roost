@@ -20,12 +20,18 @@ export interface QQOfficialOptions {
   fetchImpl?: typeof fetch;
   socketFactory?: (url: string) => QQGatewaySocket;
   now?: () => number;
+  heartbeatTimeoutMs?: number;
+}
+
+/** AdapterBot with an optional readiness signal resolved on gateway READY. */
+interface QQOfficialBot extends AdapterBot {
+  readonly ready: Promise<void>;
 }
 
 export const PLATFORM = "qq-official";
 export const DEFAULT_INTENTS = 1 << 25;
 
-const MERGE_KEYS = ["intents", "wsUrl", "apiBase", "tokenEndpoint", "fetchImpl", "socketFactory", "now"] as const;
+const MERGE_KEYS = ["intents", "wsUrl", "apiBase", "tokenEndpoint", "fetchImpl", "socketFactory", "now", "heartbeatTimeoutMs"] as const;
 
 function mergeOptions(defaults: Partial<QQOfficialOptions>, config: QQOfficialOptions): QQOfficialOptions {
   const merged: QQOfficialOptions = {
@@ -122,13 +128,16 @@ export function createQQOfficialSpec(defaults: Partial<QQOfficialOptions> = {}):
         fetchImpl: config.fetchImpl,
       });
       const gatewayUrl = await resolveGatewayUrl(config, api);
+      const ready = createReadySignal();
       const gateway = new QQGateway({
         url: gatewayUrl,
         token: () => tokens.get(),
         intents: config.intents ?? DEFAULT_INTENTS,
         socketFactory: config.socketFactory,
         timers: runtime.timers,
+        heartbeatTimeoutMs: config.heartbeatTimeoutMs,
         log: runtime.log,
+        onReady: () => ready.resolve(),
         onDispatch: (event, data) => {
           const message = normalizeDispatch(event, data, { appId: config.appId, now });
           if (!message) return;
@@ -141,14 +150,36 @@ export function createQQOfficialSpec(defaults: Partial<QQOfficialOptions> = {}):
         },
       });
       await gateway.connect();
-      return {
+      const bot: QQOfficialBot = {
         id: config.appId,
         send: (message) => sendBotMessage(api, message, tracker),
         close: async () => {
+          ready.reject(new Error("adapter-qq-official: gateway closed before READY"));
           gateway.close();
           tracker.clear();
         },
+        ready: ready.promise,
       };
+      return bot;
     },
+  };
+}
+
+interface ReadySignal {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: Error) => void;
+}
+
+function createReadySignal(): ReadySignal {
+  let settled = false;
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+  promise.catch(() => {});
+  return {
+    promise,
+    resolve: () => { if (!settled) { settled = true; resolve(); } },
+    reject: (error: Error) => { if (!settled) { settled = true; reject(error); } },
   };
 }

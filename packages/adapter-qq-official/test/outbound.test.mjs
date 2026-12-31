@@ -48,7 +48,7 @@ test("QQ_OFFICIAL_CAPABILITIES declares first-stage text capabilities", () => {
   assert.deepEqual(QQ_OFFICIAL_CAPABILITIES, {
     markdown: false,
     buttons: false,
-    recall: true,
+    recall: false,
     edit: false,
     mediaUpload: false,
     maxTextLen: 2000,

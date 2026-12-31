@@ -208,6 +208,171 @@ test("roost help lists the echo subcommand", () => {
   assert.match(res.stdout, /echo\s+Start QQ official echo bot/);
 });
 
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushImmediate() {
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+test("startEcho waits for async apply and adapter ready before reporting listening", async () => {
+  const logs = [];
+  const applyGate = createDeferred();
+  let applyClosed = false;
+  const applyPending = startEcho({
+    appId: "app",
+    clientSecret: "secret",
+    module: {
+      name: "delayed-adapter",
+      apply: () => applyGate.promise.then(() => () => { applyClosed = true; }),
+    },
+    logger: (line) => logs.push(line),
+  });
+  await flushImmediate();
+  assert.deepEqual(logs, []);
+  applyGate.resolve();
+  const firstEcho = await applyPending;
+  assert.deepEqual(logs, ["roost echo: listening as app"]);
+  await firstEcho.dispose();
+  assert.equal(applyClosed, true);
+
+  logs.length = 0;
+  const readyGate = createDeferred();
+  let readyClosed = false;
+  const readyModule = {
+    name: "ready-adapter",
+    apply(ctx) {
+      ctx.provide("adapter.qq-official@1", {
+        id: "app",
+        send: async () => ({ id: "x" }),
+        close: async () => { readyClosed = true; },
+        ready: readyGate.promise,
+      });
+      return () => { readyClosed = true; };
+    },
+  };
+  const readyPending = startEcho({ appId: "app", clientSecret: "secret", module: readyModule, logger: (line) => logs.push(line) });
+  await flushImmediate();
+  assert.deepEqual(logs, []);
+  readyGate.resolve();
+  const secondEcho = await readyPending;
+  assert.deepEqual(logs, ["roost echo: listening as app"]);
+  await secondEcho.dispose();
+  assert.equal(readyClosed, true);
+});
+
+test("startEcho rejects with bounded errors and cleans up on adapter failure or timeout", async () => {
+  const cases = [
+    {
+      name: "apply rejects",
+      pattern: /roost echo: startup failed: connect boom/,
+      timeoutMs: undefined,
+      build: (onCleanup) => ({
+        name: "failing-adapter",
+        apply(ctx) {
+          ctx.effect(() => () => onCleanup());
+          return Promise.reject(new Error("connect boom"));
+        },
+      }),
+    },
+    {
+      name: "apply never settles",
+      pattern: /roost echo: adapter startup timed out after 10ms/,
+      timeoutMs: 10,
+      build: (onCleanup) => ({
+        name: "stuck-adapter",
+        apply(ctx) {
+          ctx.effect(() => () => onCleanup());
+          return new Promise(() => {});
+        },
+      }),
+    },
+    {
+      name: "ready signal never resolves",
+      pattern: /roost echo: gateway READY timed out after 10ms/,
+      timeoutMs: 10,
+      build: (onCleanup) => ({
+        name: "unready-adapter",
+        apply(ctx) {
+          ctx.provide("adapter.qq-official@1", {
+            id: "app",
+            send: async () => ({ id: "x" }),
+            close: async () => onCleanup(),
+            ready: new Promise(() => {}),
+          });
+          return () => onCleanup();
+        },
+      }),
+    },
+  ];
+  for (const item of cases) {
+    const logs = [];
+    let cleaned = false;
+    const module = item.build(() => { cleaned = true; });
+    await assert.rejects(
+      () => startEcho({ appId: "app", clientSecret: "secret", module, logger: (line) => logs.push(line), readyTimeoutMs: item.timeoutMs }),
+      item.pattern,
+      item.name,
+    );
+    assert.equal(cleaned, true, item.name);
+    assert.deepEqual(logs, [], item.name);
+  }
+});
+
+const cliModuleUrl = new URL("../src/cli.ts", import.meta.url).href;
+
+function runEchoScript(script) {
+  return spawnSync(process.execPath, ["--import", loader, "--input-type=module", "-e", script], {
+    encoding: "utf8",
+    env: { ...process.env, ROOST_QQ_APP_ID: "app", ROOST_QQ_CLIENT_SECRET: "secret" },
+  });
+}
+
+test("runEcho reports ROOST-E-CLI-009 and no listening output when startup fails", () => {
+  const failingStart = 'start: async () => { throw new Error("connect refused"); }';
+  const json = runEchoScript(
+    `const { runEcho } = await import(${JSON.stringify(cliModuleUrl)}); await runEcho(true, { ${failingStart} }); process.exit(process.exitCode ?? 0);`,
+  );
+  assert.equal(json.status, 1);
+  assert.equal(json.stdout, "");
+  assert.deepEqual(JSON.parse(json.stderr.trim()), {
+    ok: false,
+    error: { code: "ROOST-E-CLI-009", message: "connect refused" },
+  });
+  const plain = runEchoScript(
+    `const { runEcho } = await import(${JSON.stringify(cliModuleUrl)}); await runEcho(false, { ${failingStart} }); process.exit(process.exitCode ?? 0);`,
+  );
+  assert.equal(plain.status, 1);
+  assert.equal(plain.stdout, "");
+  assert.equal(plain.stderr.trim(), "connect refused");
+});
+
+test("runEcho waits for startEcho and prints listening JSON only after readiness", () => {
+  const script = `const { runEcho } = await import(${JSON.stringify(cliModuleUrl)});
+let disposed = false;
+const start = ({ logger }) => new Promise((resolve) => {
+  setTimeout(() => {
+    logger("roost echo: listening as app-ready");
+    resolve({ dispose: async () => { disposed = true; } });
+  }, 5);
+});
+await runEcho(true, { start, wait: false });
+process.stdout.write(JSON.stringify({ disposed }) + "\\n");`;
+  const res = runEchoScript(script);
+  assert.equal(res.status, 0);
+  const lines = res.stdout.trim().split("\n");
+  assert.deepEqual(JSON.parse(lines[0]), { ok: true, event: "listening", appId: "app" });
+  assert.deepEqual(JSON.parse(lines[1]), { disposed: true });
+  assert.match(res.stderr, /roost echo: listening as app-ready/);
+});
+
 test("echo reply and QQ payload never forward raw face markup", () => {
   const withFaceSegment = makeMessage({
     segments: [

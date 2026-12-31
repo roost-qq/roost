@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createContext, type ModuleDefinition } from "@roost/kernel";
 import { qqOfficialModule, type QQOfficialOptions } from "@roost/adapter-qq-official";
-
 const ADAPTER_SERVICE = "adapter.qq-official@1";
 const ECHO_PLATFORM = "qq-official";
-
+export const DEFAULT_ECHO_READY_TIMEOUT_MS = 15_000;
 /** Structural mirror of `@roost/sdk` Message so the CLI needs no extra workspace dependency. */
 export interface Message {
   id: string;
@@ -15,24 +14,23 @@ export interface Message {
   segments: Array<{ type: string; text?: unknown }>;
   timestamp: number;
 }
-
 interface EchoBot {
   send(message: Message): Promise<{ id: string }>;
+  ready?: Promise<unknown>;
 }
-
 export interface EchoOptions {
   appId: string;
   clientSecret: string;
   module?: ModuleDefinition<QQOfficialOptions>;
   logger?: (line: string) => void;
+  /** Milliseconds to wait for module activation and gateway READY (default 15000). */
+  readyTimeoutMs?: number;
 }
-
 export interface CreateEchoModuleOptions {
   appId: string;
   logger?: (line: string) => void;
   now?: () => number;
 }
-
 export function buildEchoReply(message: Message, appId: string, now: () => number = Date.now): Message {
   const parts: string[] = [];
   for (const segment of message.segments) {
@@ -50,13 +48,11 @@ export function buildEchoReply(message: Message, appId: string, now: () => numbe
     timestamp: now(),
   };
 }
-
 function isEchoSource(message: Message, appId: string): boolean {
   if (appId.length === 0) return false;
   if (message.platform !== ECHO_PLATFORM) return false;
   return message.botId === appId;
 }
-
 export function createEchoModule(options: CreateEchoModuleOptions): ModuleDefinition {
   const logger = options.logger ?? (() => {});
   const now = options.now ?? Date.now;
@@ -74,16 +70,38 @@ export function createEchoModule(options: CreateEchoModuleOptions): ModuleDefini
     },
   };
 }
-
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+function withDeadline<T>(promise: Promise<T>, deadline: number, timeoutMs: number, label: string): Promise<T> {
+  const remaining = Math.max(0, deadline - Date.now());
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`roost echo: ${label} timed out after ${timeoutMs}ms`)), remaining);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error: unknown) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+function resolveTimeout(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : DEFAULT_ECHO_READY_TIMEOUT_MS;
+}
 export async function startEcho(options: EchoOptions): Promise<{ dispose: () => Promise<void> }> {
   const ctx = createContext();
   const logger = options.logger ?? ((line: string) => console.log(line));
-  ctx.plugin(createEchoModule({ appId: options.appId, logger }));
-  ctx.plugin(options.module ?? qqOfficialModule, { appId: options.appId, clientSecret: options.clientSecret });
+  const timeoutMs = resolveTimeout(options.readyTimeoutMs);
+  const deadline = Date.now() + timeoutMs;
+  try {
+    const echoFiber = ctx.plugin(createEchoModule({ appId: options.appId, logger }));
+    const adapterFiber = ctx.plugin(options.module ?? qqOfficialModule, { appId: options.appId, clientSecret: options.clientSecret });
+    await withDeadline(Promise.all([echoFiber.ready, adapterFiber.ready]), deadline, timeoutMs, "adapter startup");
+    const bot = ctx.get<EchoBot>(ADAPTER_SERVICE);
+    if (bot?.ready) await withDeadline(Promise.resolve(bot.ready), deadline, timeoutMs, "gateway READY");
+  } catch (error) {
+    await ctx.dispose().catch(() => {});
+    const message = errorText(error);
+    throw new Error(message.startsWith("roost echo:") ? message : `roost echo: startup failed: ${message}`);
+  }
   logger(`roost echo: listening as ${options.appId}`);
-  return {
-    dispose: async () => {
-      await ctx.dispose();
-    },
-  };
+  return { dispose: async () => { await ctx.dispose(); } };
 }

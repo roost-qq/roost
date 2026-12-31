@@ -2,7 +2,7 @@
 /**
  * Scenario runner and structured reply diff.
  */
-import type { ModuleDefinition } from "@roost/kernel";
+import type { Fiber, ModuleDefinition } from "@roost/kernel";
 import type { Message } from "@roost/sdk";
 import { createVirtualClock, type VirtualClock } from "./clock.js";
 import { createTestHost, type TestHost } from "./host.js";
@@ -11,8 +11,11 @@ import type { ScenarioDocument, ScenarioExpectedReply } from "./scenario.js";
 import { validateScenarioExpect } from "./scenario.js";
 
 const SEND_ERROR_CODE = "ROOST-E-SANDBOX-001";
+const DEFAULT_ACTIVATION_TIMEOUT_MS = 5_000;
 
-export type ScenarioModuleFactory = (input: { appId: string; now: () => number }) => ModuleDefinition;
+export type ScenarioModuleFactory = (input: { appId: string; now: () => number }) =>
+  | ModuleDefinition
+  | Promise<ModuleDefinition>;
 
 type SendErrorMode = "once" | "always";
 
@@ -37,6 +40,8 @@ export interface RunScenarioOptions {
   platform?: string;
   startMs?: number;
   modules?: Record<string, ScenarioModuleFactory>;
+  /** Bound on waiting for loaded modules (including async apply) to become ACTIVE. */
+  activationTimeoutMs?: number;
 }
 
 interface RecordInput {
@@ -425,13 +430,63 @@ function prepareScenario(input: { scenario: ScenarioDocument; options: RunScenar
   return { parts, appId, platform, moduleFactories, sendError };
 }
 
-function createScenarioRuntime(input: {
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function resolveActivationTimeout(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : DEFAULT_ACTIVATION_TIMEOUT_MS;
+}
+
+async function waitForFiber(input: { fiber: Fiber; deadline: number; timeoutMs: number; id: string }): Promise<void> {
+  const remaining = Math.max(0, input.deadline - Date.now());
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error(`scenario ${input.id}: module "${input.fiber.name}" activation timed out after ${input.timeoutMs}ms`));
+    }, remaining);
+  });
+  try {
+    await Promise.race([input.fiber.ready, timeout]);
+  } catch (error) {
+    if (timedOut) throw error;
+    throw new Error(`scenario ${input.id}: module "${input.fiber.name}" failed to activate: ${errorText(error)}`);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function loadScenarioModule(input: {
+  factory: ScenarioModuleFactory;
+  appId: string;
+  now: () => number;
+  host: TestHost;
+  id: string;
+}): Promise<Fiber> {
+  let mod: ModuleDefinition;
+  try {
+    mod = await input.factory({ appId: input.appId, now: input.now });
+  } catch (error) {
+    throw new Error(`scenario ${input.id}: module factory failed: ${errorText(error)}`);
+  }
+  try {
+    return input.host.load(mod);
+  } catch (error) {
+    throw new Error(`scenario ${input.id}: module load failed: ${errorText(error)}`);
+  }
+}
+
+async function createScenarioRuntime(input: {
   clock: VirtualClock;
   appId: string;
   platform: string;
   moduleFactories: ScenarioModuleFactory[];
   sendError: SendErrorMode | undefined;
-}): { host: TestHost; adapter: SandboxAdapter } {
+  id: string;
+  activationTimeoutMs: number;
+}): Promise<{ host: TestHost; adapter: SandboxAdapter }> {
   const now = () => input.clock.now();
   const adapter = createSandboxAdapter({
     appId: input.appId,
@@ -440,11 +495,20 @@ function createScenarioRuntime(input: {
     now,
   });
   const host = createTestHost({ clock: input.clock });
-  host.load(adapter.module);
-  for (const factory of input.moduleFactories) {
-    host.load(factory({ appId: input.appId, now }));
+  const deadline = Date.now() + input.activationTimeoutMs;
+  try {
+    const fibers: Fiber[] = [host.load(adapter.module)];
+    for (const factory of input.moduleFactories) {
+      fibers.push(await loadScenarioModule({ factory, appId: input.appId, now, host, id: input.id }));
+    }
+    for (const fiber of fibers) {
+      await waitForFiber({ fiber, deadline, timeoutMs: input.activationTimeoutMs, id: input.id });
+    }
+    return { host, adapter };
+  } catch (error) {
+    await host.dispose().catch(() => {});
+    throw error;
   }
-  return { host, adapter };
 }
 
 function readEventName(event: Record<string, unknown>): string {
@@ -516,12 +580,14 @@ export async function runScenario(
 ): Promise<ScenarioResult> {
   const setup = prepareScenario({ scenario, options });
   const clock = createVirtualClock(options.startMs ?? 0);
-  const runtime = createScenarioRuntime({
+  const runtime = await createScenarioRuntime({
     clock,
     appId: setup.appId,
     platform: setup.platform,
     moduleFactories: setup.moduleFactories,
     sendError: setup.sendError,
+    id: setup.parts.id,
+    activationTimeoutMs: resolveActivationTimeout(options.activationTimeoutMs),
   });
   try {
     await executeWhenEvents({

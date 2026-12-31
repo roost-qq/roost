@@ -2,36 +2,29 @@
 /**
  * Minimal QQ Open Platform REST client (gateway URL and text message endpoints).
  */
-
 import { truncateWellFormed } from "./outbound.js";
-
 export interface QQOpenApiOptions {
   token: () => Promise<string> | string;
   baseUrl?: string;
   fetchImpl?: typeof fetch;
 }
-
 export interface QQMessagePayload {
   content: string;
   msg_type: number;
   msg_id?: string;
   msg_seq?: number;
 }
-
 export interface QQMessageReceipt {
   id?: string;
   [key: string]: unknown;
 }
-
 const DEFAULT_BASE_URL = "https://api.sgroup.qq.com";
 const SUMMARY_LIMIT = 300;
-
 function summarize(text: string): string {
   if (text.length === 0) return "(empty body)";
   const safe = truncateWellFormed(text, SUMMARY_LIMIT);
   return text.length > SUMMARY_LIMIT ? `${safe}...` : safe;
 }
-
 function parseBody(text: string): unknown {
   if (text.length === 0) return {};
   try {
@@ -40,14 +33,11 @@ function parseBody(text: string): unknown {
     return { raw: truncateWellFormed(text, SUMMARY_LIMIT) };
   }
 }
-
 export class QQOpenApi {
   private readonly options: QQOpenApiOptions;
-
   constructor(options: QQOpenApiOptions) {
     this.options = options;
   }
-
   async request<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
     const fetchImpl = this.options.fetchImpl ?? fetch;
     const token = await this.options.token();
@@ -69,7 +59,6 @@ export class QQOpenApi {
     }
     return parsed as T;
   }
-
   async getGatewayUrl(): Promise<string> {
     const result = await this.request<{ url?: unknown }>("GET", "/gateway");
     if (typeof result.url !== "string" || result.url.length === 0) {
@@ -77,12 +66,10 @@ export class QQOpenApi {
     }
     return result.url;
   }
-
   sendGroupMessage(groupOpenid: string, payload: QQMessagePayload): Promise<QQMessageReceipt> {
     const path = `/v2/groups/${encodeURIComponent(groupOpenid)}/messages`;
     return this.request<QQMessageReceipt>("POST", path, payload);
   }
-
   sendPrivateMessage(openid: string, payload: QQMessagePayload): Promise<QQMessageReceipt> {
     const path = `/v2/users/${encodeURIComponent(openid)}/messages`;
     return this.request<QQMessageReceipt>("POST", path, payload);

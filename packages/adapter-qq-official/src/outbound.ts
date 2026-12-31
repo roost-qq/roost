@@ -13,16 +13,15 @@ export interface QQOutboundPayload {
   msg_id?: string;
   msg_seq?: number;
 }
-
 export interface QQOutboundOptions {
   maxTextLen?: number;
 }
 
-/** First-stage capability declaration; update as media, markdown and buttons land. */
+/** First-stage capability declaration; recall stays false until a recall API exists. */
 export const QQ_OFFICIAL_CAPABILITIES: AdapterCapabilities = {
   markdown: false,
   buttons: false,
-  recall: true,
+  recall: false,
   edit: false,
   mediaUpload: false,
   maxTextLen: 2000,
@@ -72,9 +71,7 @@ function formatFacePlaceholder(faceType: unknown): string {
 }
 
 function segmentText(segment: { type: string; [key: string]: unknown }): string {
-  if (segment.type === "text" || segment.type === "markdown") {
-    return typeof segment.text === "string" ? segment.text : "";
-  }
+  if (segment.type === "text" || segment.type === "markdown") return typeof segment.text === "string" ? segment.text : "";
   if (segment.type === "face") return formatFacePlaceholder(segment.faceType);
   return "";
 }

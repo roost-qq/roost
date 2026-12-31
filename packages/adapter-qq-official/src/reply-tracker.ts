@@ -4,16 +4,13 @@
  * (group, inbound msg_id) state, duplicate-inbound dedup, atomic quota
  * reservation with commit/release and monotonically increasing msg_seq.
  */
-
 // QQ official group passive reply rule: an inbound group message id (msg_id) may
 // be used to reply passively within 5 minutes, at most 5 replies per inbound message.
 export const PASSIVE_REPLY_WINDOW_MS = 300_000;
 export const MAX_PASSIVE_REPLIES = 5;
-
 const MAX_TRACKED_STATES = 1024;
 const MAX_SEEN_INBOUND = 2048;
 const MAX_TRACKED_GROUPS = 512;
-
 interface GroupReplyState {
   groupId: string;
   msgId: string;
@@ -22,29 +19,23 @@ interface GroupReplyState {
   inFlight: number;
   nextSeq: number;
 }
-
 export interface GroupReplyInbound { groupId: string; msgId: string; }
-
 export interface GroupReplyTarget { groupId: string; }
-
 export interface PassiveReplyReservation {
   msgId: string;
   msgSeq: number;
   commit(): void;
   release(): void;
 }
-
 export interface GroupReplyTracker {
   recordInbound(input: GroupReplyInbound): void;
   reserveAutoReply(input: GroupReplyTarget): PassiveReplyReservation | undefined;
   reserveExplicitReply(input: GroupReplyInbound): PassiveReplyReservation;
   clear(): void;
 }
-
 function stateKey(input: GroupReplyInbound): string {
   return JSON.stringify([input.groupId, input.msgId]);
 }
-
 function setBounded<K, V>(input: { map: Map<K, V>; key: K; value: V; max: number }): void {
   const { map, key, value, max } = input;
   if (map.has(key)) map.delete(key);
@@ -55,11 +46,9 @@ function setBounded<K, V>(input: { map: Map<K, V>; key: K; value: V; max: number
     map.delete(oldest);
   }
 }
-
 function createState(input: { groupId: string; msgId: string; receivedAt: number }): GroupReplyState {
   return { groupId: input.groupId, msgId: input.msgId, receivedAt: input.receivedAt, autoReplies: 0, inFlight: 0, nextSeq: 1 };
 }
-
 function reservationFor(input: { state: GroupReplyState; msgSeq: number; consumesQuota: boolean }): PassiveReplyReservation {
   const { state, msgSeq, consumesQuota } = input;
   let settled = false;
@@ -80,12 +69,10 @@ function reservationFor(input: { state: GroupReplyState; msgSeq: number; consume
     },
   };
 }
-
 export function createGroupReplyTracker(now: () => number = Date.now): GroupReplyTracker {
   const states = new Map<string, GroupReplyState>();
   const latest = new Map<string, GroupReplyState>();
   const seenInbound = new Map<string, true>();
-
   return {
     recordInbound(input: GroupReplyInbound): void {
       if (!input.groupId || !input.msgId) return;

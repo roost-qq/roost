@@ -5,12 +5,10 @@
  * adapter boundary.
  */
 import type { Message } from "@roost/sdk";
-
 export interface InboundContext {
   appId: string;
   now?: () => number;
 }
-
 export interface FaceSegment {
   type: "face";
   faceType: number | string;
@@ -18,21 +16,17 @@ export interface FaceSegment {
   ext?: string;
   [key: string]: unknown;
 }
-
 const PLATFORM = "qq-official";
 const FACE_OPEN = "<faceType=";
 const MAX_FACE_TAG_LENGTH = 1024;
 const FACE_TAG_PATTERN = /<faceType=((?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^<>"'])*)>/g;
 const FACE_TOKEN_PATTERN = /(?:[^,"']|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')+/g;
-
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 }
-
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
-
 function numericTimestamp(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value !== "string" || value.trim().length === 0) return undefined;
@@ -41,11 +35,9 @@ function numericTimestamp(value: unknown): number | undefined {
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
-
 function resolveTimestamp(value: unknown, fallback: () => number): number {
   return numericTimestamp(value) ?? fallback();
 }
-
 function unquoteToken(input: { raw: string }): string | undefined {
   const value = input.raw.trim();
   if (value.length === 0) return "";
@@ -54,7 +46,6 @@ function unquoteToken(input: { raw: string }): string | undefined {
   if (value.length < 2 || value[value.length - 1] !== first) return undefined;
   return value.slice(1, -1).replace(/\\(["'\\])/g, "$1");
 }
-
 function parseFaceAttribute(input: { token: string; segment: FaceSegment }): boolean {
   const separator = input.token.indexOf("=");
   if (separator <= 0) return false;
@@ -65,14 +56,12 @@ function parseFaceAttribute(input: { token: string; segment: FaceSegment }): boo
   else if (key === "ext") input.segment.ext = value;
   return true;
 }
-
 function parseFaceType(input: { raw: string }): number | string | undefined {
   const rawType = unquoteToken({ raw: input.raw });
   if (rawType === undefined || rawType.length === 0) return undefined;
   const numeric = /^\d+$/.test(rawType) ? Number(rawType) : Number.NaN;
   return Number.isSafeInteger(numeric) ? numeric : rawType;
 }
-
 function parseFaceAttributes(input: { tokens: string[]; segment: FaceSegment }): boolean {
   for (const token of input.tokens) {
     const trimmed = token.trim();
@@ -81,7 +70,6 @@ function parseFaceAttributes(input: { tokens: string[]; segment: FaceSegment }):
   }
   return true;
 }
-
 function parseFaceBody(input: { body: string }): FaceSegment | undefined {
   const tokens = input.body.match(FACE_TOKEN_PATTERN) ?? [];
   if (tokens.length === 0) return undefined;
@@ -90,12 +78,10 @@ function parseFaceBody(input: { body: string }): FaceSegment | undefined {
   const segment: FaceSegment = { type: "face", faceType };
   return parseFaceAttributes({ tokens: tokens.slice(1), segment }) ? segment : undefined;
 }
-
 function parseFaceMatch(match: RegExpExecArray): FaceSegment | undefined {
   if (match[0].length > MAX_FACE_TAG_LENGTH) return undefined;
   return parseFaceBody({ body: match[1] ?? "" });
 }
-
 /** Parse inbound QQ content into ordered text/face segments; malformed markup stays as text. */
 export function parseContentSegments(content: string): Message["segments"] {
   if (typeof content !== "string" || content.length === 0) return [{ type: "text", text: "" }];
@@ -124,11 +110,9 @@ export function parseContentSegments(content: string): Message["segments"] {
   if (segments.length === 0) segments.push({ type: "text", text: "" });
   return segments;
 }
-
 function stripMalformed(input: { text: string; malformed: () => string }): string {
   return input.text.includes(FACE_OPEN) ? input.text.split(FACE_OPEN).join(input.malformed()) : input.text;
 }
-
 /**
  * Replace every raw `<faceType=...>` marker (including malformed prefixes) in
  * outbound text so raw markup never reaches the platform payload.
@@ -154,7 +138,6 @@ export function replaceFaceMarkers(input: {
   out += stripMalformed({ text: text.slice(last), malformed: input.malformed });
   return out;
 }
-
 function buildMessage(input: {
   data: Record<string, unknown>;
   channelId: string;
@@ -176,7 +159,6 @@ function buildMessage(input: {
     timestamp: resolveTimestamp(input.data.timestamp, now),
   };
 }
-
 export function normalizeDispatch(event: string, data: unknown, ctx: InboundContext): Message | null {
   const payload = asRecord(data);
   const author = asRecord(payload.author);
