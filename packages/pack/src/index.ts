@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * @roost/pack — feature pack manifest validation and module reference checks.
- * Pure TypeScript: no Node built-ins; semver checks come from @roost/depot.
+ * Pure TypeScript: no Node built-ins; strict SemVer checks live in ./semver.ts.
  */
-import { parseSemver, resolveVersion } from "@roost/depot";
+import { parseSemverStrict, resolveVersionStrict } from "./semver.js";
 
 export interface PackModuleRef {
   name: string;
@@ -84,7 +84,7 @@ function checkVersion(input: ManifestErrors): void {
   const { value, errors } = input;
   if (!isNonEmptyString(value.version)) return;
   try {
-    parseSemver(value.version);
+    parseSemverStrict(value.version);
   } catch {
     errors.push(`pack.version must be a valid semver string (got "${value.version}")`);
   }
@@ -192,7 +192,7 @@ function checkModuleRef(input: ModuleRefErrors): void {
   }
   let resolved: string | null;
   try {
-    resolved = resolveVersion([ref.range], versions);
+    resolved = resolveVersionStrict([ref.range], versions);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     errors.push(`module "${ref.name}" has an invalid range "${ref.range}": ${detail}`);

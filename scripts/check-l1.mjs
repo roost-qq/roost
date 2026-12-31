@@ -3,9 +3,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { API, flattenDiagnosticMessage } from "typescript/sync";
+import { SyntaxKind } from "typescript/ast";
 
-const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const COMMENT_OR_STRING = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
+const defaultRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 function walk(dir, predicate, out = []) {
   if (!existsSync(dir)) return out;
@@ -17,7 +18,7 @@ function walk(dir, predicate, out = []) {
   return out;
 }
 
-function rel(file) {
+function rel(root, file) {
   return relative(root, file).replace(/\\/g, "/");
 }
 
@@ -28,30 +29,6 @@ function lineAt(text, index) {
 function findLine(text, needle) {
   const index = text.indexOf(needle);
   return index === -1 ? 1 : lineAt(text, index);
-}
-
-function stripComments(source) {
-  return source.replace(COMMENT_OR_STRING, (token) =>
-    token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token,
-  );
-}
-
-const SPECIFIER_PATTERNS = [
-  /\bfrom\s*["']([^"']+)["']/g,
-  /\bimport\s*["']([^"']+)["']/g,
-  /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
-  /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
-];
-
-function collectSpecifiers(text) {
-  const code = stripComments(text);
-  const found = [];
-  for (const pattern of SPECIFIER_PATTERNS) {
-    for (const match of code.matchAll(pattern)) {
-      found.push({ specifier: match[1], index: match.index });
-    }
-  }
-  return found;
 }
 
 function isNodeAllowed(packageDir, specifier) {
@@ -71,7 +48,7 @@ function checkSpecifier(packageDir, specifier) {
   return `禁止第三方依赖导入 "${specifier}"`;
 }
 
-function checkDependencies(packageDir, violations) {
+function checkDependencies(root, packageDir, violations) {
   const file = join(root, "packages", packageDir, "package.json");
   if (!existsSync(file)) return;
   const text = readFileSync(file, "utf8");
@@ -79,45 +56,189 @@ function checkDependencies(packageDir, violations) {
   try {
     pkg = JSON.parse(text);
   } catch (error) {
-    violations.push(`${rel(file)}:1 package.json 解析失败: ${error.message}`);
+    violations.push(`${rel(root, file)}:1 package.json 解析失败: ${error.message}`);
     return;
   }
   const deps = pkg.dependencies ?? {};
   if (typeof deps !== "object" || Array.isArray(deps)) {
-    violations.push(`${rel(file)}:1 dependencies 必须为对象`);
+    violations.push(`${rel(root, file)}:1 dependencies 必须为对象`);
     return;
   }
   for (const [name, value] of Object.entries(deps)) {
     if (value === "workspace:*") continue;
     const line = findLine(text, `"${name}"`);
-    violations.push(`${rel(file)}:${line} dependencies.${name} 必须为 workspace:*（当前 ${JSON.stringify(value)}）`);
+    violations.push(`${rel(root, file)}:${line} dependencies.${name} 必须为 workspace:*（当前 ${JSON.stringify(value)}）`);
   }
 }
 
-function checkSourceFile(packageDir, file, violations) {
+function nodeLine(sourceFile, node) {
+  const pos = node.getStart(sourceFile);
+  return sourceFile.getLineAndCharacterOfPosition(pos).line + 1;
+}
+
+function literalText(node) {
+  if (!node) return null;
+  if (node.kind === SyntaxKind.StringLiteral) return node.text;
+  return null;
+}
+
+function isTemplateLiteral(node) {
+  return node.kind === SyntaxKind.NoSubstitutionTemplateLiteral || node.kind === SyntaxKind.TemplateExpression;
+}
+
+function checkLiteralArgument(input) {
+  const { sourceFile, node, label, violations, path } = input;
+  const arg = node.arguments && node.arguments[0];
+  if (!arg) {
+    violations.push(`${path}:${nodeLine(sourceFile, node)} ${label} 缺少说明符参数，无法静态校验`);
+    return;
+  }
+  if (isTemplateLiteral(arg)) {
+    violations.push(`${path}:${nodeLine(sourceFile, arg)} ${label} 说明符使用模板字符串，无法静态校验`);
+    return;
+  }
+  const text = literalText(arg);
+  if (text === null) {
+    violations.push(`${path}:${nodeLine(sourceFile, arg)} ${label} 说明符不是字符串字面量，无法静态校验`);
+    return;
+  }
+  const reason = checkSpecifier(input.packageDir, text);
+  if (reason) violations.push(`${path}:${nodeLine(sourceFile, arg)} ${reason}`);
+}
+
+function checkDynamicImport(input) {
+  checkLiteralArgument({ ...input, label: "动态 import" });
+}
+
+function checkRequireCall(input) {
+  checkLiteralArgument({ ...input, label: "require" });
+}
+
+function checkImportEquals(input) {
+  const { node, sourceFile, violations, path, packageDir } = input;
+  const ref = node.moduleReference;
+  if (!ref || ref.kind !== SyntaxKind.ExternalModuleReference) return;
+  const expr = ref.expression;
+  const text = literalText(expr);
+  if (text === null) {
+    violations.push(`${path}:${nodeLine(sourceFile, node)} import = require 说明符不是字符串字面量，无法静态校验`);
+    return;
+  }
+  const reason = checkSpecifier(packageDir, text);
+  if (reason) violations.push(`${path}:${nodeLine(sourceFile, node)} ${reason}`);
+}
+
+function checkImportType(input) {
+  const { node, sourceFile, violations, path, packageDir } = input;
+  const argument = node.argument;
+  const literal = argument && argument.kind === SyntaxKind.LiteralType ? argument.literal : argument;
+  const text = literalText(literal);
+  if (text === null) {
+    violations.push(`${path}:${nodeLine(sourceFile, node)} import 类型表达式说明符不是字符串字面量，无法静态校验`);
+    return;
+  }
+  const reason = checkSpecifier(packageDir, text);
+  if (reason) violations.push(`${path}:${nodeLine(sourceFile, node)} ${reason}`);
+}
+
+function checkModuleSpecifier(input) {
+  const { node, sourceFile, violations, path, packageDir } = input;
+  const specifier = node.moduleSpecifier;
+  if (!specifier) return;
+  const text = literalText(specifier);
+  if (text === null) {
+    violations.push(`${path}:${nodeLine(sourceFile, specifier)} 模块说明符不是字符串字面量，无法静态校验`);
+    return;
+  }
+  const reason = checkSpecifier(packageDir, text);
+  if (reason) violations.push(`${path}:${nodeLine(sourceFile, specifier)} ${reason}`);
+}
+
+function checkCallExpression(input) {
+  const expression = input.node.expression;
+  if (!expression) return;
+  if (expression.kind === SyntaxKind.ImportKeyword) {
+    checkDynamicImport(input);
+    return;
+  }
+  if (expression.kind !== SyntaxKind.Identifier) return;
+  if (expression.text === "require") checkRequireCall(input);
+}
+
+function visitNode(input) {
+  const { node, sourceFile } = input;
+  if (node.kind === SyntaxKind.ImportDeclaration || node.kind === SyntaxKind.ExportDeclaration) {
+    checkModuleSpecifier(input);
+  } else if (node.kind === SyntaxKind.ImportEqualsDeclaration) {
+    checkImportEquals(input);
+  } else if (node.kind === SyntaxKind.ImportType) {
+    checkImportType(input);
+  } else if (node.kind === SyntaxKind.CallExpression) {
+    checkCallExpression(input);
+  }
+  node.forEachChild((child) => visitNode({ ...input, node: child, sourceFile }));
+}
+
+function syntaxViolations(input) {
+  const { api, text, file, path } = input;
+  let output;
+  try {
+    output = api.transpileModule(text, { reportDiagnostics: true, fileName: file });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return [`${path}:1 语法解析失败: ${message}`];
+  }
+  const diagnostics = (output.diagnostics ?? []).filter((item) => item.category === 1);
+  return diagnostics.slice(0, 3).map((item) => {
+    const pos = typeof item.pos === "number" ? item.pos : 0;
+    const message = flattenDiagnosticMessage(item);
+    return `${path}:${lineAt(text, pos)} 语法解析失败: ${message}`;
+  });
+}
+
+function checkSourceFile(input) {
+  const { api, root, packageDir, file, violations } = input;
   const text = readFileSync(file, "utf8");
-  const path = rel(file);
-  for (const { specifier, index } of collectSpecifiers(text)) {
-    const reason = checkSpecifier(packageDir, specifier);
-    if (reason) violations.push(`${path}:${lineAt(text, index)} ${reason}`);
+  const path = rel(root, file);
+  violations.push(...syntaxViolations({ api, text, file, path }));
+  let retained;
+  try {
+    retained = api.createSourceFile(file, text);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    violations.push(`${path}:1 源码解析失败: ${message}`);
+    return;
+  }
+  try {
+    const sourceFile = retained.sourceFile;
+    visitNode({ node: sourceFile, sourceFile, api, path, packageDir, violations });
+  } finally {
+    if (typeof retained.dispose === "function") retained.dispose();
   }
 }
 
-function listPackageDirs() {
+function listPackageDirs(root) {
   const packagesDir = join(root, "packages");
+  if (!existsSync(packagesDir)) return [];
   return readdirSync(packagesDir)
     .filter((name) => statSync(join(packagesDir, name)).isDirectory())
     .sort();
 }
 
-export function run() {
+export function run(options = {}) {
+  const root = options.root ? resolve(options.root) : defaultRoot;
   const violations = [];
-  for (const packageDir of listPackageDirs()) {
-    checkDependencies(packageDir, violations);
-    const srcDir = join(root, "packages", packageDir, "src");
-    for (const file of walk(srcDir, (full) => full.endsWith(".ts"))) {
-      checkSourceFile(packageDir, file, violations);
+  const api = new API();
+  try {
+    for (const packageDir of listPackageDirs(root)) {
+      checkDependencies(root, packageDir, violations);
+      const srcDir = join(root, "packages", packageDir, "src");
+      for (const file of walk(srcDir, (full) => full.endsWith(".ts"))) {
+        checkSourceFile({ api, root, packageDir, file, violations });
+      }
     }
+  } finally {
+    api.close();
   }
   return { name: "l1", ok: violations.length === 0, violations };
 }

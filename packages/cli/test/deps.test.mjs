@@ -467,3 +467,128 @@ test("roost deps cleanup --dry-run lists expired installed entries", () => {
     assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), before);
   });
 });
+
+test("autoremove --force filters edges on both endpoints of removed nodes", () => {
+  withTempDir((dir) => {
+    writeFixture(
+      dir,
+      baseLock({
+        pinned: ["pinned-mod"],
+        edges: [
+          { from: "pack-echo", to: "adapter-qq-official", range: "^1.0.0" },
+          { from: "ghost", to: "orphan-a", range: "*" },
+          { from: "orphan-a", to: "pinned-mod", range: "*" },
+        ],
+      }),
+    );
+    const forced = captureIo(() => runDepsCli({ sub: "autoremove", force: true, json: true, dataDir: dir }));
+    assert.equal(forced.code, 0);
+    assert.deepEqual(JSON.parse(forced.out).remove, ["orphan-a"]);
+    const lock = readLock(dir);
+    assert.deepEqual(lock.edges, [{ from: "pack-echo", to: "adapter-qq-official", range: "^1.0.0" }]);
+    assert.ok(!lock.edges.some((edge) => edge.from === "orphan-a" || edge.to === "orphan-a"));
+  });
+});
+
+test("cleanup --force removes exactly the previewed entries and keeps records without createdAt", () => {
+  withTempDir((dir) => {
+    const now = Date.now();
+    const lock = {
+      ...baseLock({
+        explicit: ["in-use"],
+        edges: [],
+        installed: [
+          { name: "old-a", version: "0.1.0", createdAt: now - 40 * DAY, source: "registry" },
+          { name: "missing-created", version: "0.2.0", source: "local" },
+          { name: "fresh", version: "0.3.0", createdAt: now - DAY },
+        ],
+      }),
+      lockVersion: 2,
+      unknownTop: { keep: ["me"] },
+    };
+    writeFixture(dir, lock);
+
+    const preview = captureIo(() => runDepsCli({ sub: "cleanup", json: true, dataDir: dir }));
+    assert.equal(preview.code, 0);
+    const previewRemove = JSON.parse(preview.out).remove;
+    assert.deepEqual(previewRemove, [{ name: "old-a", version: "0.1.0" }]);
+
+    const forced = captureIo(() => runDepsCli({ sub: "cleanup", force: true, json: true, dataDir: dir }));
+    assert.equal(forced.code, 0);
+    assert.deepEqual(JSON.parse(forced.out).remove, previewRemove);
+
+    const raw = JSON.parse(readFileSync(join(dir, "roost.lock.json"), "utf8"));
+    assert.equal(raw.lockVersion, 2);
+    assert.deepEqual(raw.unknownTop, { keep: ["me"] });
+    assert.deepEqual(
+      raw.installed.map((entry) => entry.name),
+      ["missing-created", "fresh"],
+    );
+    assert.equal(raw.installed[0].source, "local");
+    assert.equal(raw.installed[0].createdAt, undefined);
+  });
+});
+
+test("autoremove --force round-trips unknown lock, edge and entry fields", () => {
+  withTempDir((dir) => {
+    writeFixture(
+      dir,
+      {
+        ...baseLock({
+          edges: [
+            { from: "pack-echo", to: "adapter-qq-official", range: "^1.0.0", note: "keep-edge" },
+            { from: "ghost", to: "orphan-a", range: "*", note: "drop-edge" },
+          ],
+        }),
+        schemaVersion: 3,
+        custom: { nested: true },
+      },
+    );
+    const forced = captureIo(() => runDepsCli({ sub: "autoremove", force: true, json: true, dataDir: dir }));
+    assert.equal(forced.code, 0);
+    const raw = JSON.parse(readFileSync(join(dir, "roost.lock.json"), "utf8"));
+    assert.equal(raw.schemaVersion, 3);
+    assert.deepEqual(raw.custom, { nested: true });
+    assert.deepEqual(raw.edges, [
+      { from: "pack-echo", to: "adapter-qq-official", range: "^1.0.0", note: "keep-edge" },
+    ]);
+  });
+});
+
+test("cleanup --force refuses malformed lock entries before writing", () => {
+  withTempDir((dir) => {
+    const now = Date.now();
+    writeFixture(
+      dir,
+      baseLock({
+        installed: [
+          { name: "old-a", version: "0.1.0", createdAt: now - 40 * DAY },
+          { name: "bad-entry", version: "0.2.0", createdAt: "yesterday" },
+        ],
+      }),
+    );
+    const before = readFileSync(join(dir, "roost.lock.json"), "utf8");
+    const forced = captureIo(() => runDepsCli({ sub: "cleanup", force: true, json: true, dataDir: dir }));
+    assert.equal(forced.code, 2);
+    assert.equal(JSON.parse(forced.err).error.code, "ROOST-E-CLI-008");
+    assert.match(JSON.parse(forced.err).error.message, /invalid createdAt/);
+    assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), before);
+  });
+});
+
+test("cleanup keeps records missing createdAt when only those entries exist", () => {
+  withTempDir((dir) => {
+    writeFixture(
+      dir,
+      baseLock({
+        installed: [{ name: "missing-created", version: "0.2.0", extra: "kept" }],
+      }),
+    );
+    const before = readFileSync(join(dir, "roost.lock.json"), "utf8");
+    const forced = captureIo(() => runDepsCli({ sub: "cleanup", force: true, json: true, dataDir: dir }));
+    assert.equal(forced.code, 0);
+    assert.deepEqual(JSON.parse(forced.out).remove, []);
+    assert.equal(readFileSync(join(dir, "roost.lock.json"), "utf8"), before);
+    assert.equal(readLock(dir).installed[0].extra, "kept");
+  });
+});

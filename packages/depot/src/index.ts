@@ -6,16 +6,22 @@
 import { createHash } from "node:crypto";
 
 export {
+  applyCleanupPlan,
+  cleanupPlanMatches,
   createGraph,
   why,
   findOrphans,
   planAutoremove,
   planCleanup,
+  removeNodes,
+  validateCleanupEntries,
+  validateGraphRemoval,
 } from "./graph.js";
 export type {
   AutoremovePlan,
   CleanupEntry,
   CleanupOptions,
+  CleanupPlanItem,
   DependencyEdge,
   DependencyGraph,
 } from "./graph.js";

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createGraph, why, findOrphans, planAutoremove, planCleanup } from "../src/index.ts";
+import { createGraph, why, findOrphans, planAutoremove, planCleanup, removeNodes } from "../src/index.ts";
 
 function graphOf(input = {}) {
   return createGraph({
@@ -133,4 +133,35 @@ test("planCleanup removes expired entries unless they are in use", () => {
     { name: "fresh", version: "0.2.0" },
     { name: "old-in-use", version: "0.3.0" },
   ]);
+});
+
+test("planCleanup never treats missing or non-numeric createdAt as expired", () => {
+  const now = 1_000_000_000_000;
+  const day = 86400000;
+  const entries = [
+    { name: "expired", version: "0.1.0", createdAt: now - 40 * day },
+    { name: "missing-created", version: "0.2.0" },
+    { name: "nan-created", version: "0.3.0", createdAt: Number.NaN },
+    { name: "string-created", version: "0.4.0", createdAt: "0" },
+  ];
+  assert.deepEqual(planCleanup(entries, { now, retentionDays: 30 }), [{ name: "expired", version: "0.1.0" }]);
+});
+
+test("removeNodes prunes edges on both endpoints and keeps untouched edges", () => {
+  const graph = graphOf({
+    explicit: ["pack-echo", "removed-root"],
+    pinned: ["pinned-mod", "removed-pin"],
+    edges: [
+      { from: "pack-echo", to: "adapter", range: "^1.0.0" },
+      { from: "removed", to: "kept-dep", range: "*" },
+      { from: "kept-dep", to: "removed", range: "*" },
+      { from: "removed", to: "removed", range: "*" },
+      { from: "removed-root", to: "kept-dep", range: "*" },
+    ],
+  });
+  const next = removeNodes(graph, ["removed", "removed-root", "removed-pin"]);
+  assert.deepEqual(next.explicit, ["pack-echo"]);
+  assert.deepEqual(next.pinned, ["pinned-mod"]);
+  assert.deepEqual(next.edges, [{ from: "pack-echo", to: "adapter", range: "^1.0.0" }]);
+  assert.equal(graph.edges.length, 5, "input graph must not be mutated");
 });

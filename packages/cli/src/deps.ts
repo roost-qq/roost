@@ -2,12 +2,17 @@
 /**
  * `roost deps` and `roost module pin/unpin` — lockfile-backed dependency cleanup commands.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  applyCleanupPlan,
+  cleanupPlanMatches,
   createGraph,
   planAutoremove,
   planCleanup,
+  removeNodes,
+  validateCleanupEntries,
+  validateGraphRemoval,
   why,
   type DependencyEdge,
   type DependencyGraph,
@@ -16,7 +21,6 @@ import {
 const LOCK_FILE = "roost.lock.json";
 const DEFAULT_DATA_DIR = "./.roost-data";
 const DEFAULT_RETENTION_DAYS = 30;
-const MS_PER_DAY = 86400000;
 
 export interface LockEntry {
   name: string;
@@ -70,14 +74,22 @@ function pickArray<T>(input: { data: Record<string, unknown>; key: string }): T[
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null) return false;
+  if (typeof value !== "object") return false;
+  return !Array.isArray(value);
+}
+
 function normalizeLock(raw: unknown): LockFile {
-  const data = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  if (!isPlainRecord(raw)) return emptyLock();
+  const data = raw;
   return {
+    ...data,
     explicit: pickArray<string>({ data, key: "explicit" }),
     pinned: pickArray<string>({ data, key: "pinned" }),
     edges: pickArray<DependencyEdge>({ data, key: "edges" }),
     installed: pickArray<LockEntry>({ data, key: "installed" }),
-  };
+  } as unknown as LockFile;
 }
 
 export function readLock(dataDir: string): LockFile {
@@ -89,24 +101,28 @@ export function readLock(dataDir: string): LockFile {
 
 export function writeLock(dataDir: string, lock: LockFile): void {
   mkdirSync(dataDir, { recursive: true });
-  writeFileSync(join(dataDir, LOCK_FILE), `${JSON.stringify(lock, null, 2)}\n`, "utf8");
+  const target = join(dataDir, LOCK_FILE);
+  const temp = join(dataDir, `.${LOCK_FILE}.${process.pid}.tmp`);
+  try {
+    writeFileSync(temp, `${JSON.stringify(lock, null, 2)}\n`, "utf8");
+    renameSync(temp, target);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
-
 function errorMessage(error: unknown): string {
   return String(error);
 }
-
 function writeJson(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
-
 function writeError(input: ErrorInput): void {
   const { json, code, message } = input;
   process.stderr.write(
     json ? `${JSON.stringify({ ok: false, error: { code, message } })}\n` : `${message}\n`,
   );
 }
-
 function resolveDataDir(request: { dataDir?: string; cwd?: string }): string {
   const cwd = request.cwd ?? process.cwd();
   const configured = request.dataDir ?? process.env.ROOST_DATA_DIR ?? DEFAULT_DATA_DIR;
@@ -139,7 +155,6 @@ function saveLock(context: CliContext, lock: LockFile): boolean {
     return false;
   }
 }
-
 function collectInUse(graph: DependencyGraph): string[] {
   const names = new Set<string>([...graph.explicit, ...graph.pinned]);
   for (const edge of graph.edges) {
@@ -200,11 +215,19 @@ function runWhy(request: DepsCliRequest, context: CliContext): number {
 function runAutoremove(request: DepsCliRequest, context: CliContext): number {
   const lock = loadLock(context);
   if (!lock) return 2;
-  const plan = planAutoremove(createGraph(lock));
+  const graph = createGraph(lock);
+  const plan = planAutoremove(graph);
   const isDryRun = isDryRunRequest(request);
   if (!isDryRun && plan.remove.length > 0) {
-    const removeSet = new Set(plan.remove);
-    lock.edges = lock.edges.filter((edge) => !removeSet.has(edge.to));
+    const next = removeNodes(graph, plan.remove);
+    const invalid = validateGraphRemoval(graph, next, plan.remove);
+    if (invalid) {
+      writeError({ json: context.json, code: "ROOST-E-CLI-008", message: `cannot apply autoremove: ${invalid}` });
+      return 2;
+    }
+    lock.explicit = next.explicit;
+    lock.pinned = next.pinned;
+    lock.edges = next.edges;
     if (!saveLock(context, lock)) return 2;
   }
   if (context.json) writeJson({ ok: true, dryRun: isDryRun, remove: plan.remove, keep: plan.keep });
@@ -218,12 +241,12 @@ function parseRetentionDays(raw: number | undefined): number | null {
   return raw;
 }
 
-function applyCleanup(input: { lock: LockFile; now: number; retentionDays: number; inUse: string[] }): void {
-  const cutoff = input.now - input.retentionDays * MS_PER_DAY;
-  const inUseSet = new Set(input.inUse);
-  input.lock.installed = input.lock.installed.filter(
-    (entry) => entry.createdAt >= cutoff || inUseSet.has(entry.name),
-  );
+function validateCleanupApplication(input: { lock: LockFile; planned: Array<{ name: string; version: string }>; removed: LockEntry[] }): string | null {
+  const arrays = [input.lock.explicit, input.lock.pinned, input.lock.edges, input.lock.installed];
+  if (arrays.some((value) => !Array.isArray(value))) return "lock arrays are malformed";
+  const entriesError = validateCleanupEntries(input.lock.installed);
+  if (entriesError) return entriesError;
+  return cleanupPlanMatches(input.planned, input.removed) ? null : "planned cleanup set does not match removed entries";
 }
 
 function runCleanup(request: DepsCliRequest, context: CliContext): number {
@@ -243,7 +266,13 @@ function runCleanup(request: DepsCliRequest, context: CliContext): number {
   const planned = planCleanup(lock.installed, { now, retentionDays, inUse });
   const isDryRun = isDryRunRequest(request);
   if (!isDryRun && planned.length > 0) {
-    applyCleanup({ lock, now, retentionDays, inUse });
+    const application = applyCleanupPlan(lock.installed, planned);
+    const invalid = validateCleanupApplication({ lock, planned, removed: application.removed });
+    if (invalid) {
+      writeError({ json: context.json, code: "ROOST-E-CLI-008", message: `cannot apply cleanup: ${invalid}` });
+      return 2;
+    }
+    lock.installed = application.kept;
     if (!saveLock(context, lock)) return 2;
   }
   if (context.json) writeJson({ ok: true, dryRun: isDryRun, retentionDays, remove: planned });
