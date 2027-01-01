@@ -45,7 +45,7 @@ function relPath(root, file) {
 
 function safeRead(file) {
   try {
-    return readFileSync(file, "utf8");
+    return readFileSync(file, "utf8").replace(/^\uFEFF/, "");
   } catch {
     return "";
   }
@@ -72,14 +72,49 @@ function blankComments(text) {
   return text.replace(/<!--[\s\S]*?-->/g, (block) => block.replace(/[^\n]/g, " "));
 }
 
+function backtickRunLength(line, index) {
+  let run = 0;
+  while (index + run < line.length && line[index + run] === "`") run += 1;
+  return run;
+}
+
+function findClosingBackticks(line, start, run) {
+  let search = start;
+  while (search < line.length) {
+    if (line[search] !== "`") {
+      search += 1;
+      continue;
+    }
+    const closeRun = backtickRunLength(line, search);
+    if (closeRun === run) return search;
+    search += closeRun;
+  }
+  return -1;
+}
+
+// Blank CommonMark inline code spans, matching backtick runs of the same length.
+// Unclosed runs stay literal; scanning is linear per line.
 function blankInlineCode(line) {
-  return line.replace(/`{1,}[^`]*`{1,}/g, (span) => span.replace(/[^\n]/g, " "));
+  if (!line.includes("`")) return line;
+  const chars = line.split("");
+  let index = line.indexOf("`");
+  while (index !== -1) {
+    const run = backtickRunLength(line, index);
+    const close = findClosingBackticks(line, index + run, run);
+    if (close === -1) {
+      index = line.indexOf("`", index + run);
+      continue;
+    }
+    for (let i = index; i < close + run; i += 1) chars[i] = " ";
+    index = line.indexOf("`", close + run);
+  }
+  return chars.join("");
 }
 
 // Fenced code blocks (``` and ~~~, including indented fences) stay blanked while
 // headings inside prose remain available for anchor extraction.
 function fenceFreeLines(text) {
-  const lines = blankComments(text).split("\n");
+  const lines = blankComments(text).split(/\r?\n/);
   let fence = null;
   return lines.map((line) => {
     if (fence) {
@@ -158,6 +193,115 @@ function extractTargets(line) {
   return targets;
 }
 
+function normalizeLabel(label) {
+  return label.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+// Reference definitions: up to three leading spaces, `[label]: dest`, optional
+// same-line title in quotes or parentheses. Destinations may be `<...>`.
+const REF_DEF_RE = /^ {0,3}\[([^[\]]+)\]:[ \t]*(<[^>\r\n]*>|\S+)(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?[ \t]*$/;
+
+function collectDefinitions(lines) {
+  const defs = new Map();
+  const defLines = [];
+  lines.forEach((line, index) => {
+    const match = REF_DEF_RE.exec(line);
+    if (!match) return;
+    const label = normalizeLabel(match[1]);
+    if (!label) return;
+    const lineNo = index + 1;
+    if (defs.has(label)) return;
+    const def = { label, rawTarget: match[2], lineNo };
+    defs.set(label, def);
+    defLines.push(def);
+  });
+  return { defs, defLines };
+}
+
+const FULL_REF_RE = /!?\[((?:[^[\]]|\[[^\]]*\])*)\]\[([^[\]]*)\]/g;
+const SHORTCUT_REF_RE = /!?\[([^[\]]+)\](?![(:\[])/g;
+
+function insideRanges(ranges, start, length) {
+  const end = start + length;
+  return ranges.some(([rangeStart, rangeEnd]) => start < rangeEnd && end > rangeStart);
+}
+
+function recordReference(match, defs, usages, unresolved) {
+  const label = normalizeLabel(match[2] || match[1]);
+  if (!label) return;
+  const def = defs.get(label);
+  if (def) usages.push({ label, rawTarget: def.rawTarget, defLine: def.lineNo });
+  else unresolved.push({ label });
+}
+
+function collectFullReferences(line, defs, state) {
+  for (const match of line.matchAll(FULL_REF_RE)) {
+    const start = match.index;
+    if (start > 0 && line[start - 1] === "\\") continue;
+    state.consumed.push([start, start + match[0].length]);
+    recordReference(match, defs, state.usages, state.unresolved);
+  }
+}
+
+function collectShortcutReferences(line, defs, consumed, usages) {
+  for (const match of line.matchAll(SHORTCUT_REF_RE)) {
+    const start = match.index;
+    if (start > 0 && line[start - 1] === "\\") continue;
+    if (insideRanges(consumed, start, match[0].length)) continue;
+    const label = normalizeLabel(match[1]);
+    const def = label ? defs.get(label) : undefined;
+    if (def) usages.push({ label, rawTarget: def.rawTarget, defLine: def.lineNo });
+  }
+}
+
+function extractReferenceUsages(line, defs) {
+  const usages = [];
+  const unresolved = [];
+  const consumed = [];
+  for (const match of line.matchAll(LINK_RE)) consumed.push([match.index, match.index + match[0].length]);
+  collectFullReferences(line, defs, { consumed, usages, unresolved });
+  collectShortcutReferences(line, defs, consumed, usages);
+  return { usages, unresolved };
+}
+
+function analyzeFile(ctx, file) {
+  if (!ctx.fileCache) ctx.fileCache = new Map();
+  const cached = ctx.fileCache.get(file);
+  if (cached) return cached;
+  const text = safeRead(file);
+  const lines = proseLines(text);
+  const { defs, defLines } = collectDefinitions(lines);
+  const defByLine = new Map(defLines.map((def) => [def.lineNo, def]));
+  const entries = [];
+  const inline = [];
+  const usages = [];
+  const unresolved = [];
+  lines.forEach((line, index) => {
+    const lineNo = index + 1;
+    const def = defByLine.get(lineNo);
+    if (def) {
+      entries.push({ lineNo, kind: "definition", rawTarget: def.rawTarget, label: def.label });
+      return;
+    }
+    for (const target of extractTargets(line)) {
+      inline.push({ lineNo, rawTarget: target });
+      entries.push({ lineNo, kind: "inline", rawTarget: target });
+    }
+    const refs = extractReferenceUsages(line, defs);
+    for (const usage of refs.usages) {
+      usages.push({ lineNo, ...usage });
+      entries.push({ lineNo, kind: "usage", rawTarget: usage.rawTarget, label: usage.label });
+    }
+    for (const item of refs.unresolved) {
+      unresolved.push({ lineNo, ...item });
+      entries.push({ lineNo, kind: "unresolved", label: item.label });
+    }
+  });
+  const info = { text, lines, defs, defLines, entries, inline, usages, unresolved };
+  ctx.fileCache.set(file, info);
+  return info;
+}
+
 function unwrapTarget(target) {
   return target.startsWith("<") && target.endsWith(">") ? target.slice(1, -1) : target;
 }
@@ -221,15 +365,70 @@ function checkLink(ctx, file, lineNo, rawTarget) {
   checkAnchor(ctx, { name, lineNo, anchor: parsed.decodedAnchor, targetFile: parsed.resolved });
 }
 
+function linkedRelPath(ctx, file, rawTarget) {
+  const raw = unwrapTarget(rawTarget);
+  if (!raw || isExternal(raw)) return null;
+  const hash = raw.indexOf("#");
+  const rawPath = hash === -1 ? raw : raw.slice(0, hash);
+  if (!rawPath) return null;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rawPath);
+  } catch {
+    return null;
+  }
+  const resolved = resolve(dirname(file), decoded);
+  if (!isInsideRoot(ctx.root, resolved)) return null;
+  return relPath(ctx.root, resolved);
+}
+
 function checkFileLinks(ctx, file) {
-  const lines = proseLines(safeRead(file));
-  lines.forEach((line, index) => {
-    for (const target of extractTargets(line)) checkLink(ctx, file, index + 1, target);
-  });
+  const info = analyzeFile(ctx, file);
+  const name = relPath(ctx.root, file);
+  for (const entry of info.entries) {
+    if (entry.kind === "unresolved") {
+      ctx.violations.push(`${name}:${entry.lineNo} 引用式链接定义缺失: [${entry.label}]`);
+    } else if (entry.kind === "definition" || entry.kind === "inline") {
+      checkLink(ctx, file, entry.lineNo, entry.rawTarget);
+    }
+  }
+}
+
+function currentPlanVersion(ctx) {
+  if (ctx.planVersion !== undefined) return ctx.planVersion;
+  const plans = findPlanFiles(ctx.root);
+  const versions = new Set();
+  for (const name of plans) {
+    const match = /^product-plan-v(\d+\.\d+)/.exec(name);
+    if (match) versions.add(match[1]);
+  }
+  ctx.planVersion = versions.size === 1 ? [...versions][0] : null;
+  return ctx.planVersion;
+}
+
+function checkPlanLinkVersions(ctx, file, info) {
+  const version = currentPlanVersion(ctx);
+  if (!version) return;
+  const name = relPath(ctx.root, file);
+  const seen = new Set();
+  for (const entry of info.entries) {
+    if (entry.kind === "unresolved" || entry.kind === "usage") continue;
+    const linked = linkedRelPath(ctx, file, entry.rawTarget);
+    if (!linked) continue;
+    const match = /^docs\/plan\/product-plan-v(\d+\.\d+)(?:\.en)?\.md$/.exec(linked);
+    if (!match || match[1] === version) continue;
+    const key = `${entry.lineNo}:${linked}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ctx.violations.push(`${name}:${entry.lineNo} 规划链接版本 v${match[1]} 与当前版本 v${version} 不一致`);
+  }
 }
 
 export function checkLinks(ctx, files) {
-  for (const file of files) checkFileLinks(ctx, file);
+  for (const file of files) {
+    checkFileLinks(ctx, file);
+    checkPlanLinkVersions(ctx, file, analyzeFile(ctx, file));
+  }
 }
 
 function bannedProbe(line, exemptions) {
@@ -305,11 +504,23 @@ function checkPlanRefMentions(ctx, name, text, version) {
   }
 }
 
-function checkPlanRefLinks(ctx, name, text, version) {
+function collectPlanLinkTargets(ctx, file) {
+  const info = analyzeFile(ctx, file);
+  const targets = new Set();
+  for (const entry of info.entries) {
+    if (entry.kind !== "inline" && entry.kind !== "usage") continue;
+    const linked = linkedRelPath(ctx, file, entry.rawTarget);
+    if (linked) targets.add(linked);
+  }
+  return targets;
+}
+
+function checkPlanRefLinks(ctx, name, version) {
   const zh = `docs/plan/product-plan-v${version}.md`;
   const en = `docs/plan/product-plan-v${version}.en.md`;
   const required = name === "llms.txt" ? [zh] : [zh, en];
-  const missing = required.filter((link) => !text.includes(link));
+  const targets = collectPlanLinkTargets(ctx, join(ctx.root, name));
+  const missing = required.filter((link) => !targets.has(link));
   if (missing.length > 0) ctx.violations.push(`${name}:1 缺少当前规划链接 ${missing.join(" / ")}`);
 }
 
@@ -318,7 +529,7 @@ function checkPlanRefFile(ctx, name, version) {
   if (!existsSync(file)) return;
   const text = safeRead(file);
   checkPlanRefMentions(ctx, name, text, version);
-  checkPlanRefLinks(ctx, name, text, version);
+  checkPlanRefLinks(ctx, name, version);
 }
 
 export function checkPlanConsistency(ctx) {

@@ -394,3 +394,125 @@ test("docs-lint enforces constraints registry directory, ids and pairing", () =>
     assert.ok(badId.violations.some((v) => v.includes("translationOf")), badId.violations.join("\n"));
   });
 });
+
+function expectDocsOk(options) {
+  withTempRoot((root) => {
+    assert.deepEqual(writeFixture(root, options), { name: "docs", ok: true, violations: [] });
+  });
+}
+
+function expectDocsViolations(options, expectedList) {
+  withTempRoot((root) => {
+    const result = writeFixture(root, options);
+    assert.equal(result.ok, false);
+    for (const expected of expectedList) {
+      assert.ok(result.violations.includes(expected), result.violations.join("\n"));
+    }
+  });
+}
+
+test("docs-lint rejects plan paths that only appear in inline code or plain text", () => {
+  const expected = "README.md:1 缺少当前规划链接 docs/plan/product-plan-v1.6.md / docs/plan/product-plan-v1.6.en.md";
+  const readmes = [
+    `${BADGES}\n\n规划路径 \`docs/plan/product-plan-v1.6.md\` 与 \`docs/plan/product-plan-v1.6.en.md\`\n`,
+    `${BADGES}\n\n规划路径 docs/plan/product-plan-v1.6.md 与 docs/plan/product-plan-v1.6.en.md\n`,
+    `${BADGES}\n\n\`\`docs/plan/product-plan-v1.6.md docs/plan/product-plan-v1.6.en.md\`\`\n`,
+  ];
+  for (const readme of readmes) expectDocsViolations({ files: { "README.md": readme } }, [expected]);
+});
+
+test("docs-lint rejects reference-style links to missing files with the definition line", () => {
+  expectDocsViolations(
+    { docs: { "docs/guide.md": "# 指南\n\n[指南][missing]\n\n[missing]: ./nope.md\n" } },
+    [`docs/guide.md:${FM_OFFSET + 5} 链接目标不存在: ./nope.md`],
+  );
+});
+
+test("docs-lint rejects reference-style links to missing anchors", () => {
+  expectDocsViolations(
+    { docs: { "docs/guide.md": "# 标题\n\n[锚点][bad]\n\n[bad]: #不存在\n" } },
+    [`docs/guide.md:${FM_OFFSET + 5} 链接锚点不存在: #不存在（目标 docs/guide.md）`],
+  );
+});
+
+test("docs-lint accepts reference-style plan links with titles, angle targets and case-insensitive labels", () => {
+  expectDocsOk({
+    files: {
+      "README.md": [
+        BADGES,
+        "",
+        "- [规划][Plan-ZH] · [English][plan-en]",
+        "- [术语][glossary]",
+        "",
+        '[plan-zh]: docs/plan/product-plan-v1.6.md "规划"',
+        "[plan-en]: <docs/plan/product-plan-v1.6.en.md>",
+        "[glossary]: ./docs/GLOSSARY.md",
+        "",
+      ].join("\n"),
+    },
+  });
+});
+
+test("docs-lint supports reference definition edge syntax and ignores malformed or duplicate definitions", () => {
+  expectDocsOk({
+    docs: {
+      "docs/guide.md": [
+        "# 指南",
+        "",
+        "[引用][Ref] [折叠][] [shortcut] [英文][en] 普通 [文字] 不是链接。",
+        "",
+        '[ref]:\t<./other.md>\t"标题"',
+        "[折叠]: ./other.md 't'",
+        "[shortcut]: ./other.md",
+        "[en]: ./other.en.md",
+        "[dup]: ./other.md",
+        "[dup]: ./missing.md",
+        "[bad]:",
+        "",
+      ].join("\n"),
+      "docs/other.md": "# 其他\n",
+    },
+  });
+});
+
+test("docs-lint checks plan versions on reference-style link targets", () => {
+  expectDocsViolations(
+    {
+      files: {
+        "README.md": [
+          BADGES,
+          "",
+          "- [规划][p1] · [English][p2]",
+          "",
+          "[p1]: docs/plan/product-plan-v1.6.md",
+          "[p2]: docs/plan/product-plan-v1.5.en.md",
+          "",
+        ].join("\n"),
+      },
+    },
+    [
+      "README.md:6 规划链接版本 v1.5 与当前版本 v1.6 不一致",
+      "README.md:6 链接目标不存在: docs/plan/product-plan-v1.5.en.md",
+    ],
+  );
+});
+
+test("docs-lint rejects explicit reference-style links with missing definitions", () => {
+  expectDocsViolations(
+    { docs: { "docs/guide.md": "# 指南\n\n[链接][ghost]\n" } },
+    [`docs/guide.md:${FM_OFFSET + 3} 引用式链接定义缺失: [ghost]`],
+  );
+});
+
+test("docs-lint ignores reference-style syntax inside inline code spans", () => {
+  expectDocsOk({
+    docs: {
+      "docs/guide.md": [
+        "# 指南",
+        "",
+        "行内代码 `[假][missing]` 与 ``[假2][missing2]`` 以及 `[bad]: ./missing.md` 不报错。",
+        "",
+      ].join("\n"),
+    },
+  });
+});
