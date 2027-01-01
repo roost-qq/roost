@@ -5,18 +5,15 @@
  * runtime level, and consumes `attachments.resolve@1` + `files.store@1`.
  */
 import type { FileRef } from "@roost/sdk";
-
 /** Kernel service name provided by this module. */
 export const STICKER_GALLERY_SERVICE = "stickers.gallery@1";
 /** Kernel module name. */
 export const STICKER_GALLERY_MODULE_NAME = "sticker-gallery";
 /** Index schema version stored in the module metadata table. */
-export const STICKER_GALLERY_SCHEMA_VERSION = 1;
-
+export const STICKER_GALLERY_SCHEMA_VERSION = 2;
 /** Image formats accepted end to end (044 resolver + 046 filestore). */
 export const STICKER_FORMATS = ["png", "jpeg", "gif", "webp"] as const;
 export type StickerFormat = (typeof STICKER_FORMATS)[number];
-
 /** Canonical MIME type for each accepted format. */
 export const STICKER_MIME_TYPES: Readonly<Record<StickerFormat, string>> = Object.freeze({
   png: "image/png",
@@ -24,7 +21,6 @@ export const STICKER_MIME_TYPES: Readonly<Record<StickerFormat, string>> = Objec
   gif: "image/gif",
   webp: "image/webp",
 });
-
 /** Reverse MIME lookup (safe against prototype keys). */
 export const STICKER_FORMAT_BY_MIME: ReadonlyMap<string, StickerFormat> = new Map([
   ["image/png", "png"],
@@ -32,10 +28,8 @@ export const STICKER_FORMAT_BY_MIME: ReadonlyMap<string, StickerFormat> = new Ma
   ["image/gif", "gif"],
   ["image/webp", "webp"],
 ] as const);
-
 export type StickerGalleryMode = "auto" | "off";
 export type StickerCollectWho = "all" | "owner";
-
 /** Size / format thresholds applied after the attachment bytes are decoded. */
 export interface StickerThresholds {
   allowedFormats: readonly StickerFormat[];

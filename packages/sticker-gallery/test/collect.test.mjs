@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import {
   createHarness,
   deferred,
+  derivedScopeId,
+  derivedSenderId,
   imageContent,
   makeAttachment,
   makeGif,
@@ -51,8 +53,9 @@ test("collects a valid inbound sticker into files.store kind sticker with retain
     assert.equal(entry.height, 100);
     assert.equal(entry.source.platform, "local");
     assert.equal(entry.source.botId, "local-bot");
-    assert.equal(entry.source.scopeId, "group-1");
+    assert.equal(entry.source.scopeId, derivedScopeId(h.host, "group-1"));
     assert.equal(entry.source.messageId, "m-collect-1");
+    assert.equal(entry.source.senderId, derivedSenderId(h.host, "local", "local-bot", "raw-user-1"));
     assert.match(entry.source.senderId, /^h_[0-9a-f]{16}$/);
     assert.notEqual(entry.source.senderId, "raw-user-1");
     assert.equal(entry.collectedAt, h.clock.now);
@@ -468,7 +471,7 @@ test("privacy minimisation hashes senderId, sanitizes filenames and keeps logs/m
     const metaJson = JSON.stringify(stat.meta);
     const joinedLogs = logs.join("\n");
     const base64 = Buffer.from(bytes).toString("base64");
-    for (const forbidden of ["raw-sender-secret-123", "secret.example.test", "tok123", "data:image", base64.slice(0, 32), "../.."]) {
+    for (const forbidden of ["raw-sender-secret-123", "scope-1", "secret.example.test", "tok123", "data:image", base64.slice(0, 32), "../.."]) {
       assert.ok(!entryJson.includes(forbidden), `entry leaked ${forbidden}`);
       assert.ok(!metaJson.includes(forbidden), `meta leaked ${forbidden}`);
       assert.ok(!joinedLogs.includes(forbidden), `log leaked ${forbidden}`);

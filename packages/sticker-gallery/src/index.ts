@@ -20,7 +20,6 @@ import {
   type StickerGalleryConfig,
   type StickerGalleryService,
 } from "./types.js";
-
 export * from "./types.js";
 export {
   DEFAULT_STICKER_DB_FILE,
@@ -41,9 +40,7 @@ export {
   sniffStickerFormat,
 } from "./image.js";
 export { STICKER_LIST_DEFAULT_LIMIT, STICKER_LIST_MAX_LIMIT } from "./service.js";
-
 const CORRUPTION_PATTERN = /not a database|corrupt|malformed/i;
-
 function wrapOpenError(file: string, error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error);
   if (message.startsWith("sticker-gallery:")) return error instanceof Error ? error : new Error(message);
@@ -52,30 +49,26 @@ function wrapOpenError(file: string, error: unknown): Error {
   }
   return new Error(`sticker-gallery: failed to open gallery index "${file}"`);
 }
-
 function closeQuietly(db: HostDatabase | undefined): void {
   if (db === undefined) return;
   try { db.close(); } catch { /* best-effort cleanup */ }
 }
-
 function openGalleryIndex(host: HostApi, config: ResolvedStickerGalleryConfig): HostDatabase {
   let db: HostDatabase | undefined;
   try {
     db = host.sql.open(config.dbFile);
-    ensureStickerGallerySchema(db);
+    ensureStickerGallerySchema(db, host);
     return db;
   } catch (error) {
     closeQuietly(db);
     throw wrapOpenError(config.dbFile, error);
   }
 }
-
 function assertServiceAvailable(ctx: Context): void {
   if (ctx.has(STICKER_GALLERY_SERVICE)) {
     throw new Error(`sticker-gallery: ${STICKER_GALLERY_SERVICE} service is already registered`);
   }
 }
-
 function provideService(ctx: Context, service: StickerGalleryService, db: HostDatabase): () => void {
   try {
     return ctx.provide(STICKER_GALLERY_SERVICE, service);
@@ -84,7 +77,6 @@ function provideService(ctx: Context, service: StickerGalleryService, db: HostDa
     throw error;
   }
 }
-
 interface CleanupInput {
   off: () => void;
   collector: StickerCollector;
@@ -92,7 +84,6 @@ interface CleanupInput {
   db: HostDatabase;
   removeService: () => void;
 }
-
 function createCleanup(input: CleanupInput): () => Promise<void> {
   let disposed = false;
   return async () => {
@@ -108,7 +99,6 @@ function createCleanup(input: CleanupInput): () => Promise<void> {
     }
   };
 }
-
 /** Kernel module providing `stickers.gallery@1` when enabled. */
 export const stickerGalleryModule: ModuleDefinition<StickerGalleryConfig> = {
   name: STICKER_GALLERY_MODULE_NAME,

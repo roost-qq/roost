@@ -155,6 +155,14 @@ export function deferred() {
   return { promise, resolve, reject };
 }
 
+export function derivedScopeId(host, scopeId) {
+  return `s_${host.sha256(`stk1\0scope\0${scopeId}`).toLowerCase().slice(0, 16)}`;
+}
+
+export function derivedSenderId(host, platform, botId, senderId) {
+  return `h_${host.sha256(`stk1\0sender\0${platform}\0${botId}\0${senderId}`).toLowerCase().slice(0, 16)}`;
+}
+
 export async function createHarness(options = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "roost-sticker-"));
   const clock = { now: options.startNow ?? 1_700_000_000_000 };
@@ -206,7 +214,7 @@ export async function createHarness(options = {}) {
       ctx.emit("message.received", message);
       await service.whenIdle();
     },
-    async cleanup() {
+    async cleanup(cleanupOptions = {}) {
       try {
         await ctx.dispose();
       } finally {
@@ -215,7 +223,9 @@ export async function createHarness(options = {}) {
         } catch {
           /* best-effort */
         }
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+        if (!cleanupOptions.keepDir) {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+        }
       }
     },
   };
