@@ -174,11 +174,12 @@ test("loadRuntimeConfig validates input object shapes", () => {
   assert.throws(() => loadRuntimeConfig({ env: AI_ENV, mode: "local", overrides: "x" }), /overrides must be an object/);
 });
 
-test("face image configuration defaults to auto with no local directory and appears in the summary", () => {
+test("face image configuration defaults to auto with the 20px inline size and appears in the summary", () => {
   const config = loadRuntimeConfig({ env: { ...AI_ENV }, mode: "local" });
-  assert.deepEqual(config.faceImages, { mode: "auto" });
+  assert.deepEqual(config.faceImages, { mode: "auto", size: 20 });
   assert.equal(config.summary.qqFaceImages, "auto");
-  assert.equal(config.summary.qqFaceImageDir, null);
+  assert.equal(config.summary.qqFaceImageSize, 20);
+  assert.equal("qqFaceImageDir" in config.summary, false);
 });
 
 test("face image env variables are allowlisted, trimmed and exposed in the redacted summary", () => {
@@ -188,20 +189,20 @@ test("face image env variables are allowlisted, trimmed and exposed in the redac
       ROOST_QQ_APP_ID: "app",
       ROOST_QQ_CLIENT_SECRET: "secret-value-123",
       ROOST_QQ_FACE_IMAGES: " off ",
-      ROOST_QQ_FACE_IMAGE_DIR: "  /opt/roost/faces  ",
+      ROOST_QQ_FACE_IMAGE_SIZE: " 12 ",
     },
     mode: "qq",
   });
-  assert.deepEqual(config.faceImages, { mode: "off", localDir: "/opt/roost/faces" });
+  assert.deepEqual(config.faceImages, { mode: "off", size: 12 });
   assert.equal(config.summary.qqFaceImages, "off");
-  assert.equal(config.summary.qqFaceImageDir, "/opt/roost/faces");
+  assert.equal(config.summary.qqFaceImageSize, 12);
   assert.equal(JSON.stringify(config.summary).includes("secret-value-123"), false);
   const auto = loadRuntimeConfig({
-    env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: "AUTO", ROOST_QQ_FACE_IMAGE_DIR: "relative/faces" },
+    env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: "AUTO", ROOST_QQ_FACE_IMAGE_SIZE: "32" },
     mode: "local",
   });
   assert.equal(auto.faceImages.mode, "auto");
-  assert.equal(auto.faceImages.localDir, "relative/faces");
+  assert.equal(auto.faceImages.size, 32);
 });
 
 test("invalid face image configuration is rejected with code 002 without echoing values", () => {
@@ -211,21 +212,61 @@ test("invalid face image configuration is rejected with code 002 without echoing
       (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("ROOST_QQ_FACE_IMAGES") && (String(value).length === 0 || !error.message.includes(String(value))),
     );
   }
-  for (const value of ["", "   ", "bad\npath", "bad\u0000path", 42]) {
+  for (const value of ["7", "33", "002", "14.5", "1e1", "20px", "", "abc", 3.5]) {
     assert.throws(
-      () => loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGE_DIR: value }, mode: "local" }),
-      (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("ROOST_QQ_FACE_IMAGE_DIR"),
+      () => loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGE_SIZE: value }, mode: "local" }),
+      (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("ROOST_QQ_FACE_IMAGE_SIZE") && (String(value).length === 0 || !error.message.includes(String(value))),
     );
   }
 });
 
 test("face image overrides take precedence over env values", () => {
   const config = loadRuntimeConfig({
-    env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: "auto", ROOST_QQ_FACE_IMAGE_DIR: "/env/faces" },
+    env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: "auto", ROOST_QQ_FACE_IMAGE_SIZE: "8" },
     mode: "local",
-    overrides: { faceImages: "off", faceImageDir: "/override/faces" },
+    overrides: { faceImages: "off", faceImageSize: 24 },
   });
-  assert.deepEqual(config.faceImages, { mode: "off", localDir: "/override/faces" });
+  assert.deepEqual(config.faceImages, { mode: "off", size: 24 });
   assert.equal(config.summary.qqFaceImages, "off");
-  assert.equal(config.summary.qqFaceImageDir, "/override/faces");
+  assert.equal(config.summary.qqFaceImageSize, 24);
+});
+
+test("the removed local face image directory variable is no longer accepted", () => {
+  assert.throws(
+    () => loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGE_DIR: "/opt/faces" }, mode: "local" }),
+    (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("unknown configuration variable"),
+  );
+});
+
+test("face image size accepts the boundary integers 8 and 32 via env strings", () => {
+  assert.deepEqual(loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGE_SIZE: "8" }, mode: "local" }).faceImages, { mode: "auto", size: 8 });
+  assert.deepEqual(loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGE_SIZE: "32" }, mode: "local" }).faceImages, { mode: "auto", size: 32 });
+});
+
+test("ROOST_QQ_FACE_IMAGE_DIR is rejected as an unknown configuration variable", () => {
+  assert.throws(
+    () => loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGE_DIR: "/tmp" }, mode: "local" }),
+    (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("unknown configuration variable: ROOST_QQ_FACE_IMAGE_DIR"),
+  );
+});
+
+test("the redacted summary exposes the face image size but never a local directory", () => {
+  const config = loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGE_SIZE: "16" }, mode: "local" });
+  const json = JSON.stringify(config.summary);
+  assert.ok(json.includes('"qqFaceImageSize":16'));
+  assert.equal(json.includes("qqFaceImageDir"), false);
+  assert.equal(json.includes("/opt"), false);
+});
+
+test("mode and size configuration are validated independently", () => {
+  assert.deepEqual(loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: "off" }, mode: "local" }).faceImages, { mode: "off", size: 20 });
+  assert.throws(
+    () => loadRuntimeConfig({ env: { ...AI_ENV, ROOST_QQ_FACE_IMAGES: "off", ROOST_QQ_FACE_IMAGE_SIZE: "002" }, mode: "local" }),
+    (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("ROOST_QQ_FACE_IMAGE_SIZE"),
+  );
+});
+
+test("a size-only override keeps the auto mode", () => {
+  const config = loadRuntimeConfig({ env: { ...AI_ENV }, mode: "local", overrides: { faceImageSize: 28 } });
+  assert.deepEqual(config.faceImages, { mode: "auto", size: 28 });
 });

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * QQ Open Platform REST client, re-exported from `@roost/qq-media` (message
- * send + rich-media `/files` upload + redacted error summaries).
+ * QQ Open Platform REST client, re-exported from `@roost/qq-media` (text and
+ * markdown message send + redacted error summaries; no rich-media upload).
  */
 export {
   QQOpenApi,
-  type QQFileUploadPayload,
-  type QQFileUploadResult,
   type QQMessagePayload,
   type QQMessageReceipt,
   type QQOpenApiOptions,

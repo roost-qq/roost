@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * QQ face image mapping helpers: deterministic QFace URL and numeric file
- * names. Pictures belong to Tencent and are fetched on demand by
- * `@roost/qq-media`; no binaries are bundled with Roost.
+ * QQ face image direct-link helpers: deterministic QFace URL for a protocol
+ * faceId and the inline image size configuration. No image bytes are ever
+ * fetched, cached or bundled at runtime; the QQ platform downloads the public
+ * URL itself when rendering the markdown message (043).
  */
 
-/** Hosts allowed for face image downloads (https only, no arbitrary hosts). */
-export const QQ_FACE_IMAGE_ALLOWED_HOSTS: readonly string[] = Object.freeze([
-  "koishi.js.org",
-  "qzonestyle.gtimg.cn",
-]);
+/** Default inline face image size in px (owner-mandated 20px, 2027-01-01 live test). */
+export const DEFAULT_QQ_FACE_IMAGE_SIZE = 20;
+
+/** Accepted range for the inline face image size (`ROOST_QQ_FACE_IMAGE_SIZE`). */
+export const QQ_FACE_IMAGE_SIZE_MIN = 8;
+export const QQ_FACE_IMAGE_SIZE_MAX = 32;
 
 /** Highest accepted protocol faceId for image mapping (observed table max is 498). */
 export const QQ_FACE_IMAGE_MAX_ID = 9999;
@@ -39,19 +41,22 @@ export function faceImageUrl(input: { faceId: number } | number): string | undef
   return `https://koishi.js.org/QFace/assets/qq_emoji/${faceId}/png/${faceId}.png`;
 }
 
-function extensionFor(input: unknown): string {
-  if (input === null) return "png";
-  if (typeof input !== "object") return "png";
-  return (input as { mime?: unknown }).mime === "image/jpeg" ? "jpg" : "png";
+function toNumeric(value: unknown): number | undefined {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number(value.trim());
+  return undefined;
 }
 
 /**
- * Local/cache file name convention for a face image: `<faceId>.png` (or
- * `<faceId>.jpg` for JPEG payloads). Numeric-only, so path traversal is
- * impossible by construction.
+ * Normalize the inline face image size: integer within `[MIN, MAX]`.
+ * Accepts a number or a decimal digit string; anything else (float, out of
+ * range, non-numeric) yields undefined so callers can fail-closed. `"002"`
+ * parses as 2 and is rejected as below range.
  */
-export function faceImageFileName(input: { faceId: number; mime?: string } | number): string | undefined {
-  const faceId = readFaceId(input);
-  if (!validFaceId(faceId)) return undefined;
-  return `${faceId}.${extensionFor(input)}`;
+export function normalizeFaceImageSize(value: unknown): number | undefined {
+  const numeric = toNumeric(value);
+  if (numeric === undefined) return undefined;
+  if (!Number.isSafeInteger(numeric)) return undefined;
+  if (numeric < QQ_FACE_IMAGE_SIZE_MIN || numeric > QQ_FACE_IMAGE_SIZE_MAX) return undefined;
+  return numeric;
 }

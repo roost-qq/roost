@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * AdapterSpec factory for the official QQ bot platform. Outbound text and
- * face-image parts are delegated to `@roost/qq-media` (ordered sending,
- * passive-reply quota, upload cache and fail-closed degradation).
+ * AdapterSpec factory for the official QQ bot platform. Outbound is delegated
+ * to `@roost/qq-media`: one `msg_type:2` markdown message inlines system
+ * faces as direct-link QFace images (043); no media upload, no local face
+ * assets, no degradation.
  */
 import type { AdapterBot, AdapterRuntime, AdapterSpec, HostApi } from "@roost/sdk";
 import {
-  QQMediaUploader,
   QQOpenApi,
   QQ_OFFICIAL_CAPABILITIES,
-  createFaceImageService,
-  createNodeMediaFs,
   createQQOutboundSender,
-  type FaceImageService,
-  type FaceImageServiceOptions,
-  type MediaFs,
+  normalizeFaceImageSize,
   type QQOutboundSender,
 } from "@roost/qq-media";
 import { AccessTokenProvider } from "./access-token.js";
@@ -33,18 +29,10 @@ export interface QQOfficialOptions {
   socketFactory?: (url: string) => QQGatewaySocket;
   now?: () => number;
   heartbeatTimeoutMs?: number;
-  /** Face image outbound mode: "auto" (default, on-demand download) or "off" (strip only). */
+  /** Face outbound mode: "auto" (default, markdown inline images) or "off" (strip only). */
   faceImages?: "auto" | "off";
-  /** Operator-provided local face image directory (`<faceId>.png` overrides). */
-  faceImageDir?: string;
-  /** Data directory used for the face image disk cache. */
-  dataDir?: string;
-  /** Injectable binary filesystem port (defaults to Node fs when available). */
-  mediaFs?: MediaFs;
-  /** Injectable face image resolver (tests / advanced embedding). */
-  faceImageService?: FaceImageService;
-  /** Injectable media uploader (tests / advanced embedding). */
-  uploader?: QQMediaUploader;
+  /** Inline face image size in px (integer 8–32; default 20). */
+  faceImageSize?: number;
   /** Host API supplied by the module plugin (dataDir/fetch/clock). */
   host?: HostApi;
 }
@@ -52,11 +40,6 @@ export interface QQOfficialOptions {
 /** AdapterBot with an optional readiness signal resolved on gateway READY. */
 interface QQOfficialBot extends AdapterBot {
   readonly ready: Promise<void>;
-}
-
-interface FaceServices {
-  faceImageService: FaceImageService;
-  uploader: QQMediaUploader;
 }
 
 export const PLATFORM = "qq-official";
@@ -72,11 +55,7 @@ const MERGE_KEYS = [
   "now",
   "heartbeatTimeoutMs",
   "faceImages",
-  "faceImageDir",
-  "dataDir",
-  "mediaFs",
-  "faceImageService",
-  "uploader",
+  "faceImageSize",
   "host",
 ] as const;
 
@@ -93,9 +72,17 @@ function mergeOptions(defaults: Partial<QQOfficialOptions>, config: QQOfficialOp
   return merged;
 }
 
+function rejectInvalidFaceImageSize(size: number | undefined): void {
+  if (size === undefined) return;
+  if (typeof size !== "number" || normalizeFaceImageSize(size) === undefined) {
+    throw new Error("adapter-qq-official: faceImageSize must be an integer between 8 and 32");
+  }
+}
+
 function validateConfig(config: QQOfficialOptions): void {
   if (!config.appId) throw new Error("adapter-qq-official: appId is required");
   if (!config.clientSecret) throw new Error("adapter-qq-official: clientSecret is required");
+  rejectInvalidFaceImageSize(config.faceImageSize);
 }
 
 async function resolveGatewayUrl(config: QQOfficialOptions, api: QQOpenApi): Promise<string> {
@@ -106,68 +93,17 @@ async function resolveGatewayUrl(config: QQOfficialOptions, api: QQOpenApi): Pro
   return url;
 }
 
-function faceImageOptions(input: {
-  config: QQOfficialOptions;
-  host: HostApi | undefined;
-  fetchImpl: typeof fetch | undefined;
-  mediaFs: MediaFs | undefined;
-  now: () => number;
-  log: (...args: unknown[]) => void;
-}): FaceImageServiceOptions {
-  const options: FaceImageServiceOptions = {
-    mode: input.config.faceImages === "off" ? "off" : "auto",
-    now: input.now,
-    log: input.log,
-  };
-  const dataDir = input.config.dataDir ?? input.host?.dataDir;
-  if (input.config.faceImageDir !== undefined) options.localDir = input.config.faceImageDir;
-  if (dataDir !== undefined) options.dataDir = dataDir;
-  if (input.mediaFs !== undefined) options.fs = input.mediaFs;
-  if (input.fetchImpl !== undefined) options.fetchImpl = input.fetchImpl;
-  return options;
-}
-
-function createFaceServices(input: {
-  config: QQOfficialOptions;
-  host: HostApi | undefined;
-  fetchImpl: typeof fetch | undefined;
-  now: () => number;
-  tokens: AccessTokenProvider;
-  log: (...args: unknown[]) => void;
-}): FaceServices {
-  const mediaFs = input.config.mediaFs ?? createNodeMediaFs();
-  const faceImageService = input.config.faceImageService ?? createFaceImageService(
-    faceImageOptions({
-      config: input.config,
-      host: input.host,
-      fetchImpl: input.fetchImpl,
-      mediaFs,
-      now: input.now,
-      log: input.log,
-    }),
-  );
-  const uploader = input.config.uploader ?? new QQMediaUploader({
-    token: () => input.tokens.get(),
-    baseUrl: input.config.apiBase,
-    fetchImpl: input.fetchImpl,
-    now: input.now,
-  });
-  return { faceImageService, uploader };
-}
-
 function createSender(input: {
   config: QQOfficialOptions;
   api: QQOpenApi;
   tracker: GroupReplyTracker;
-  services: FaceServices;
   log: (...args: unknown[]) => void;
 }): QQOutboundSender {
   return createQQOutboundSender({
     api: input.api,
     tracker: input.tracker,
-    faceImages: input.services.faceImageService,
-    uploader: input.services.uploader,
     faceImagesEnabled: input.config.faceImages !== "off",
+    ...(input.config.faceImageSize === undefined ? {} : { faceImageSize: input.config.faceImageSize }),
     maxTextLen: QQ_OFFICIAL_CAPABILITIES.maxTextLen ?? 2000,
     log: input.log,
   });
@@ -210,7 +146,6 @@ function createBot(input: {
   ready: ReadySignal;
   tracker: GroupReplyTracker;
   sender: QQOutboundSender;
-  services: FaceServices;
 }): QQOfficialBot {
   let closed = false;
   return {
@@ -223,8 +158,6 @@ function createBot(input: {
       input.gateway.close();
       input.tracker.clear();
       input.sender.dispose();
-      input.services.faceImageService.dispose();
-      input.services.uploader.dispose();
     },
     ready: input.ready.promise,
   };
@@ -249,13 +182,12 @@ export function createQQOfficialSpec(defaults: Partial<QQOfficialOptions> = {}):
         fetchImpl,
       });
       const api = new QQOpenApi({ token: () => tokens.get(), baseUrl: config.apiBase, fetchImpl });
-      const services = createFaceServices({ config, host, fetchImpl, now, tokens, log: runtime.log });
-      const sender = createSender({ config, api, tracker, services, log: runtime.log });
+      const sender = createSender({ config, api, tracker, log: runtime.log });
       const gatewayUrl = await resolveGatewayUrl(config, api);
       const ready = createReadySignal();
       const gateway = createGateway({ config, runtime, tracker, tokens, gatewayUrl, now, ready });
       await gateway.connect();
-      return createBot({ config, gateway, ready, tracker, sender, services });
+      return createBot({ config, gateway, ready, tracker, sender });
     },
   };
 }

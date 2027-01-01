@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Minimal QQ Open Platform REST client: gateway URL, text/media message
- * endpoints and rich-media upload (`/files`). Error details are truncated and
- * redacted (access token, bearer headers, long base64 blobs) and request
- * bodies are never echoed, so `file_data`/tokens cannot leak into logs.
+ * Minimal QQ Open Platform REST client: gateway URL and text/markdown message
+ * endpoints. Error details are truncated and redacted (access token, bearer
+ * headers, long base64 blobs) and request bodies are never echoed, so tokens
+ * cannot leak into logs. No rich-media upload endpoints exist here: the 043
+ * face outbound path is a single `msg_type:2` markdown message with public
+ * image URLs, and there is no `/files` upload, no media cache and no
+ * degradation.
  */
 import { sanitizeSummary, truncateWellFormed } from "@roost/qq-face";
 
@@ -13,33 +16,17 @@ export interface QQOpenApiOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** Send-message payload: text (`msg_type:0` + `content`) or markdown
+ * (`msg_type:2` + `markdown.content`, outer `content` must stay empty). */
 export interface QQMessagePayload {
-  content: string;
   msg_type: number;
+  content?: string;
+  markdown?: { content: string };
   msg_id?: string;
   msg_seq?: number;
-  media?: { file_info: string };
 }
 
 export interface QQMessageReceipt {
-  id?: string;
-  [key: string]: unknown;
-}
-
-/** Rich-media upload request body (`POST /v2/{groups|users}/{id}/files`). */
-export interface QQFileUploadPayload {
-  file_type: number;
-  url?: string;
-  file_data?: string;
-  file_name?: string;
-  srv_send_msg: boolean;
-  upload_id?: string;
-}
-
-export interface QQFileUploadResult {
-  file_uuid?: string;
-  file_info?: string;
-  ttl?: number;
   id?: string;
   [key: string]: unknown;
 }
@@ -146,15 +133,5 @@ export class QQOpenApi {
   sendPrivateMessage(openid: string, payload: QQMessagePayload): Promise<QQMessageReceipt> {
     const path = `/v2/users/${encodeURIComponent(openid)}/messages`;
     return this.request<QQMessageReceipt>("POST", path, payload);
-  }
-
-  uploadGroupFile(groupOpenid: string, payload: QQFileUploadPayload): Promise<QQFileUploadResult> {
-    const path = `/v2/groups/${encodeURIComponent(groupOpenid)}/files`;
-    return this.request<QQFileUploadResult>("POST", path, payload);
-  }
-
-  uploadPrivateFile(openid: string, payload: QQFileUploadPayload): Promise<QQFileUploadResult> {
-    const path = `/v2/users/${encodeURIComponent(openid)}/files`;
-    return this.request<QQFileUploadResult>("POST", path, payload);
   }
 }

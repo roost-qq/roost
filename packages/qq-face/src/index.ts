@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * @roost/qq-face — QQ official face semantics, outbound planning and shared
- * QQ media helpers.
+ * @roost/qq-face — QQ official face semantics and outbound planning.
  *
  * Inbound: structural `<faceType=…>` tag fields → normalized `face` segment
  * (`kind`/`name`/`display`) using faceType semantics (1 = system face, 4/6 =
  * sticker/super face) and the base64 `ext` payload as the authoritative name.
- * Outbound: canonical `【表情: 名称】` markup is NO LONGER encoded as `0x14`
- * (PC QQ renders that as tofu); `planFaceOutbound` turns text into ordered
- * text/face segments for the adapter's image outbound path, and the codec
- * itself strips face marks without emitting control characters. Stickers and
- * unknown names are dropped, never sent as literal text.
+ * Outbound (043): canonical `【表情: 名称】` markup is rendered by code into a
+ * single `msg_type:2` markdown message with inline QFace images
+ * (`![<name> #<N>px #<N>px](<fixed URL>)`); model text is markdown-escaped
+ * and never produces image/link/HTML syntax. Stickers, unknown names and
+ * legacy placeholders are dropped, never sent as literal text, and there is
+ * no local face asset, download, upload or degradation path.
  * Only this package and the adapter that injects it know about `faceType`
  * spaces or QQ face ids; the agent core stays platform-neutral.
  * Text/ext-taking helpers use structured input objects, matching the
@@ -41,11 +41,18 @@ export {
   type FaceOutboundSegmentText,
 } from "./planner.js";
 export {
-  QQ_FACE_IMAGE_ALLOWED_HOSTS,
+  DEFAULT_QQ_FACE_IMAGE_SIZE,
   QQ_FACE_IMAGE_MAX_ID,
-  faceImageFileName,
+  QQ_FACE_IMAGE_SIZE_MAX,
+  QQ_FACE_IMAGE_SIZE_MIN,
   faceImageUrl,
+  normalizeFaceImageSize,
 } from "./image.js";
+export {
+  escapeQQMarkdownText,
+  renderFaceInlineImage,
+  renderQQMarkdownContent,
+} from "./markdown.js";
 export {
   QQ_FACE_ENCODE_PREFIX,
   decodeFaceChars,
@@ -57,28 +64,12 @@ export {
   replaceLoneSurrogates,
   sanitizeSummary,
   truncateWellFormed,
-  base64Encode,
-  sha256Hex,
 } from "./media-text.js";
 export {
-  validateImageBytes,
-  type ImageMime,
-  type ImageValidation,
-} from "./image-validate.js";
-export {
-  createNodeMediaFs,
-  type MediaFileEntry,
-  type MediaFs,
-} from "./media-fs.js";
-export {
   QQ_OFFICIAL_CAPABILITIES,
-  buildQQPartPayload,
-  planQQOutboundFromText,
-  planQQOutboundParts,
+  buildQQMarkdownPayload,
   toQQPayload,
+  type QQMarkdownPayload,
   type QQOutboundOptions,
-  type QQOutboundPart,
-  type QQOutboundPartFace,
-  type QQOutboundPartText,
   type QQOutboundPayload,
 } from "./outbound.js";

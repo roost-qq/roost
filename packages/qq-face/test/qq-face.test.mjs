@@ -2,19 +2,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_QQ_FACE_IMAGE_SIZE,
   QQ_FACE_ENCODE_PREFIX,
-  QQ_FACE_IMAGE_ALLOWED_HOSTS,
   QQ_FACE_IMAGE_MAX_ID,
+  QQ_FACE_IMAGE_SIZE_MAX,
+  QQ_FACE_IMAGE_SIZE_MIN,
   QQ_FACE_TABLE,
+  buildQQMarkdownPayload,
   decodeFaceChars,
   encodeFaceMarks,
+  escapeQQMarkdownText,
   faceIdByName,
-  faceImageFileName,
   faceImageUrl,
   faceNameById,
+  normalizeFaceImageSize,
   normalizeFaceTag,
   planFaceOutbound,
   qqFaceCodec,
+  renderFaceInlineImage,
+  renderQQMarkdownContent,
   stickerFaceNameFromExt,
   stripAllFaceMarks,
   systemFaceNameFromExt,
@@ -263,15 +269,131 @@ test("planFaceOutbound handles many consecutive faces and long text without losi
   assert.equal(tail.text.length, 500);
 });
 
-test("face image mapping helpers derive deterministic QFace URLs and safe file names", () => {
+test("face image mapping helpers derive deterministic QFace URLs and normalize sizes", () => {
   assert.equal(faceImageUrl({ faceId: 14 }), "https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png");
   assert.equal(faceImageUrl(187), "https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png");
   assert.equal(faceImageUrl({ faceId: -1 }), undefined);
   assert.equal(faceImageUrl({ faceId: 1.5 }), undefined);
   assert.equal(faceImageUrl({ faceId: 100000 }), undefined);
-  assert.equal(faceImageFileName({ faceId: 14 }), "14.png");
-  assert.equal(faceImageFileName({ faceId: 14, mime: "image/jpeg" }), "14.jpg");
-  assert.equal(faceImageFileName({ faceId: -3 }), undefined);
-  assert.deepEqual([...QQ_FACE_IMAGE_ALLOWED_HOSTS], ["koishi.js.org", "qzonestyle.gtimg.cn"]);
   assert.equal(QQ_FACE_IMAGE_MAX_ID, 9999);
+  assert.equal(DEFAULT_QQ_FACE_IMAGE_SIZE, 20);
+  assert.equal(QQ_FACE_IMAGE_SIZE_MIN, 8);
+  assert.equal(QQ_FACE_IMAGE_SIZE_MAX, 32);
+});
+
+test("normalizeFaceImageSize accepts integers 8-32 and rejects everything else", () => {
+  assert.equal(normalizeFaceImageSize(8), 8);
+  assert.equal(normalizeFaceImageSize(20), 20);
+  assert.equal(normalizeFaceImageSize(32), 32);
+  assert.equal(normalizeFaceImageSize("20"), 20);
+  assert.equal(normalizeFaceImageSize(" 12 "), 12);
+  assert.equal(normalizeFaceImageSize("002"), undefined);
+  assert.equal(normalizeFaceImageSize(7), undefined);
+  assert.equal(normalizeFaceImageSize(33), undefined);
+  assert.equal(normalizeFaceImageSize(14.5), undefined);
+  assert.equal(normalizeFaceImageSize("1e2"), undefined);
+  assert.equal(normalizeFaceImageSize("20px"), undefined);
+  assert.equal(normalizeFaceImageSize(""), undefined);
+  assert.equal(normalizeFaceImageSize(null), undefined);
+  assert.equal(normalizeFaceImageSize(undefined), undefined);
+  assert.equal(normalizeFaceImageSize(-14), undefined);
+});
+
+test("escapeQQMarkdownText neutralizes markdown-structural characters", () => {
+  assert.equal(escapeQQMarkdownText("a[b]c(d)e<f>g"), "a［b］c（d）e＜f＞g");
+  assert.equal(escapeQQMarkdownText(""), "");
+  assert.equal(escapeQQMarkdownText("plain 中文 !?#*_"), "plain 中文 !?#*_");
+  assert.equal(escapeQQMarkdownText("![x](http://evil)").includes("![") || escapeQQMarkdownText("![x](http://evil)").includes("]("), false);
+});
+
+test("renderFaceInlineImage builds the QQ inline syntax from the fixed QFace host only", () => {
+  assert.equal(
+    renderFaceInlineImage({ faceId: 14, name: "微笑", sizePx: 20 }),
+    "![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)",
+  );
+  assert.equal(
+    renderFaceInlineImage({ faceId: 187, name: "幽[l]灵", sizePx: 14 }),
+    "![幽［l］灵 #14px #14px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)",
+  );
+  assert.equal(renderFaceInlineImage({ faceId: -1, name: "x", sizePx: 20 }), undefined);
+  assert.equal(renderFaceInlineImage({ faceId: 14, name: "微笑", sizePx: 99 }), undefined);
+});
+
+test("renderQQMarkdownContent renders ordered segments and truncates without splitting syntax", () => {
+  const segments = planFaceOutbound({ text: "前【表情: 微笑】中【表情: 幽灵】尾" });
+  assert.equal(
+    renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 2000 }),
+    "前![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)中![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)尾",
+  );
+  // Budget 100 fits the first image but not the second: dropped whole, text kept.
+  const short = renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 100 });
+  assert.equal(short, "前![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)中");
+  // Budget 60 fits text only: the image is dropped without leaving partial syntax.
+  const tiny = renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 60 });
+  assert.equal(tiny, "前");
+  assert.equal(renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 0 }), "");
+  assert.throws(() => renderQQMarkdownContent({ segments, sizePx: 99, maxLen: 100 }), /invalid face image size/);
+});
+
+test("buildQQMarkdownPayload passes msg_id/msg_seq through without touching content", () => {
+  const payload = buildQQMarkdownPayload({ text: "【表情: 微笑】", msgId: "in-1", msgSeq: 3 });
+  assert.deepEqual(payload, {
+    msg_type: 2,
+    markdown: { content: "![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)" },
+    msg_id: "in-1",
+    msg_seq: 3,
+  });
+  assert.equal("content" in payload, false);
+});
+
+test("escapeQQMarkdownText is idempotent and leaves non-structural punctuation untouched", () => {
+  const once = escapeQQMarkdownText("a[b]c(d)e<f>g !?#*_`~");
+  assert.equal(escapeQQMarkdownText(once), once);
+  assert.ok(once.includes("!?#*_`~"));
+});
+
+test("renderQQMarkdownContent keeps the inline image intact when model text ends with an exclamation mark", () => {
+  const segments = planFaceOutbound({ text: "哇!【表情: 微笑】" });
+  const content = renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 2000 });
+  assert.equal(content, `哇!![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)`);
+  assert.equal((content.match(/!\[/g) ?? []).length, 1);
+});
+
+test("renderQQMarkdownContent drops raw faceType markup from model text and keeps only the semantic face", () => {
+  const segments = planFaceOutbound({ text: 'a<faceType=1,faceId="187",ext="eyJ0ZXh0Ijoi5bm954G1In0=">b' });
+  const content = renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 2000 });
+  assert.equal(content.includes("<faceType"), false);
+  assert.ok(content.includes("![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)"));
+});
+
+test("renderQQMarkdownContent renders aliases through the same faceId as canonical names", () => {
+  const canonical = planFaceOutbound({ text: "【表情: 赞】" });
+  const alias = planFaceOutbound({ text: "【表情：强 】" });
+  assert.deepEqual(alias, canonical);
+  const content = renderQQMarkdownContent({ segments: alias, sizePx: 20, maxLen: 2000 });
+  assert.ok(content.includes("![赞 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/76/png/76.png)"));
+});
+
+test("renderQQMarkdownContent inlines many faces in one message without splitting", () => {
+  const segments = planFaceOutbound({ text: "【表情: 微笑】".repeat(20) });
+  const content = renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 4000 });
+  assert.equal((content.match(/!\[/g) ?? []).length, 20);
+});
+
+test("renderQQMarkdownContent returns an empty string for sticker-only or unknown-only input", () => {
+  assert.equal(renderQQMarkdownContent({ segments: planFaceOutbound({ text: "[表情包: 休息]" }), sizePx: 20, maxLen: 200 }), "");
+  assert.equal(renderQQMarkdownContent({ segments: planFaceOutbound({ text: "【表情: 不存在的脸】" }), sizePx: 20, maxLen: 200 }), "");
+});
+
+test("normalizeFaceImageSize accepts the exact boundary strings 8 and 32", () => {
+  assert.equal(normalizeFaceImageSize("8"), 8);
+  assert.equal(normalizeFaceImageSize("32"), 32);
+  assert.equal(normalizeFaceImageSize("+8"), undefined);
+  assert.equal(normalizeFaceImageSize("8 "), 8);
+  assert.equal(normalizeFaceImageSize(0x10), 16);
+});
+
+test("faceImageUrl accepts the highest valid faceId and rejects anything above", () => {
+  assert.equal(faceImageUrl({ faceId: 9999 }).includes("9999"), true);
+  assert.equal(faceImageUrl({ faceId: 10000 }), undefined);
 });
