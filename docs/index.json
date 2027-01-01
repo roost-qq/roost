@@ -123,6 +123,56 @@
       "hash": "3a6aa2b239919f3b68c40c94b05d63d13922eba0c8f25d34be61231f828ee54e"
     },
     {
+      "id": "ADR-0007",
+      "title": "ADR-0007 模块级 I/O 抽象契约（InputEnvelope / OutputIntent / OutputSink）",
+      "lang": "zh-CN",
+      "type": "adr",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "adr",
+        "io",
+        "multimodal",
+        "contract",
+        "headroom"
+      ],
+      "summary": "定义模块级 InputEnvelope、OutputIntent 与 OutputSink 的架构决策，说明与 044 多模态 ChatMessage、046 files.store@1 FileRef、043 Markdown 内联的映射关系及 0.2 起的增量演进路径；本决策仅定义方向，不落地实现。",
+      "related": [
+        "ADR-0007-EN",
+        "ADR-0006",
+        "CONV-NAMING",
+        "CONV-BOUNDARIES",
+        "ROOST-PLAN-001"
+      ],
+      "path": "docs/adr/0007-io-abstraction.md",
+      "hash": "8a51de916588fd4422dca08a2d8525ff8d50fc1d53ee46d4ca223c903f446fdd"
+    },
+    {
+      "id": "ADR-0007-EN",
+      "title": "ADR-0007 Module-level I/O abstraction contract (InputEnvelope / OutputIntent / OutputSink)",
+      "lang": "en",
+      "type": "adr",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "adr",
+        "io",
+        "multimodal",
+        "contract",
+        "headroom"
+      ],
+      "summary": "Defines the architectural decision for module-level InputEnvelope, OutputIntent and OutputSink, maps them to 044 multimodal ChatMessage, 046 files.store@1 FileRef and 043 Markdown inline outbound, and sets the incremental evolution path from 0.2; decision only, no implementation.",
+      "related": [
+        "ADR-0007",
+        "ADR-0006-EN",
+        "CONV-NAMING-EN",
+        "CONV-BOUNDARIES-EN",
+        "ROOST-PLAN-001-EN"
+      ],
+      "path": "docs/adr/0007-io-abstraction.en.md",
+      "hash": "a21905dfb3a5d531f8fea1b5a8f73daf4225e1c5e878927cea09814afd150277"
+    },
+    {
       "id": "CONV-BOUNDARIES",
       "title": "边界与安全默认约定",
       "lang": "zh-CN",
@@ -470,7 +520,7 @@
         "ROOST-PLAN-001-EN"
       ],
       "path": "docs/plan/product-plan-v1.6.md",
-      "hash": "8470110c07d1fd607bfa041251748513a56b89303aa793c7d5627d8a2bf4aa1f"
+      "hash": "6e44ac662dca4db72a8a4e84a4ccc62bcfc5e93ccd136530e55d1cc455a2730d"
     },
     {
       "id": "ROOST-PLAN-001-EN",
@@ -490,7 +540,7 @@
         "ROOST-PLAN-001"
       ],
       "path": "docs/plan/product-plan-v1.6.en.md",
-      "hash": "a1a9f2204f7d94609e85072710955920498cfed89c78002100a25812e85b72ee"
+      "hash": "1c16f080ffd74303a44ae45440dcc7c213a0c983e419a30196ac10dfff71cb61"
     }
   ]
 }
