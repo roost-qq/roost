@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, parse as parsePath, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, parse as parsePath, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertSafeOut, buildLiteCli, classifyOutputDir, parseArgs, preflightSources } from "../../../scripts/build-lite-cli.mjs";
 
@@ -73,6 +73,13 @@ function snapshot(dir) {
 
 function siblings(path) {
   return readdirSync(dirname(path)).sort();
+}
+
+function scratchDirs(out, prefix) {
+  const expected = `${basename(out)}.${prefix}-`;
+  return readdirSync(dirname(out))
+    .filter((name) => name.startsWith(expected))
+    .map((name) => join(dirname(out), name));
 }
 
 test("classifyOutputDir distinguishes absent, empty, owned, external, file and symlink", () => withTemp((base) => {
@@ -227,13 +234,208 @@ test("switch failure after backup rolls back and removes temporary and backup di
   const out = makeOut(base, "lite", { "package.json": '{"name":"roost-lite-cli"}\n', "user.txt": "KEEP ME" });
   const before = snapshot(out);
   const beforeSiblings = siblings(out);
+  let bakPath;
   assert.throws(() => buildLiteCli(out, buildOptions(ws, {
-    onSwitch: (stage) => {
-      if (stage === "after-backup") throw new Error("injected switch failure");
+    onSwitch: (stage, ctx) => {
+      if (stage === "after-backup") {
+        bakPath = ctx.bak;
+        throw new Error("injected switch failure");
+      }
     },
-  })), /injected switch failure/);
+  })), (error) => {
+    assert.match(error.message, /injected switch failure/);
+    assert.ok(error.message.includes(out), "error names the output path");
+    assert.ok(error.message.includes(bakPath), "error names the backup path");
+    return true;
+  });
   assert.deepEqual(snapshot(out), before);
   assert.deepEqual(siblings(out), beforeSiblings);
+}));
+
+test("replacement and rollback rename failures both fail and keep the only backup intact", () => withTemp((base) => {
+  const ws = makeFixture(base);
+  const out = makeOut(base, "lite", { "user.txt": "USER DATA — DO NOT DELETE\n" });
+  const before = snapshot(out);
+  assert.throws(() => buildLiteCli(out, buildOptions(ws, {
+    force: true,
+    onRename: (_from, _to, kind) => {
+      if (kind === "commit" || kind === "restore") throw new Error(`injected rename ${kind} failure`);
+    },
+  })), (error) => {
+    assert.match(error.message, /injected rename commit failure/);
+    assert.match(error.message, /rollback of .* failed/);
+    assert.ok(error.message.includes(out), "error names the output path");
+    const baks = scratchDirs(out, "bak");
+    assert.equal(baks.length, 1);
+    assert.ok(error.message.includes(baks[0]), "error names the preserved backup");
+    return true;
+  });
+  assert.equal(existsSync(out), false);
+  const baks = scratchDirs(out, "bak");
+  assert.equal(baks.length, 1);
+  assert.deepEqual(snapshot(baks[0]), before);
+  assert.deepEqual(scratchDirs(out, "tmp"), []);
+}));
+
+test("output reappearing after backup is a rollback conflict and keeps the backup", () => withTemp((base) => {
+  const ws = makeFixture(base);
+  const out = makeOut(base, "lite", { "user.txt": "ORIGINAL\n" });
+  const before = snapshot(out);
+  let bakPath;
+  assert.throws(() => buildLiteCli(out, buildOptions(ws, {
+    force: true,
+    onSwitch: (stage, ctx) => {
+      if (stage !== "after-backup") return;
+      bakPath = ctx.bak;
+      mkdirSync(out);
+      writeFileSync(join(out, "foreign.txt"), "FOREIGN\n", "utf8");
+    },
+  })), (error) => {
+    assert.match(error.message, /reappeared with unexpected content/);
+    assert.ok(error.message.includes(out), "error names the output path");
+    assert.ok(error.message.includes(bakPath), "error names the backup path");
+    return true;
+  });
+  assert.equal(readFileSync(join(out, "foreign.txt"), "utf8"), "FOREIGN\n");
+  assert.equal(existsSync(join(out, "roost.mjs")), false);
+  assert.deepEqual(snapshot(bakPath), before);
+  assert.deepEqual(scratchDirs(out, "tmp"), []);
+}));
+
+test("replacement conflict triggered by injected commit failure keeps the backup", () => withTemp((base) => {
+  const ws = makeFixture(base);
+  const out = makeOut(base, "lite", { "user.txt": "ORIGINAL\n" });
+  const before = snapshot(out);
+  let bakPath;
+  assert.throws(() => buildLiteCli(out, buildOptions(ws, {
+    force: true,
+    onSwitch: (stage, ctx) => {
+      if (stage !== "after-backup") return;
+      bakPath = ctx.bak;
+      mkdirSync(out);
+      writeFileSync(join(out, "intruder.txt"), "INTRUDER\n", "utf8");
+      throw new Error("injected switch failure");
+    },
+  })), (error) => {
+    assert.match(error.message, /injected switch failure/);
+    assert.match(error.message, /reappeared with unexpected content/);
+    assert.ok(error.message.includes(bakPath));
+    return true;
+  });
+  assert.equal(readFileSync(join(out, "intruder.txt"), "utf8"), "INTRUDER\n");
+  assert.deepEqual(snapshot(bakPath), before);
+}));
+
+test("new output missing roost.mjs fails verification and keeps the backup", () => withTemp((base) => {
+  const ws = makeFixture(base);
+  const out = makeOut(base, "lite", { "user.txt": "ORIGINAL\n" });
+  const before = snapshot(out);
+  let bakPath;
+  assert.throws(() => buildLiteCli(out, buildOptions(ws, {
+    force: true,
+    onSwitch: (stage, ctx) => {
+      if (stage !== "after-commit") return;
+      bakPath = ctx.bak;
+      rmSync(join(out, "roost.mjs"));
+    },
+  })), (error) => {
+    assert.match(error.message, /failed verification/);
+    assert.match(error.message, /missing artifact file: roost\.mjs/);
+    assert.ok(error.message.includes(out), "error names the output path");
+    assert.ok(error.message.includes(bakPath), "error names the backup path");
+    return true;
+  });
+  assert.equal(existsSync(join(out, "roost.mjs")), false);
+  assert.deepEqual(snapshot(bakPath), before);
+  assert.deepEqual(scratchDirs(out, "tmp"), []);
+}));
+
+test("corrupted backup is not restored, fails and stays at the reported backup path", () => withTemp((base) => {
+  const ws = makeFixture(base);
+  const out = makeOut(base, "lite", {
+    "package.json": '{"name":"roost-lite-cli"}\n',
+    "roost.mjs": "old entry\n",
+    "user.txt": "ORIGINAL\n",
+  });
+  let bakPath;
+  assert.throws(() => buildLiteCli(out, buildOptions(ws, {
+    onSwitch: (stage, ctx) => {
+      if (stage !== "after-backup") return;
+      bakPath = ctx.bak;
+      rmSync(join(bakPath, "roost.mjs"));
+      throw new Error("injected switch failure");
+    },
+  })), (error) => {
+    assert.match(error.message, /injected switch failure/);
+    assert.match(error.message, /rollback failed \(backup .* does not match the original contents\)/);
+    assert.ok(error.message.includes(out), "error names the output path");
+    assert.ok(error.message.includes(bakPath), "error names the backup path");
+    return true;
+  });
+  assert.equal(existsSync(out), false);
+  assert.equal(existsSync(join(bakPath, "roost.mjs")), false);
+  assert.equal(readFileSync(join(bakPath, "user.txt"), "utf8"), "ORIGINAL\n");
+  assert.deepEqual(scratchDirs(out, "tmp"), []);
+}));
+
+test("scratch cleanup failure does not mask the primary error or delete the preserved backup", () => withTemp((base) => {
+  const ws = makeFixture(base);
+  const out = makeOut(base, "lite", { "user.txt": "ORIGINAL\n" });
+  const before = snapshot(out);
+  const cleanupPrefixes = [];
+  assert.throws(() => buildLiteCli(out, buildOptions(ws, {
+    force: true,
+    onRename: (_from, _to, kind) => {
+      if (kind === "commit" || kind === "restore") throw new Error("injected double rename failure");
+    },
+    onRemoveScratch: (_path, prefix) => {
+      cleanupPrefixes.push(prefix);
+      if (prefix === "tmp") throw new Error("injected cleanup failure");
+    },
+  })), (error) => {
+    assert.match(error.message, /injected double rename failure/);
+    assert.match(error.message, /scratch cleanup also failed: injected cleanup failure/);
+    assert.ok(error.message.includes(out), "error names the output path");
+    return true;
+  });
+  assert.deepEqual(cleanupPrefixes, ["tmp"]);
+  const baks = scratchDirs(out, "bak");
+  assert.equal(baks.length, 1);
+  assert.deepEqual(snapshot(baks[0]), before);
+}));
+
+test("successful replacement removes temporary and backup scratch after verification", () => withTemp((base) => {
+  const ws = makeFixture(base);
+  const out = makeOut(base, "lite", { "user.txt": "OLD\n" });
+  const cleanupPrefixes = [];
+  const result = buildLiteCli(out, buildOptions(ws, {
+    force: true,
+    onRemoveScratch: (_path, prefix) => cleanupPrefixes.push(prefix),
+  }));
+  assert.equal(result.out, out);
+  assert.equal(existsSync(join(out, "roost.mjs")), true);
+  assert.equal(existsSync(join(out, "user.txt")), false);
+  assert.deepEqual(cleanupPrefixes, ["bak"]);
+  assert.deepEqual(scratchDirs(out, "bak"), []);
+  assert.deepEqual(scratchDirs(out, "tmp"), []);
+}));
+
+test("preserved backup from a failed replacement is not removed by a later successful build", () => withTemp((base) => {
+  const ws = makeFixture(base);
+  const out = makeOut(base, "lite", { "user.txt": "ORIGINAL\n" });
+  const before = snapshot(out);
+  assert.throws(() => buildLiteCli(out, buildOptions(ws, {
+    force: true,
+    onRename: (_from, _to, kind) => {
+      if (kind === "commit" || kind === "restore") throw new Error("injected double rename failure");
+    },
+  })), /rollback of .* failed/);
+  const baks = scratchDirs(out, "bak");
+  assert.equal(baks.length, 1);
+  const preserved = baks[0];
+  buildLiteCli(out, buildOptions(ws, { force: true }));
+  assert.equal(existsSync(join(out, "roost.mjs")), true);
+  assert.deepEqual(snapshot(preserved), before);
 }));
 
 test("existing regular file target is refused without deletion or truncation", () => withTemp((base) => {

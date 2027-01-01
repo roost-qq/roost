@@ -14,6 +14,13 @@
  * `--force` replaces an external directory's entire contents. The build writes
  * to a sibling temporary directory and switches atomically; failures leave the
  * original directory unchanged and clean up all scratch paths.
+ *
+ * Backup safety: the `.bak` directory is the only complete copy of the previous
+ * output once a replacement starts. It is removed only after the new output is
+ * confirmed committed and verified, or after the previous output is confirmed
+ * restored and verified. Any rollback failure, restore conflict (the output path
+ * reappearing), or artifact verification failure keeps the `.bak` directory and
+ * reports both the output path and the backup path in the error message.
  */
 import { randomBytes } from "node:crypto";
 import {
@@ -314,66 +321,191 @@ function scratchPath(out, prefix) {
   return candidate;
 }
 
-function removeScratch(path, out, prefix) {
+function removeScratch(path, out, prefix, options = {}) {
   if (!statOrNull(path)) return;
   const expectedPrefix = `${basename(out)}.${prefix}-`;
   if (dirname(path) !== dirname(out) || !basename(path).startsWith(expectedPrefix)) {
     throw new Error(`refusing to remove unexpected scratch path: ${path}`);
   }
   assertSafeOut(path);
+  if (options.onRemoveScratch) options.onRemoveScratch(path, prefix);
   rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
 }
 
-function switchEmptyOutput(tmp, out) {
+function fingerprintDir(dir) {
+  const entries = [];
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const name of readdirSync(current).sort()) {
+      const full = join(current, name);
+      const stat = lstatSync(full);
+      const rel = toPosix(relative(dir, full));
+      if (stat.isSymbolicLink()) entries.push(`${rel}:symlink`);
+      else if (stat.isDirectory()) stack.push(full);
+      else entries.push(`${rel}:${stat.size}`);
+    }
+  }
+  return entries.sort();
+}
+
+function isDirectory(path) {
+  const stat = statOrNull(path);
+  return stat !== null && stat.isDirectory();
+}
+
+function isRegularFile(path) {
+  const stat = statOrNull(path);
+  return stat !== null && stat.isFile();
+}
+
+function verifyExpectedFiles(dir, expectedFiles) {
+  for (const rel of expectedFiles.keys()) {
+    if (!isRegularFile(join(dir, ...rel.split("/")))) {
+      throw new Error(`missing artifact file: ${rel}`);
+    }
+  }
+}
+
+function verifyEntryFile(dir) {
+  const entry = join(dir, "roost.mjs");
+  const stat = statOrNull(entry);
+  if (!stat || !stat.isFile()) throw new Error("missing roost.mjs entry");
+  if (stat.size === 0) throw new Error("empty roost.mjs entry");
+}
+
+function verifyArtifact(dir, expectedFiles) {
+  if (!isDirectory(dir)) throw new Error(`artifact path is not a directory: ${dir}`);
+  if (expectedFiles) verifyExpectedFiles(dir, expectedFiles);
+  verifyEntryFile(dir);
+  if (!isToolArtifact(join(dir, "package.json"))) {
+    throw new Error(`package.json is not a ${TOOL_NAME} artifact`);
+  }
+}
+
+function renameWithHook(from, to, kind, state) {
+  if (state.options.onRename) state.options.onRename(from, to, kind);
+  renameSync(from, to);
+}
+
+function switchEmptyOutput(tmp, out, state, plan) {
+  if (state.options.onRename) state.options.onRename(tmp, out, "commit");
   try {
     renameSync(tmp, out);
-    return;
   } catch (error) {
     if (readdirSync(out).length !== 0) throw error;
+    rmdirSync(out);
+    try {
+      renameSync(tmp, out);
+    } catch (inner) {
+      mkdirSync(out);
+      throw inner;
+    }
   }
-  rmdirSync(out);
+  verifyArtifact(out, plan.files);
+}
+
+function backupIntegrityError(bak, expected) {
+  const stat = statOrNull(bak);
+  if (!stat) return `backup ${bak} is missing`;
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return `backup ${bak} is not a directory`;
   try {
-    renameSync(tmp, out);
-  } catch (inner) {
-    mkdirSync(out);
-    throw inner;
+    const actual = fingerprintDir(bak);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) return `backup ${bak} does not match the original contents`;
+  } catch (error) {
+    return `backup ${bak} could not be inspected: ${error.message}`;
   }
+  return null;
 }
 
 function restoreBackup(out, bak, state, error) {
-  if (existsSync(out)) return;
-  try {
-    renameSync(bak, out);
-    state.bak = null;
-  } catch (restoreError) {
-    throw new Error(`${error.message}; rollback of ${out} failed: ${restoreError.message}`);
+  if (statOrNull(out)) {
+    return new Error(
+      `replacement of ${out} failed: ${error.message}; rollback refused because ${out} reappeared ` +
+      `with unexpected content; original contents preserved at backup ${bak}`,
+    );
   }
-  throw error;
+  const backupProblem = backupIntegrityError(bak, state.originalFingerprint);
+  if (backupProblem) {
+    return new Error(
+      `replacement of ${out} failed: ${error.message}; rollback failed (${backupProblem}); ` +
+      `backup preserved at ${bak}`,
+    );
+  }
+  try {
+    if (state.options.onRename) state.options.onRename(bak, out, "restore");
+    renameSync(bak, out);
+  } catch (restoreError) {
+    return new Error(
+      `replacement of ${out} failed: ${error.message}; rollback of ${out} failed: ` +
+      `${restoreError.message}; original contents preserved at backup ${bak}`,
+    );
+  }
+  const restoredProblem = verifyRestoredOutput(out, bak, state.originalFingerprint);
+  if (restoredProblem) {
+    return new Error(
+      `replacement of ${out} failed: ${error.message}; rollback of ${out} could not be verified ` +
+      `(${restoredProblem}); original contents were moved back to ${out}`,
+    );
+  }
+  state.bak = null;
+  return new Error(`${error.message}; restored ${out} from backup ${bak}`);
 }
 
-function switchReplacingOutput(tmp, out, state) {
+function verifyRestoredOutput(out, bak, expected) {
+  const stat = statOrNull(out);
+  if (!stat) return `restored path ${out} is missing`;
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return `restored path ${out} is not a directory`;
+  if (statOrNull(bak)) return `backup path ${bak} still exists after restore`;
+  try {
+    const actual = fingerprintDir(out);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) return `restored ${out} does not match the original contents`;
+  } catch (error) {
+    return `restored ${out} could not be inspected: ${error.message}`;
+  }
+  return null;
+}
+
+function switchReplacingOutput(tmp, out, state, plan) {
   const bak = scratchPath(out, "bak");
   state.bak = bak;
-  renameSync(out, bak);
+  state.originalFingerprint = fingerprintDir(out);
+  try {
+    renameWithHook(out, bak, "backup", state);
+  } catch (error) {
+    state.bak = null;
+    throw error;
+  }
   try {
     if (state.options.onSwitch) state.options.onSwitch("after-backup", { out, bak, tmp });
-    renameSync(tmp, out);
+    renameWithHook(tmp, out, "commit", state);
   } catch (error) {
-    restoreBackup(out, bak, state, error);
+    throw restoreBackup(out, bak, state, error);
   }
+  try {
+    if (state.options.onSwitch) state.options.onSwitch("after-commit", { out, bak, tmp });
+    verifyArtifact(out, plan.files);
+  } catch (error) {
+    throw new Error(
+      `new output at ${out} failed verification: ${error.message}; ` +
+      `previous contents preserved at backup ${bak}`,
+    );
+  }
+  state.bakDisposition = "remove";
 }
 
-function switchOutput(tmp, target, state) {
+function switchOutput(tmp, target, state, plan) {
   const { out, kind } = target;
   if (kind === "absent") {
-    renameSync(tmp, out);
+    renameWithHook(tmp, out, "commit", state);
+    verifyArtifact(out, plan.files);
     return;
   }
   if (kind === "empty") {
-    switchEmptyOutput(tmp, out);
+    switchEmptyOutput(tmp, out, state, plan);
     return;
   }
-  switchReplacingOutput(tmp, out, state);
+  switchReplacingOutput(tmp, out, state, plan);
 }
 
 function assertReplacementAllowed(target, force) {
@@ -385,25 +517,60 @@ function assertReplacementAllowed(target, force) {
   );
 }
 
+function cleanupScratch(tmp, out, state, options) {
+  const errors = [];
+  try {
+    removeScratch(tmp, out, "tmp", options);
+  } catch (error) {
+    errors.push(error);
+  }
+  if (state.bak && state.bakDisposition === "remove") {
+    try {
+      removeScratch(state.bak, out, "bak", options);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  return errors;
+}
+
+function cleanupSummary(errors) {
+  return errors.map((item) => item.message).join("; ");
+}
+
+function finishBuild(out, result, failure, cleanupErrors) {
+  if (failure) {
+    if (cleanupErrors.length === 0) throw failure;
+    throw new Error(`${failure.message}; scratch cleanup also failed: ${cleanupSummary(cleanupErrors)}`);
+  }
+  if (cleanupErrors.length > 0) {
+    throw new Error(`lite-cli built into ${out} but scratch cleanup failed: ${cleanupSummary(cleanupErrors)}`);
+  }
+  return result;
+}
+
 export function buildLiteCli(outPath, options = {}) {
   const target = classifyOutputDir(outPath);
   assertReplacementAllowed(target, options.force === true);
   const plan = preflightSources(options);
-  const state = { bak: null, options };
+  const state = { bak: null, bakDisposition: "preserve", originalFingerprint: null, options };
   const tmp = scratchPath(target.out, "tmp");
+  let result;
+  let failure;
   try {
     writeTree(tmp, plan.files, options);
-    switchOutput(tmp, target, state);
-    return {
+    switchOutput(tmp, target, state, plan);
+    result = {
       out: target.out,
       packages: plan.packages.map((entry) => entry.pkg.name),
       files: plan.files.size,
       bytes: dirBytes(target.out),
     };
-  } finally {
-    removeScratch(tmp, target.out, "tmp");
-    if (state.bak) removeScratch(state.bak, target.out, "bak");
+  } catch (error) {
+    failure = error;
   }
+  const cleanupErrors = cleanupScratch(tmp, target.out, state, options);
+  return finishBuild(target.out, result, failure, cleanupErrors);
 }
 
 function main() {
