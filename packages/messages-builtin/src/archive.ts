@@ -76,11 +76,8 @@ export function extractReadableText(segments: unknown): string {
   return cleanText(parts.join(""));
 }
 function placeholderFor(kind: string): string {
-  if (kind === "image") return "[图片]";
-  if (kind === "voice") return "[语音]";
-  if (kind === "video") return "[视频]";
-  if (kind === "file") return "[文件]";
-  return "[附件]";
+  const labels: Record<string, string> = { image: "[图片]", voice: "[语音]", video: "[视频]", file: "[文件]" };
+  return labels[kind] ?? "[附件]";
 }
 function attachmentFileRef(record: Record<string, unknown>): string | undefined {
   for (const key of ["fileRef", "file_ref", "ref"]) {
@@ -206,8 +203,7 @@ function inboundBase(raw: Record<string, unknown>): InboundBase | undefined {
 }
 function containerKindOf(channelType: string): "dm" | "group" | "channel" {
   if (channelType === "private") return "dm";
-  if (channelType === "group") return "group";
-  return "channel";
+  return channelType === "group" ? "group" : "channel";
 }
 function inboundScope(raw: Record<string, unknown>, base: InboundBase): string {
   const explicit = nonEmptyString(raw.scopeId);
