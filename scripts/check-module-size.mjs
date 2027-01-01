@@ -164,8 +164,74 @@ function listPackageDirs(root) {
     .sort();
 }
 
+function validateBaselineKey(packageDir, key, value, violations) {
+  if (!BUDGET_KEYS.includes(key)) {
+    violations.push(`scripts/budget-baseline.json:1 ${packageDir} 未知预算键 ${key}`);
+    return false;
+  }
+  if (!Number.isInteger(value) || value < 1) {
+    violations.push(`scripts/budget-baseline.json:1 ${packageDir}.${key} 必须为正整数`);
+    return false;
+  }
+  return true;
+}
+
+function parseBaselineEntry(packageDir, entry, violations) {
+  if (Object.prototype.toString.call(entry) !== "[object Object]") {
+    violations.push(`scripts/budget-baseline.json:1 ${packageDir} 预算基线必须为对象`);
+    return {};
+  }
+  const defaults = defaultBudget(packageDir);
+  const clean = {};
+  for (const [key, value] of Object.entries(entry)) {
+    if (!validateBaselineKey(packageDir, key, value, violations)) continue;
+    if (value > defaults[key]) {
+      violations.push(`scripts/budget-baseline.json:1 ${packageDir}.${key} ${value} > 默认上限 ${defaults[key]}`);
+      continue;
+    }
+    clean[key] = value;
+  }
+  return clean;
+}
+
+function readBudgetBaseline(root, violations) {
+  const file = join(root, "scripts", "budget-baseline.json");
+  if (!existsSync(file)) {
+    violations.push("scripts/budget-baseline.json:1 缺少预算冻结基线文件（manifest budget 只可收紧，禁止删除基线绕过）");
+    return {};
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    violations.push(`scripts/budget-baseline.json:1 预算基线解析失败: ${error.message}`);
+    return {};
+  }
+  if (Object.prototype.toString.call(parsed) !== "[object Object]") {
+    violations.push("scripts/budget-baseline.json:1 预算基线必须为对象");
+    return {};
+  }
+  const baseline = {};
+  for (const [packageDir, entry] of Object.entries(parsed)) {
+    baseline[packageDir] = parseBaselineEntry(packageDir, entry, violations);
+  }
+  return baseline;
+}
+
+function enforceBudgetBaseline(input) {
+  const { root, packageDir, budget, baseline, violations } = input;
+  const frozen = baseline[packageDir];
+  if (!frozen) return;
+  for (const key of BUDGET_KEYS) {
+    if (frozen[key] === undefined) continue;
+    if (budget[key] > frozen[key]) {
+      violations.push(`packages/${packageDir}: manifest budget ${key} ${budget[key]} > 冻结基线 ${frozen[key]}（manifest budget 只可收紧）`);
+    }
+  }
+}
+
 function checkPackage(input) {
-  const { root, packageDir, violations, api } = input;
+  const { root, packageDir, violations, api, baseline } = input;
   const srcDir = join(root, "packages", packageDir, "src");
   if (!existsSync(srcDir)) return;
   const files = walk(srcDir, (full) => full.endsWith(".ts"));
@@ -173,6 +239,7 @@ function checkPackage(input) {
   const indexFile = join(srcDir, "index.ts");
   const exportsCount = existsSync(indexFile) ? countExports(readFileSync(indexFile, "utf8"), api) : 0;
   const budget = loadBudget(root, packageDir, defaultBudget(packageDir), violations);
+  enforceBudgetBaseline({ root, packageDir, budget, baseline, violations });
   if (srcLines > budget.maxSrcLines) {
     violations.push(`packages/${packageDir}: srcLines ${srcLines} > budget ${budget.maxSrcLines}`);
   }
@@ -189,8 +256,9 @@ export function run(options = {}) {
   const violations = [];
   const api = new API();
   try {
+    const baseline = readBudgetBaseline(root, violations);
     for (const packageDir of listPackageDirs(root)) {
-      checkPackage({ root, packageDir, violations, api });
+      checkPackage({ root, packageDir, violations, api, baseline });
     }
   } finally {
     api.close();

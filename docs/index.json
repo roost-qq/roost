@@ -173,6 +173,100 @@
       "hash": "a21905dfb3a5d531f8fea1b5a8f73daf4225e1c5e878927cea09814afd150277"
     },
     {
+      "id": "CONSTRAINT-QQ-OFFICIAL-FACE-PC",
+      "title": "约束台账：QQ 官方机器人原生小黄脸（0x14）客户端兼容性",
+      "lang": "zh-CN",
+      "type": "reference",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "constraints",
+        "qq-official",
+        "face",
+        "real-device"
+      ],
+      "summary": "2026-11-22 真机结论：0x14+faceId 仅手机 QQ 纯文本 msg_type=0 可显示，PC QQ 完全不识别并显示豆腐块，官方 <faceType> 标签两端均原样显示；QQ 出站禁止发送 0x14 与 <faceType>。",
+      "related": [
+        "CONSTRAINT-QQ-OFFICIAL-FACE-PC-EN",
+        "CONSTRAINT-QQ-OFFICIAL-MARKDOWN-INLINE",
+        "PM-0004",
+        "PM-0005"
+      ],
+      "path": "docs/constraints/qq-official-face-pc.md",
+      "hash": "f740868a4ec3d25a0ac96ac22d8911f273c40b3e08abb8cd791bf02f7b495d89"
+    },
+    {
+      "id": "CONSTRAINT-QQ-OFFICIAL-FACE-PC-EN",
+      "title": "Constraint registry: QQ official bot native face (0x14) client compatibility",
+      "lang": "en",
+      "type": "reference",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "constraints",
+        "qq-official",
+        "face",
+        "real-device"
+      ],
+      "summary": "2026-11-22 real-device findings: 0x14+faceId renders only on mobile QQ plain-text msg_type=0, PC QQ does not recognize it and shows a tofu block, and the official <faceType> tag renders literally on both clients; QQ outbound must never send 0x14 or <faceType>.",
+      "related": [
+        "CONSTRAINT-QQ-OFFICIAL-FACE-PC",
+        "CONSTRAINT-QQ-OFFICIAL-MARKDOWN-INLINE-EN",
+        "PM-0004",
+        "PM-0005"
+      ],
+      "path": "docs/constraints/qq-official-face-pc.en.md",
+      "hash": "fe5482dbbfa6e5ca0a3cdbf3c72e2998998197e0d54069363f41c81d46b9a3ac"
+    },
+    {
+      "id": "CONSTRAINT-QQ-OFFICIAL-MARKDOWN-INLINE",
+      "title": "约束台账：QQ 官方 Markdown 内联表情渲染与尺寸",
+      "lang": "zh-CN",
+      "type": "reference",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "constraints",
+        "qq-official",
+        "markdown",
+        "face",
+        "real-device"
+      ],
+      "summary": "2027-01-01 真机 spike 结论：msg_type=2 单条 Markdown 可内联 QFace 外链小图，图片语法 #宽px #高px 必填（缺失时手机端不渲染），PC 与手机渲染正常，默认尺寸 20px；出站唯一路径、无本地素材、无自动降级。",
+      "related": [
+        "CONSTRAINT-QQ-OFFICIAL-MARKDOWN-INLINE-EN",
+        "CONSTRAINT-QQ-OFFICIAL-FACE-PC",
+        "PM-0005",
+        "PM-0004"
+      ],
+      "path": "docs/constraints/qq-official-markdown-inline.md",
+      "hash": "68079405cc32d73360af1ac52f5b72585f9bff4f84c46fd7d2ac885c5a37f3d0"
+    },
+    {
+      "id": "CONSTRAINT-QQ-OFFICIAL-MARKDOWN-INLINE-EN",
+      "title": "Constraint registry: QQ official Markdown inline face rendering and sizing",
+      "lang": "en",
+      "type": "reference",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "constraints",
+        "qq-official",
+        "markdown",
+        "face",
+        "real-device"
+      ],
+      "summary": "2027-01-01 real-device spike findings: a single msg_type=2 Markdown message can inline a QFace external thumbnail, the image syntax requires #widthpx #heightpx (mobile QQ does not render without them), PC and mobile render correctly, and the default size is 20px; single outbound path, no local assets, no automatic degradation.",
+      "related": [
+        "CONSTRAINT-QQ-OFFICIAL-MARKDOWN-INLINE",
+        "CONSTRAINT-QQ-OFFICIAL-FACE-PC-EN",
+        "PM-0005",
+        "PM-0004"
+      ],
+      "path": "docs/constraints/qq-official-markdown-inline.en.md",
+      "hash": "e3f6362a460725a56a2226e65a34b89a84e3d96faed31fadc382a96957ecd48b"
+    },
+    {
       "id": "CONV-BOUNDARIES",
       "title": "边界与安全默认约定",
       "lang": "zh-CN",
@@ -230,7 +324,7 @@
         "CONV-NAMING-EN"
       ],
       "path": "docs/conventions/naming.md",
-      "hash": "b69b4306373b69341a4168fbd8d25684a6714a5e99cf77ee5e33bd70a54890a2"
+      "hash": "035a96c577944d8d6d0d73e4251831f82e6036afe0ab7498e53a6ccf2eb0d45b"
     },
     {
       "id": "CONV-NAMING-EN",
@@ -250,7 +344,7 @@
         "CONV-NAMING"
       ],
       "path": "docs/conventions/naming.en.md",
-      "hash": "8fb659dad4804140fc04958c8201602af81d3ea68d7314f205bebe0cc9a18f05"
+      "hash": "855c082aeff6d69f773693e2f634c978c739688e2c6f0efa4d85f8fe0aaf5898"
     },
     {
       "id": "GLOSSARY",

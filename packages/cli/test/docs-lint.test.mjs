@@ -315,3 +315,82 @@ test("docs-lint collects multiple violations and reports file:line for each", ()
     assert.ok(result.violations.every((v) => /\S+:\d+ /.test(v)), result.violations.join("\n"));
   });
 });
+
+test("docs-lint enforces ADR registry naming, ids and translationOf", () => {
+  withTempRoot((root) => {
+    const ok = writeFixture(root, {
+      files: {
+        "docs/adr/0001-foo.md": fm("ADR-0001", "zh-CN") + "# ADR\n",
+        "docs/adr/0001-foo.en.md": fm("ADR-0001-EN", "en", "translationOf: ADR-0001") + "# ADR\n",
+      },
+    });
+    assert.deepEqual(ok, { name: "docs", ok: true, violations: [] });
+  });
+  withTempRoot((root) => {
+    const dup = writeFixture(root, {
+      files: {
+        "docs/adr/0001-foo.md": fm("ADR-0001", "zh-CN") + "# ADR\n",
+        "docs/adr/0001-foo.en.md": fm("ADR-0001-EN", "en", "translationOf: ADR-0001") + "# ADR\n",
+        "docs/adr/0001-bar.md": fm("ADR-0001", "zh-CN") + "# ADR\n",
+        "docs/adr/0001-bar.en.md": fm("ADR-0001-EN", "en", "translationOf: ADR-0001") + "# ADR\n",
+      },
+    });
+    assert.ok(dup.violations.some((v) => v.includes("ADR 编号 0001 与 docs/adr/0001-bar.md 重复") || v.includes("ADR 编号 0001 与 docs/adr/0001-foo.md 重复")), dup.violations.join("\n"));
+  });
+  withTempRoot((root) => {
+    const naming = writeFixture(root, {
+      files: {
+        "docs/adr/foo.md": fm("ADR-FOO", "zh-CN") + "# ADR\n",
+        "docs/adr/foo.en.md": fm("ADR-FOO-EN", "en", "translationOf: ADR-FOO") + "# ADR\n",
+      },
+    });
+    assert.ok(naming.violations.some((v) => v.startsWith("docs/adr/foo.md:1 ADR 文件名必须为 NNNN-slug.md")), naming.violations.join("\n"));
+  });
+  withTempRoot((root) => {
+    const ids = writeFixture(root, {
+      files: {
+        "docs/adr/0002-bar.md": fm("ADR-9999", "zh-CN") + "# ADR\n",
+        "docs/adr/0002-bar.en.md": fm("ADR-0002-EN", "en", "translationOf: ADR-9999") + "# ADR\n",
+      },
+    });
+    assert.ok(ids.violations.some((v) => v.includes("ADR id 必须为 ADR-0002")), ids.violations.join("\n"));
+    assert.ok(ids.violations.some((v) => v.includes("英文 ADR translationOf 必须为 ADR-0002")), ids.violations.join("\n"));
+  });
+});
+
+test("docs-lint enforces constraints registry directory, ids and pairing", () => {
+  withTempRoot((root) => {
+    mkdirSync(join(root, "docs", "constraints"), { recursive: true });
+    const empty = writeFixture(root, {});
+    assert.ok(empty.violations.some((v) => v.startsWith("docs/constraints:1 真机/平台约束台账目录不能为空")), empty.violations.join("\n"));
+  });
+  withTempRoot((root) => {
+    const ok = writeFixture(root, {
+      files: {
+        "docs/constraints/sample-rule.md": fm("CONSTRAINT-SAMPLE-RULE", "zh-CN") + "# 约束\n",
+        "docs/constraints/sample-rule.en.md": fm("CONSTRAINT-SAMPLE-RULE-EN", "en", "translationOf: CONSTRAINT-SAMPLE-RULE") + "# Constraint\n",
+      },
+    });
+    assert.deepEqual(ok, { name: "docs", ok: true, violations: [] });
+  });
+  withTempRoot((root) => {
+    const badName = writeFixture(root, {
+      files: {
+        "docs/constraints/Bad_Name.md": fm("CONSTRAINT-BAD", "zh-CN") + "# 约束\n",
+        "docs/constraints/Bad_Name.en.md": fm("CONSTRAINT-BAD-EN", "en", "translationOf: CONSTRAINT-BAD") + "# Constraint\n",
+      },
+    });
+    assert.ok(badName.violations.some((v) => v.startsWith("docs/constraints/Bad_Name.md:1 约束台账文件名必须为 slug.md")), badName.violations.join("\n"));
+  });
+  withTempRoot((root) => {
+    const badId = writeFixture(root, {
+      files: {
+        "docs/constraints/sample-rule.md": fm("SAMPLE-RULE", "zh-CN") + "# 约束\n",
+        "docs/constraints/sample-rule.en.md": fm("WRONG-EN", "en", "translationOf: WRONG") + "# Constraint\n",
+      },
+    });
+    assert.ok(badId.violations.some((v) => v.includes("约束台账 id 必须为 CONSTRAINT-<NAME>")), badId.violations.join("\n"));
+    assert.ok(badId.violations.some((v) => v.includes("英文约束台账 id 必须为")), badId.violations.join("\n"));
+    assert.ok(badId.violations.some((v) => v.includes("translationOf")), badId.violations.join("\n"));
+  });
+});

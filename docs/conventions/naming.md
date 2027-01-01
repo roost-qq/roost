@@ -69,7 +69,7 @@ related: [CONV-NAMING-EN]
 ## 6. 测试、文档与版本
 
 - 测试文件：`packages/<pkg>/test/<topic>.test.mjs`；测试名英文句子式；场景 id：`SC-<MODULE>-<NNN>`（模块名大写），文件 `scenarios/<module>/<slug>.scenario.yaml`（实际文件名带 `.scenario` 中缀，与规范 §1 的一事一文件风格一致）。
-- 文档编号：`ADR-NNNN`、`ARCH-NNN`、`POLICY-NNN`、`CONV-<NAME>`、`GLOSSARY`、`ROOST-PLAN-001`；规则编号 `R-<NNN>`。
+- 文档编号：`ADR-NNNN`、`ARCH-NNN`、`POLICY-NNN`、`CONV-<NAME>`、`GLOSSARY`、`ROOST-PLAN-001`、`CONSTRAINT-<NAME>`（真机/平台约束台账）；规则编号 `R-<NNN>`。
 - 分支：`feat|fix|chore|docs|refactor/<kebab>`；提交：Conventional Commits 英文，scope 用包基名（`feat(adapter-qq-official): ...`）；标签 `vX.Y.Z`；产品版本语义化版本。
 - 素材与资产：`<module>/<kind>/<name>`（如 `feature-persona/packs/default`）。
 

@@ -78,12 +78,12 @@ ROOST_AI_BASE_URL=<url> ROOST_AI_API_KEY=<key> ROOST_AI_MODEL=<model> \
 
 - Product plan: [docs/plan/product-plan-v1.6.md](docs/plan/product-plan-v1.6.md) · [English summary](docs/plan/product-plan-v1.6.en.md)
 - Glossary: [docs/GLOSSARY.md](docs/GLOSSARY.md) · [English](docs/GLOSSARY.en.md)
-- ADRs: [docs/adr/](docs/adr/) · Quality/boundary conventions: [docs/conventions/](docs/conventions/) · Rule library: [rules/](rules/)
+- ADRs: [docs/adr/](docs/adr/) · Real-device/platform constraint registry: [docs/constraints/](docs/constraints/) · Quality/boundary conventions: [docs/conventions/](docs/conventions/) · Rule library: [rules/](rules/)
 - AI entry points: [AGENTS.md](AGENTS.md) · [llms.txt](llms.txt)
 
 ## Quality gates
 
-CI runs, in order: `install --frozen-lockfile`, `build`, `test:scenario`, `typecheck`, `check:gen`, `check:gates` and `test:coverage` (Codecov uploads do not block); the required branch-protection checks are `test`, `CodeScene Code Health Review (main)` and `codecov/patch`. The `docs` gate in `check:gates` verifies, in addition to bilingual pairing and front-matter, relative links and heading anchors, banned process traces, product-plan version and glossary consistency, both CodeScene average/hotspot dynamic badges and ci/codecov badges. The CodeScene average/hotspot badges and the codecov badge are quality-tracking signals; required checks are authoritative.
+CI runs, in order: `install --frozen-lockfile`, `build`, `test:scenario`, `typecheck`, `check:gen`, `check:gates` and `test:coverage` (Codecov uploads do not block); the required branch-protection checks are `test`, `CodeScene Code Health Review (main)` and `codecov/patch` (strict: branches must be up to date with main). The `docs` gate in `check:gates` verifies, in addition to bilingual pairing and front-matter, relative links and heading anchors, banned process traces, product-plan version and glossary consistency, ADR number uniqueness, real-device/platform constraint registry ids and pairing, both CodeScene average/hotspot dynamic badges and ci/codecov badges; the `module-size` gate enforces frozen per-package budgets from `scripts/budget-baseline.json` (manifest `budget` may only tighten; a missing or invalid baseline file fails). The CodeScene average/hotspot badges and the codecov badge are quality-tracking signals; required checks are authoritative.
 
 ## License
 

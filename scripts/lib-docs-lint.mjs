@@ -394,6 +394,121 @@ export function checkBadges(ctx) {
   for (const name of ["README.md", "README.en.md"]) checkOneReadmeBadges(ctx, name);
 }
 
+function simpleFrontMatter(text) {
+  if (!text.startsWith("---\n")) return null;
+  const end = text.indexOf("\n---", 4);
+  if (end === -1) return null;
+  const data = {};
+  for (const line of text.slice(4, end).split("\n")) {
+    const match = /^([a-zA-Z0-9_-]+):\s*(.*)$/.exec(line);
+    if (!match) continue;
+    let value = match[2].trim();
+    if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
+    data[match[1]] = value;
+  }
+  return data;
+}
+
+function listDirMd(dir) {
+  if (!existsSync(dir)) return null;
+  return readdirSync(dir).sort().filter((name) => name.endsWith(".md")).map((name) => join(dir, name));
+}
+
+function fmLine(text, field) {
+  const index = text.split("\n").findIndex((line) => new RegExp(`^${field}\\s*:`).test(line));
+  return index === -1 ? 1 : index + 1;
+}
+
+function recordAdrNumber(ctx, name, match, seenNumbers) {
+  const isEn = Boolean(match[2]);
+  const number = match[1];
+  if (isEn) return;
+  if (seenNumbers.has(number)) {
+    ctx.violations.push(`${name}:1 ADR 编号 ${number} 与 ${seenNumbers.get(number)} 重复`);
+    return;
+  }
+  seenNumbers.set(number, name);
+}
+
+function checkAdrIdentity(ctx, input) {
+  const { name, text, fm, isEn, number } = input;
+  const zhId = `ADR-${number}`;
+  const expectedId = isEn ? `${zhId}-EN` : zhId;
+  if (fm.id !== expectedId) {
+    ctx.violations.push(`${name}:${fmLine(text, "id")} ADR id 必须为 ${expectedId}（当前 ${JSON.stringify(fm.id)}）`);
+  }
+  if (isEn && fm.translationOf !== zhId) {
+    ctx.violations.push(`${name}:${fmLine(text, "translationOf")} 英文 ADR translationOf 必须为 ${zhId}`);
+  }
+}
+
+function checkAdrFile(ctx, file, seenNumbers) {
+  const name = relPath(ctx.root, file);
+  const base = name.slice(name.lastIndexOf("/") + 1);
+  const match = /^(\d{4})-[a-z0-9-]+(\.en)?\.md$/.exec(base);
+  if (!match) {
+    ctx.violations.push(`${name}:1 ADR 文件名必须为 NNNN-slug.md 或 NNNN-slug.en.md`);
+    return;
+  }
+  recordAdrNumber(ctx, name, match, seenNumbers);
+  const text = safeRead(file);
+  const fm = simpleFrontMatter(text);
+  if (!fm) return;
+  checkAdrIdentity(ctx, { name, text, fm, isEn: Boolean(match[2]), number: match[1] });
+}
+
+export function checkAdrRegistry(ctx) {
+  const files = listDirMd(join(ctx.root, "docs", "adr"));
+  if (!files) return;
+  const seenNumbers = new Map();
+  for (const file of files) checkAdrFile(ctx, file, seenNumbers);
+}
+
+function checkConstraintId(ctx, input) {
+  const { name, text, fm } = input;
+  if (/^CONSTRAINT-[A-Z0-9-]+$/.test(fm.id ?? "")) return;
+  ctx.violations.push(`${name}:${fmLine(text, "id")} 约束台账 id 必须为 CONSTRAINT-<NAME>（当前 ${JSON.stringify(fm.id)}）`);
+}
+
+function checkConstraintEnglish(ctx, input) {
+  const { file, name, text, fm } = input;
+  const zhFile = file.slice(0, -".en.md".length) + ".md";
+  const zhFm = existsSync(zhFile) ? simpleFrontMatter(safeRead(zhFile)) : null;
+  const zhId = zhFm?.id;
+  if (!zhId) return;
+  if (fm.id !== `${zhId}-EN`) {
+    ctx.violations.push(`${name}:${fmLine(text, "id")} 英文约束台账 id 必须为 ${zhId}-EN（当前 ${JSON.stringify(fm.id)}）`);
+  }
+  if (fm.translationOf !== zhId) {
+    ctx.violations.push(`${name}:${fmLine(text, "translationOf")} 英文约束台账 translationOf 必须为 ${zhId}`);
+  }
+}
+
+function checkConstraintFile(ctx, file) {
+  const name = relPath(ctx.root, file);
+  const base = name.slice(name.lastIndexOf("/") + 1);
+  const match = /^([a-z0-9-]+)(\.en)?\.md$/.exec(base);
+  if (!match) {
+    ctx.violations.push(`${name}:1 约束台账文件名必须为 slug.md 或 slug.en.md`);
+    return;
+  }
+  const text = safeRead(file);
+  const fm = simpleFrontMatter(text);
+  if (!fm) return;
+  if (Boolean(match[2])) checkConstraintEnglish(ctx, { file, name, text, fm });
+  else checkConstraintId(ctx, { name, text, fm });
+}
+
+export function checkConstraintsRegistry(ctx) {
+  const files = listDirMd(join(ctx.root, "docs", "constraints"));
+  if (!files) return;
+  if (files.length === 0) {
+    ctx.violations.push("docs/constraints:1 真机/平台约束台账目录不能为空");
+    return;
+  }
+  for (const file of files) checkConstraintFile(ctx, file);
+}
+
 export function lintDocs(root) {
   const ctx = { root, violations: [], anchorCache: new Map() };
   const files = collectTextDocs(root);
@@ -402,5 +517,7 @@ export function lintDocs(root) {
   checkPlanConsistency(ctx);
   checkGlossaryConsistency(ctx);
   checkBadges(ctx);
+  checkAdrRegistry(ctx);
+  checkConstraintsRegistry(ctx);
   return ctx.violations;
 }
