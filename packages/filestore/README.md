@@ -4,7 +4,7 @@ title: "@roost/filestore 文件管理底座（files.store@1）"
 lang: zh-CN
 type: readme
 status: active
-updated: 2027-01-01
+updated: 2027-01-02
 tags: [filestore, storage, cas, files-store, security]
 summary: 基于内容寻址 blob 与 SQLite 三表索引实现 files.store@1，提供 usage 钉住保留、逐 kind TTL 与配额、隔离防重放、作用域权限和流式 I/O。
 related: [PKG-FILESTORE-EN]
@@ -78,7 +78,7 @@ Schema 迁移记录在 `roost_schema_migrations` 的 `module = 'filestore'`（�
 | `owner` | `"runtime"` | 根句柄主体标识，`/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/` |
 | `scopeId` | 未设 | 绑定作用域（如 `resolveScopeId` 的 `scp2_...`，其编码须合法）；也可为不含控制字符的 1–200 字符标识 |
 | `allowedKinds` / `allowedRefKinds` | 未设 | 白名单数组；对受限视图生效 |
-| `allowQuarantine` / `allowSweep` | 根句柄 `true`，受限句柄 `false` | 受限视图只能开启父句柄已允许的操作 |
+| `allowQuarantine` / `allowSweep` | 根句柄 `true`，受限句柄 `false` | 受限视图默认关闭；派生时显式请求 `true` 仅在父句柄已允许时保留，父句柄为 `false` 时以 `007` 拒绝（不可放宽） |
 | `defaultKindPolicy` | `{}` | 全 kind 默认策略覆盖项（叠加在内置默认之上） |
 | `kinds` | `{}` | 单 kind 覆盖项，键须匹配 `/^[a-z][a-z0-9-]{0,63}$/`；优先级：内置默认 < `defaultKindPolicy` < `kinds[kind]` |
 | `unknownKindPolicy` | `"temp"` | 未知合法 kind 使用 `temp` 回退策略（可再叠 `kinds[kind]`），或 `"reject"` 拒绝新 `put`（存量 `get`/`sweep` 不受影响） |
@@ -119,9 +119,9 @@ Schema 迁移记录在 `roost_schema_migrations` 的 `module = 'filestore'`（�
 - `sweep({ kind?, dryRun? })` → `{ removedFiles, removedAssets, freedBytes }`：`usageCount > 0` 的资产永不因 TTL/配额被删；无引用资产中已隔离项直接入选，普通项按 TTL 或超额从旧到新淘汰；`file` 与物理 blob 仅在零 `asset` 引用时删除。`dryRun` 零副作用且在状态不变时计数与真实执行严格一致。`put` 超配额以 `006` 拒绝并补偿清理本次新建且无引用的 blob，绝不在 `put` 内隐式淘汰其他资产。配额永不阻挡 `sweep`/`release`/`quarantine`。
 - `stats()` → `{ files, assets, usages, bytes, perKind: { [kind]: { count, bytes } } }`（`bytes` 与 `perKind.bytes` 均为负载字节口径）。
 - `verify({ ref, signal? })` → `{ ok, expectedSha256, actualSha256 }`，可对已隔离资产做取证核对（不返回字节）；blob 缺失返回 `{ ok: false, actualSha256: "" }` 并标记资产隔离（不拉黑 sha256，允许补回修复）。
-- `export({ kind?, limit?, signal? })` / `import(stream, { preserveUsages?, signal? })`：流式 NDJSON（`roost.filestore-export` v1），`entry → bytes* → end` 严格状态机，单行上限 4 MiB，原始分块 ≤64 KiB 规范 base64。导入在导入句柄 `owner` 下重建 `usage`（默认保留）；单条目原子、批次不整体回滚，第 N 条失败时错误消息末尾只附已完整导入条数整数。归档 `entry` 携带 `owner` 或未知键以 `002` 拒绝。
+- `export({ kind?, limit?, signal? })` / `import(stream, { preserveUsages?, signal? })`：流式 NDJSON（`roost.filestore-export` v1），`entry → bytes* → end` 严格状态机，单行上限 4 MiB，原始分块 ≤64 KiB 规范 base64。受限句柄的 `export` 只包含当前句柄可见且未隔离的资产，且每条资产的 `usages` 只保留 `usage.owner === handle.owner` 且 `refKind ∈ allowedRefKinds`（若设）的引用，不泄漏其他所有者的引用类型与原始 ID；根句柄保持全量导出。导入先做条目级权限预检（`kind` 的 `allowedKinds`/`unknownKindPolicy`、全部 `usages` 的 `allowedRefKinds`），再在单个事务内写入 `asset` 与全部 `usage` 行；任一步失败回滚该条目并清理本次新建且无引用的 blob/临时文件，不留下文件、资产或引用行；成功返回的 `importedUsages` 为实际新建的去重 usage 行数。导入在导入句柄 `owner` 下重建 `usage`（默认保留，`preserveUsages: false` 时不重建且不校验其 `refKind`）；单条目原子、批次不整体回滚，第 N 条失败时错误消息末尾只附已完整导入条数整数。归档 `entry` 携带 `owner` 或未知键以 `002` 拒绝。
 - `onFileEvent(handler)` → `Promise<() => void>`：同步回调列表订阅 `created` / `deleted` / `quarantined` / `swept`（`swept` 仅含聚合计数，不含 `ref`），订阅者异常相互隔离。
-- `forScope(options)` → 返回共享同一底层库的受限视图；视图 `dispose()` 只关闭该视图并退订其事件，根句柄 `dispose()` 关闭共享底层库与连接（根 `dispose()` 幂等，重复调用返回同一 Promise）。
+- `forScope(options)` → 返回共享同一底层库的受限视图；视图 `dispose()` 只关闭该视图并退订其事件，根句柄 `dispose()` 关闭共享底层库与连接（根 `dispose()` 幂等，重复调用返回同一 Promise）。只有根句柄可指定 `owner`；受限句柄派生时省略 `owner` 继承原 `owner`，显式传入不同 `owner` 以 `002` 拒绝。派生链的每个权限维度只能保持或收窄：`allowedKinds`/`allowedRefKinds` 只能为父集合子集，`allowQuarantine`/`allowSweep` 不能在父句柄为 `false` 时请求 `true`，已绑定 `scopeId` 不可更改；放宽请求以 `007` 拒绝，旧句柄的权限与引用计数不受新派生影响。
 - `dispose()`：阻断新调用（`010`）、中止在途操作、有界取消活动流并等待在途任务清理临时文件后关闭后端与数据库。
 
 ### 作用域权限矩阵（摘要）
@@ -132,7 +132,8 @@ Schema 迁移记录在 `roost_schema_migrations` 的 `module = 'filestore'`（�
 - `get`/`getBytes`/`stat`/`verify`：可见性为 `kind ∈ allowedKinds`（或句柄未设 `allowedKinds` 不限 kind）或 `asset.owner === handle.owner`；资产存在但越权返回 `007`，不存在返回 `003`。
 - `retain`/`release`：仅操作 `usage.owner === handle.owner` 且 `refKind ∈ allowedRefKinds`（若设）的行；任何模块都不能释放其他 `owner` 的引用。
 - `quarantine`/`sweep`：默认拒绝（`007`），显式授权后可用；受限 `sweep` 只清理本 `owner` 的无引用候选（配额按本 `owner` 占用计算）。
-- `list`/`export`：仅含该句柄可见且未隔离的资产；`import` 生成的资产与 `usage` 归属导入句柄 `owner`。
+- `list`/`export`：仅含该句柄可见且未隔离的资产；受限 `export` 的 `usages` 只保留本句柄 `owner` 且允许的 `refKind`，根句柄导出全部 `usage`；`import` 生成的资产与 `usage` 归属导入句柄 `owner`，并受导入句柄 `allowedKinds`/`allowedRefKinds` 约束。
+- `forScope` 派生：仅根句柄可分配 `owner`；受限句柄继承原 `owner`，显式不同 `owner` 为 `002`；各权限维度只能收窄，放宽为 `007`。
 - `onFileEvent`：只投递可见资产的 `created`/`deleted`/`quarantined`；`swept` 聚合事件对所有订阅者可见。
 
 ## MIME、文件名与 `meta` 边界
