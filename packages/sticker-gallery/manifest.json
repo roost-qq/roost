@@ -1,0 +1,16 @@
+{
+  "name": "sticker-gallery",
+  "version": "0.1.0",
+  "kind": "feature",
+  "description": "Optional sticker gallery: collects inbound sticker images into files.store@1 with dedupe, rate limits and quotas, and exposes stickers.gallery@1",
+  "license": "MPL-2.0",
+  "api": 1,
+  "engines": { "kernel": "^0.1.0" },
+  "platforms": ["node"],
+  "permissions": ["storage"],
+  "isolation": "in-process",
+  "provides": ["stickers.gallery@1"],
+  "requires": ["files.store@1"],
+  "maintainers": ["tdcq9594"],
+  "budget": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 }
+}

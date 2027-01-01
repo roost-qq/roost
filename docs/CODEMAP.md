@@ -24,6 +24,7 @@
 | `packages/scenario-core` | `@roost/scenario-core` | Roost zero-dependency scenario YAML parser and expectation validator | `./dist/index.js` |
 | `packages/sdk` | `@roost/sdk` | Roost public contracts: module manifest, message model, service contracts | `./dist/index.js` |
 | `packages/session-builtin` | `@roost/session-builtin` | Roost built-in SQLite session store implementing session@1 (session-builtin) | `./dist/index.js` |
+| `packages/sticker-gallery` | `@roost/sticker-gallery` | Roost optional sticker gallery module: collects inbound sticker images into files.store@1 and exposes stickers.gallery@1 | `./dist/index.js` |
 | `packages/storage-sqlite` | `@roost/storage-sqlite` | Roost SQLite-backed key/value storage module implementing storage.kv@1 (storage-sqlite) | `./dist/index.js` |
 | `packages/test-kit` | `@roost/test-kit` | Roost test kit: virtual clock, in-memory host, sandbox adapter, scenario parser and runner | `./dist/index.js` |
 | `packages/ui-cli` | `@roost/ui-cli` | Roost command line UI module and command catalog (ui-cli) | `./dist/index.js` |

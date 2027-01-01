@@ -35,6 +35,9 @@ related: [PKG-RUNTIME-EN, PKG-UI-CLI, PKG-ADAPTER-LOCAL]
 | `ROOST_QQ_CLIENT_SECRET` | `qq` 适配器启用时必需 | — | 非空字符串；进入 `secrets` 脱敏表，绝不外显 |
 | `ROOST_QQ_FACE_IMAGES` | 可选 | `auto` | 表情出站模式：`auto`（单条 Markdown `msg_type=2` 内联直链小图）或 `off`（显式关闭表情出站，剥离全部标记为纯文本，除 QQ API 外不发网络请求）；其他值显式拒绝（`ROOST-E-RUNTIME-002`） |
 | `ROOST_QQ_FACE_IMAGE_SIZE` | 可选 | `20` | Markdown 内联表情图边长（整数 8–32；`002`/浮点/越界/非数字 002 拒绝）；写入摘要 `qqFaceImageSize`。`ROOST_QQ_FACE_IMAGE_DIR` 已删除，设为未知变量拒绝（043 无本地表情素材） |
+| `ROOST_STICKER_GALLERY` | 可选 | `off` | 可选表情包图库模块开关：`off`（默认，不挂载）或 `auto`（挂载 `sticker-gallery`，监听入站图片并收藏到 `files.store@1`）；其他值显式拒绝（`ROOST-E-RUNTIME-002`）；写入摘要 `stickerGallery` 与 `modules` |
+| `ROOST_STICKER_GALLERY_MAX_PER_HOUR` | 可选 | `30` | 图库每小时采集上限（正整数）；写入摘要 `stickerMaxPerHour`；仅在该模块挂载时生效 |
+| `ROOST_STICKER_GALLERY_MAX_ENTRIES` | 可选 | `500` | 图库条目上限（正整数）；写入摘要 `stickerMaxEntries`；仅在该模块挂载时生效 |
 | `ROOST_DATA_DIR` | 可选 | `~/.roost`（host-node 解析） | 非空路径；设置后写入摘要 `dataDir` |
 | `ROOST_OWNERS` | 可选 | 空 | 逗号分隔 `platform:id` 或纯 id（如 `local:local-user`）；条目非空、无空白/控制字符且符合身份语法 |
 | `ROOST_ADMINS` | 可选 | 空 | 同 `ROOST_OWNERS` |
@@ -43,12 +46,12 @@ related: [PKG-RUNTIME-EN, PKG-UI-CLI, PKG-ADAPTER-LOCAL]
 | `ROOST_SYSTEM_PROMPT` | 可选 | agent-command 默认提示词 | 字符串（空/空白串表示不注入默认人格 system 消息；来源上下文 `[context]` 消息由 agent `sourceContext`（默认开启）作为独立 system 消息注入，需关闭时在 agent 配置设 `sourceContext.enabled=false`） |
 | `ROOST_READY_TIMEOUT_MS` | 可选 | `15000` | 正整数毫秒，约束启动/就绪等待 |
 
-`summary`（`RuntimeConfigSummary`）字段：`mode`、`model`、`baseUrl`（仅 `协议://主机[:端口]`，剥掉 userinfo/path/query/hash）、`dataDir`、`owners`（数量）、`admins`（数量）、`adapters`、`groupDefaultEnabled`、`chatBotId`、`aiVision`（`auto`/`off`）、`qqFaceImages`（`auto`/`off`）、`qqFaceImageSize`（默认 20）、`modules`（装配的模块名列表）。摘要绝不包含 `apiKey`、`clientSecret` 或 `Authorization` 头。
+`summary`（`RuntimeConfigSummary`）字段：`mode`、`model`、`baseUrl`（仅 `协议://主机[:端口]`，剥掉 userinfo/path/query/hash）、`dataDir`、`owners`（数量）、`admins`（数量）、`adapters`、`groupDefaultEnabled`、`chatBotId`、`aiVision`（`auto`/`off`）、`qqFaceImages`（`auto`/`off`）、`qqFaceImageSize`（默认 20）、`stickerGallery`（`off`/`auto`）、`stickerMaxPerHour`（默认 30）、`stickerMaxEntries`（默认 500）、`modules`（装配的模块名列表）。摘要绝不包含 `apiKey`、`clientSecret` 或 `Authorization` 头。
 
 ## `createRoostRuntime(options)`
 
 - 输入：可直接传 `config`（`loadRuntimeConfig` 返回值），或传 `env`/`mode`/`overrides` 内部调用 `loadRuntimeConfig`；可注入 `fetchImpl`（模型）、`sleepImpl`、`now`、`logger`（写 stderr 的建议方）、`adapterModule`（单适配器覆盖）或 `adapterModules`/`adapterModuleConfigs`（按适配器 id 覆盖）、`qqOptions`（QQ socket/fetch 等测试注入）与 `readyTimeoutMs`。传注入覆盖模块时，该模块也会收到本适配器默认配置（如 QQ 的 `appId`/`clientSecret`），由调用方保证不打印。
-- 装配顺序：创建 `createNodeHostRuntime({ dataDir })` → `ctx.provide("host@1", host)` 并注册 `closeAll` effect → `storage-sqlite`（`file: "roost.db"`）→ `session-builtin`（同 `file: "roost.db"`，依赖 025 模块隔离 schema 共存）→ `ai-provider-openai-compatible` → `agent-command`（owners/admins/systemPrompt/groupDefault、`secrets` 含 AI key 与 QQ secret）→ 配置中的适配器（`localAdapterModule` 或 `qqOfficialModule`）。
+- 装配顺序：创建 `createNodeHostRuntime({ dataDir })` → `ctx.provide("host@1", attachNodeFileBackend(host))` 并注册 `closeAll` effect → `storage-sqlite`（`file: "roost.db"`）→ `filestore`（始终挂载，提供 `files.store@1`，默认 `file` 后端落在 `dataDir/filestore`）→ `session-builtin`（同 `file: "roost.db"`，依赖 025 模块隔离 schema 共存）→ `ai-provider-openai-compatible` → `agent-command`（owners/admins/systemPrompt/groupDefault、`secrets` 含 AI key 与 QQ secret）→ 条件挂载 `sticker-gallery`（仅 `ROOST_STICKER_GALLERY=auto`，传入每小时/条目上限与脱敏 logger）→ 配置中的适配器（`localAdapterModule` 或 `qqOfficialModule`）。
 - 就绪：等待全部 fiber `ready`，再逐个检查适配器服务 `adapter.<id>@1` 存在并等待 `bot.ready`（QQ 网关 READY），受同一有界 deadline 约束。
 - 失败/超时：`dispose()`（`ctx.dispose()` 逆序释放 + `hostRuntime.closeAll()` 关全部 DB）后重抛 `RuntimeError`（`ROOST-E-RUNTIME-003`，错误文本经密钥脱敏），不残留监听或 DB 句柄。
 - 返回契约（`RoostRuntime`，030 直接复用）：

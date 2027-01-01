@@ -13,10 +13,14 @@ export type AdapterId = "local" | "qq";
 export type FaceImagesMode = "auto" | "off";
 /** Vision negotiation for multimodal chat input (task 044). */
 export type AiVisionMode = "auto" | "off";
+/** Optional sticker gallery module switch. */
+export type StickerGalleryMode = "off" | "auto";
 
 export const DEFAULT_CHAT_BOT_ID = "local-bot";
 export const DEFAULT_READY_TIMEOUT_MS = 15_000;
 export const DEFAULT_DATA_DIR_LABEL = "~/.roost";
+export const DEFAULT_STICKER_MAX_PER_HOUR = 30;
+export const DEFAULT_STICKER_MAX_ENTRIES = 500;
 
 export const RUNTIME_ENV_KEYS = [
   "ROOST_AI_BASE_URL",
@@ -29,6 +33,9 @@ export const RUNTIME_ENV_KEYS = [
   "ROOST_QQ_CLIENT_SECRET",
   "ROOST_QQ_FACE_IMAGES",
   "ROOST_QQ_FACE_IMAGE_SIZE",
+  "ROOST_STICKER_GALLERY",
+  "ROOST_STICKER_GALLERY_MAX_PER_HOUR",
+  "ROOST_STICKER_GALLERY_MAX_ENTRIES",
   "ROOST_DATA_DIR",
   "ROOST_OWNERS",
   "ROOST_ADMINS",
@@ -62,6 +69,12 @@ export interface FaceImagesRuntimeConfig {
   size: number;
 }
 
+export interface StickerGalleryRuntimeConfig {
+  mode: StickerGalleryMode;
+  maxPerHour: number;
+  maxEntries: number;
+}
+
 export interface RuntimeConfigSummary {
   mode: RuntimeMode;
   model: string;
@@ -75,6 +88,9 @@ export interface RuntimeConfigSummary {
   aiVision: AiVisionMode;
   qqFaceImages: FaceImagesMode;
   qqFaceImageSize: number;
+  stickerGallery: StickerGalleryMode;
+  stickerMaxPerHour: number;
+  stickerMaxEntries: number;
   modules: string[];
 }
 
@@ -91,6 +107,7 @@ export interface ResolvedRuntimeConfig {
   readyTimeoutMs: number;
   adapters: AdapterId[];
   faceImages: FaceImagesRuntimeConfig;
+  stickerGallery: StickerGalleryRuntimeConfig;
   summary: RuntimeConfigSummary;
 }
 
@@ -113,6 +130,9 @@ export interface RuntimeConfigOverrides {
   adapters: AdapterId[];
   faceImages: FaceImagesMode;
   faceImageSize: number;
+  stickerGallery: StickerGalleryMode;
+  stickerMaxPerHour: number;
+  stickerMaxEntries: number;
 }
 
 export interface LoadRuntimeConfigInput {
@@ -330,6 +350,31 @@ function buildFaceImageSize(value: unknown): number {
   return size;
 }
 
+function buildStickerGalleryMode(value: unknown): StickerGalleryMode {
+  if (value === undefined) return "off";
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === "off" || trimmed === "auto") return trimmed;
+  }
+  invalid('ROOST_STICKER_GALLERY must be "off" or "auto"');
+}
+
+function buildStickerGallery(input: { env: Record<string, string | undefined>; overrides: Partial<RuntimeConfigOverrides> }): StickerGalleryRuntimeConfig {
+  const { env, overrides } = input;
+  const mode = buildStickerGalleryMode(pick({ env, overrides, key: "ROOST_STICKER_GALLERY", field: "stickerGallery" }));
+  const maxPerHour = parseInteger({
+    value: pick({ env, overrides, key: "ROOST_STICKER_GALLERY_MAX_PER_HOUR", field: "stickerMaxPerHour" }),
+    label: "ROOST_STICKER_GALLERY_MAX_PER_HOUR",
+    min: 1,
+  }) ?? DEFAULT_STICKER_MAX_PER_HOUR;
+  const maxEntries = parseInteger({
+    value: pick({ env, overrides, key: "ROOST_STICKER_GALLERY_MAX_ENTRIES", field: "stickerMaxEntries" }),
+    label: "ROOST_STICKER_GALLERY_MAX_ENTRIES",
+    min: 1,
+  }) ?? DEFAULT_STICKER_MAX_ENTRIES;
+  return { mode, maxPerHour, maxEntries };
+}
+
 export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig, "summary">; dataDir?: string }): RuntimeConfigSummary {
   const { config, dataDir } = input;
   const adapterModules = config.adapters.map((id) => (id === "local" ? "adapter-local" : "adapter-qq-official"));
@@ -346,12 +391,17 @@ export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig,
     aiVision: config.ai.vision,
     qqFaceImages: config.faceImages.mode,
     qqFaceImageSize: config.faceImages.size,
+    stickerGallery: config.stickerGallery.mode,
+    stickerMaxPerHour: config.stickerGallery.maxPerHour,
+    stickerMaxEntries: config.stickerGallery.maxEntries,
     modules: [
       "host-node",
       "storage-sqlite",
+      "filestore",
       "session-builtin",
       "ai-provider-openai-compatible",
       "agent-command",
+      ...(config.stickerGallery.mode === "auto" ? ["sticker-gallery"] : []),
       ...adapterModules,
     ],
   };
@@ -377,6 +427,7 @@ function resolveCommon(env: Record<string, string | undefined>, overrides: Parti
     }) ?? DEFAULT_READY_TIMEOUT_MS,
     adapters: resolveAdapters({ mode, value: overrides.adapters }),
     faceImages: buildFaceImages({ env, overrides }),
+    stickerGallery: buildStickerGallery({ env, overrides }),
   };
 }
 
