@@ -10,6 +10,7 @@ import { createNodeHostRuntime, attachNodeFileBackend } from "@roost/host-node";
 import { STICKER_GALLERY_SERVICE, stickerGalleryModule } from "../src/index.ts";
 import {
   createHarness,
+  derivedScopeId,
   expectRejects,
   galleryDbExists,
   imageContent,
@@ -138,8 +139,8 @@ test("clear requires an explicit filter and removes entries with usage release b
     await h.emitAndWait(makeMessage({ id: "m-clear-2", channel: { id: "scope-a", type: "group" } }));
     await h.emitAndWait(makeMessage({ id: "m-clear-3", channel: { id: "scope-b", type: "private" } }));
     const entries = (await h.service.list()).entries;
-    const scopeA = entries.filter((entry) => entry.source.scopeId === "scope-a");
-    const scopeB = entries.filter((entry) => entry.source.scopeId === "scope-b");
+    const scopeA = entries.filter((entry) => entry.source.scopeId === derivedScopeId(h.host, "scope-a"));
+    const scopeB = entries.filter((entry) => entry.source.scopeId === derivedScopeId(h.host, "scope-b"));
     assert.equal(scopeA.length, 2);
     assert.equal(scopeB.length, 1);
 
@@ -152,7 +153,7 @@ test("clear requires an explicit filter and removes entries with usage release b
     assert.equal(scoped.removed, 2);
     const remaining = await h.service.list();
     assert.equal(remaining.total, 1);
-    assert.equal(remaining.entries[0].source.scopeId, "scope-b");
+    assert.equal(remaining.entries[0].source.scopeId, derivedScopeId(h.host, "scope-b"));
     for (const entry of scopeA) {
       assert.equal((await h.store.stat(entry.ref)).usageCount, 0);
     }

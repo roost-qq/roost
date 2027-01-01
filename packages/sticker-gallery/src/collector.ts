@@ -25,6 +25,7 @@ import {
   readImageDimensions,
   sniffStickerFormat,
 } from "./image.js";
+import { deriveScopeId, deriveSenderId, isSafeRawIdentity } from "./privacy.js";
 import {
   STICKER_FORMAT_BY_MIME,
   STICKER_MIME_TYPES,
@@ -33,7 +34,6 @@ import {
   type StickerSource,
   type StickerSourcePolicy,
 } from "./types.js";
-
 const HOUR_MS = 3_600_000;
 const MAX_ATTACHMENTS_PER_MESSAGE = 16;
 const MAX_SEEN_KEYS = 2048;
@@ -41,7 +41,6 @@ const DISPOSE_DRAIN_MS = 1000;
 const CONTROL_OR_INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const FORMAT_EXTENSION = new Map<StickerFormat, string>([["png", "png"], ["jpeg", "jpg"], ["gif", "gif"], ["webp", "webp"]]);
 const CHANNEL_TYPES = new Set(["group", "private", "channel"]);
-
 interface Candidate { index: number; attachment: MessageAttachment }
 interface ParsedMessage {
   id: string; platform: string; botId: string;
@@ -53,7 +52,6 @@ type Fail = { ok: false; reason: string };
 type Result<T> = Ok<T> | Fail;
 interface DecodedImage { bytes: Uint8Array; format: StickerFormat; mimeType: string; width: number; height: number }
 interface PreparedSticker extends DecodedImage { size: number; sha256: string }
-
 export interface StickerCollectorDeps {
   ctx: Context;
   host: HostApi;
@@ -61,7 +59,6 @@ export interface StickerCollectorDeps {
   index: GalleryIndex;
   runExclusive: <T>(task: () => Promise<T>) => Promise<T>;
 }
-
 export interface StickerCollector {
   handleMessage(raw: unknown): void;
   whenIdle(): Promise<void>;
@@ -70,30 +67,19 @@ export interface StickerCollector {
   sessionCollected(): number;
   sessionSkipped(): number;
 }
-
 const ok = <T>(value: T): Ok<T> => ({ ok: true, value });
 const fail = (reason: string): Fail => ({ ok: false, reason });
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object") return false;
   if (value === null) return false;
   if (Array.isArray(value)) return false;
   return true;
 }
-
-function sanitizeToken(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const cleaned = value.replace(CONTROL_OR_INVISIBLE, "").trim();
-  if (cleaned.length === 0) return undefined;
-  return cleaned.slice(0, 128);
-}
-
 function isUnsafeName(name: string): boolean {
   if (name.length === 0) return false;
   if (name === ".") return true;
   return name === "..";
 }
-
 function sanitizeFilename(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const parts = raw.split(/[\\/]/);
@@ -105,14 +91,12 @@ function sanitizeFilename(raw: unknown): string | undefined {
   if (isUnsafeName(bounded)) return undefined;
   return bounded;
 }
-
 function isImageCandidate(record: Record<string, unknown>): boolean {
   if (record.kind === "image") return true;
   if (record.kind === "other") return true;
   if (typeof record.contentType !== "string") return false;
   return record.contentType.trim().toLowerCase().startsWith("image/");
 }
-
 function collectCandidates(raw: unknown): Candidate[] {
   if (!Array.isArray(raw)) return [];
   const out: Candidate[] = [];
@@ -125,72 +109,63 @@ function collectCandidates(raw: unknown): Candidate[] {
   }
   return out;
 }
-
 function parseChannel(raw: unknown): { id: string; type: "group" | "private" | "channel" } | undefined {
   if (!isPlainRecord(raw)) return undefined;
-  const id = sanitizeToken(raw.id);
-  if (id === undefined) return undefined;
+  if (!isSafeRawIdentity(raw.id)) return undefined;
   if (typeof raw.type !== "string") return undefined;
   if (!CHANNEL_TYPES.has(raw.type)) return undefined;
-  return { id, type: raw.type as "group" | "private" | "channel" };
+  return { id: raw.id, type: raw.type as "group" | "private" | "channel" };
 }
-
 function parseSenderId(raw: unknown): string | undefined {
   if (!isPlainRecord(raw)) return undefined;
-  return sanitizeToken(raw.id);
+  return isSafeRawIdentity(raw.id) ? raw.id : undefined;
 }
-
 function parseMessage(raw: unknown): ParsedMessage | undefined {
   if (!isPlainRecord(raw)) return undefined;
-  const id = sanitizeToken(raw.id);
-  const platform = sanitizeToken(raw.platform);
-  const botId = sanitizeToken(raw.botId);
-  if (id === undefined) return undefined;
-  if (platform === undefined) return undefined;
-  if (botId === undefined) return undefined;
+  if (!isSafeRawIdentity(raw.id)) return undefined;
+  if (!isSafeRawIdentity(raw.platform)) return undefined;
+  if (!isSafeRawIdentity(raw.botId)) return undefined;
   const channel = parseChannel(raw.channel);
   if (channel === undefined) return undefined;
   const senderId = parseSenderId(raw.sender);
   if (senderId === undefined) return undefined;
   const candidates = collectCandidates(raw.attachments);
-  return { id, platform, botId, channelType: channel.type, channelId: channel.id, senderId, candidates };
+  return { id: raw.id, platform: raw.platform, botId: raw.botId, channelType: channel.type, channelId: channel.id, senderId, candidates };
 }
-
 function messageKey(message: ParsedMessage, index: number): string {
   return `${message.platform}:${message.botId}:${message.id}:${index}`;
 }
-
 function channelAllowed(type: ParsedMessage["channelType"], policy: StickerSourcePolicy): boolean {
   if (type === "group") return policy.groups;
   if (type === "private") return policy.private;
   return false;
 }
-
 function ownerAllowed(message: ParsedMessage, policy: StickerSourcePolicy): boolean {
   if (policy.collectWho === "all") return true;
+  // Authorization compares the full raw identity (validated, never sanitized or truncated).
   const target = { platform: message.platform, id: message.senderId };
   return policy.owners.some((entry) => matchesIdentity(entry, target));
 }
-
 function sourceAllowed(message: ParsedMessage, policy: StickerSourcePolicy): boolean {
   if (!channelAllowed(message.channelType, policy)) return false;
   return ownerAllowed(message, policy);
 }
-
 function buildSource(host: HostApi, message: ParsedMessage, config: ResolvedStickerGalleryConfig): StickerSource {
-  const hashInput = `${message.platform}:${message.botId}:${message.senderId}`;
-  const senderId = config.privacy.hashSenderId ? `h_${host.sha256(hashInput).slice(0, 16)}` : message.senderId;
-  const source: StickerSource = { platform: message.platform, botId: message.botId, scopeId: message.channelId, senderId };
+  const senderId = config.privacy.hashSenderId
+    ? deriveSenderId(host, message.platform, message.botId, message.senderId)
+    : message.senderId;
+  const source: StickerSource = {
+    platform: message.platform, botId: message.botId,
+    scopeId: deriveScopeId(host, message.channelId), senderId,
+  };
   if (config.privacy.includeMessageId) source.messageId = message.id;
   return source;
 }
-
 function buildFilename(raw: unknown, format: StickerFormat, config: ResolvedStickerGalleryConfig): string {
   const fallback = `sticker.${FORMAT_EXTENSION.get(format) ?? "img"}`;
   if (!config.privacy.includeFilename) return fallback;
   return sanitizeFilename(raw) ?? fallback;
 }
-
 function waitBounded(promise: Promise<unknown>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
@@ -198,7 +173,6 @@ function waitBounded(promise: Promise<unknown>, ms: number): Promise<void> {
     if (timer !== undefined) clearTimeout(timer);
   });
 }
-
 function resolveDeclaredMime(content: Extract<AttachmentContent, { status: "ok"; kind: "image" }>, config: ResolvedStickerGalleryConfig): Result<{ declaredMime: string; declaredFormat: StickerFormat; base64: string }> {
   const parsedUrl = extractDataUrl(content.dataUrl);
   if (parsedUrl === undefined) return fail("invalid_data_url");
@@ -210,7 +184,6 @@ function resolveDeclaredMime(content: Extract<AttachmentContent, { status: "ok";
   if (!config.thresholds.allowedFormats.includes(declaredFormat)) return fail("format_not_allowed");
   return ok({ declaredMime, declaredFormat, base64: parsedUrl.base64 });
 }
-
 function decodeBytes(base64: string, thresholds: ResolvedStickerGalleryConfig["thresholds"]): Result<Uint8Array> {
   const approximate = base64DecodedLength({ base64 });
   if (approximate === undefined) return fail("invalid_base64");
@@ -222,7 +195,6 @@ function decodeBytes(base64: string, thresholds: ResolvedStickerGalleryConfig["t
   if (bytes.byteLength > thresholds.maxBytes) return fail("too_large");
   return ok(bytes);
 }
-
 function validateDims(dims: { width: number; height: number } | undefined, thresholds: ResolvedStickerGalleryConfig["thresholds"]): Result<{ width: number; height: number }> {
   if (dims === undefined) return fail("dimensions_unreadable");
   if (Math.max(dims.width, dims.height) > thresholds.maxEdge) return fail("edge_too_large");
@@ -231,7 +203,6 @@ function validateDims(dims: { width: number; height: number } | undefined, thres
   if (ratio > thresholds.maxRatio) return fail("ratio_out_of_range");
   return ok(dims);
 }
-
 function validateImage(bytes: Uint8Array, declaredMime: string, declaredFormat: StickerFormat, thresholds: ResolvedStickerGalleryConfig["thresholds"]): Result<DecodedImage> {
   const format = sniffStickerFormat(bytes);
   if (format === undefined) return fail("format_unsupported");
@@ -241,7 +212,6 @@ function validateImage(bytes: Uint8Array, declaredMime: string, declaredFormat: 
   if (!dims.ok) return dims;
   return ok({ bytes, format, mimeType: STICKER_MIME_TYPES[format], width: dims.value.width, height: dims.value.height });
 }
-
 function decodeImageContent(content: Extract<AttachmentContent, { status: "ok"; kind: "image" }>, config: ResolvedStickerGalleryConfig): Result<DecodedImage> {
   const mime = resolveDeclaredMime(content, config);
   if (!mime.ok) return mime;
@@ -249,7 +219,6 @@ function decodeImageContent(content: Extract<AttachmentContent, { status: "ok"; 
   if (!bytes.ok) return bytes;
   return validateImage(bytes.value, mime.value.declaredMime, mime.value.declaredFormat, config.thresholds);
 }
-
 function resolveBounded(input: {
   resolver: AttachmentResolveService; attachment: MessageAttachment; messageId: string;
   timeoutMs: number; signal: AbortSignal;
@@ -274,19 +243,16 @@ function resolveBounded(input: {
     if (onAbort !== undefined) input.signal.removeEventListener("abort", onAbort);
   });
 }
-
 export function createStickerCollector(deps: StickerCollectorDeps): StickerCollector {
   const { ctx, host, config, index, runExclusive } = deps;
   const pending = new Set<Promise<void>>();
   const inFlight = new Set<string>();
   const seen = new Map<string, true>();
-  const hourly: number[] = [];
   const abort = new AbortController();
   let disposed = false;
   let sessionCollected = 0;
   let sessionSkipped = 0;
   let idCounter = 0;
-
   function log(line: string): void {
     try { config.logger(line); } catch { /* logger failures never affect collection */ }
   }
@@ -301,9 +267,12 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
     const oldest = seen.keys().next().value;
     if (oldest !== undefined) seen.delete(oldest);
   }
-  function pruneHourly(now: number): void {
-    const cutoff = now - HOUR_MS;
-    while (hourly.length > 0 && hourly[0]! <= cutoff) hourly.shift();
+  function rateLimited(now: number): boolean {
+    try {
+      return index.countCollectedSince(now - HOUR_MS) >= config.limits.maxPerHour;
+    } catch {
+      return true;
+    }
   }
   function newEntryId(): string {
     const hex = String(host.uuid()).replace(/-/g, "").toLowerCase();
@@ -314,7 +283,6 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
   async function releaseQuietly(store: FilesStoreService, ref: FileRef, entryId: string): Promise<void> {
     try { await store.release({ ref, refKind: "sticker-gallery", refId: entryId }); } catch { /* best-effort */ }
   }
-
   async function resolveAndDecode(message: ParsedMessage, candidate: Candidate): Promise<Result<PreparedSticker>> {
     const resolver = ctx.get<AttachmentResolveService>(CONTRACTS.attachmentResolve);
     if (resolver === undefined) return fail("no_resolver");
@@ -333,18 +301,14 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
     if (!/^[0-9a-f]{64}$/.test(sha256)) return fail("hash_failed");
     return ok({ ...decoded.value, size: decoded.value.bytes.byteLength, sha256 });
   }
-
   function precheckCommit(sticker: PreparedSticker): string | undefined {
     if (index.getBySha(sticker.sha256) !== undefined) return "duplicate";
-    const now = host.now();
-    pruneHourly(now);
-    if (hourly.length >= config.limits.maxPerHour) return "rate_limited";
+    if (rateLimited(host.now())) return "rate_limited";
     const totals = index.totals();
     if (totals.entries >= config.limits.maxEntries) return "entry_quota";
     if (totals.bytes + sticker.size > config.limits.maxTotalBytes) return "byte_quota";
     return undefined;
   }
-
   async function putSticker(store: FilesStoreService, input: {
     sticker: PreparedSticker; entryId: string; filename: string; source: StickerSource;
   }): Promise<Result<FileRef>> {
@@ -365,7 +329,6 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
       return fail("store_put_failed");
     }
   }
-
   async function retainSticker(store: FilesStoreService, ref: FileRef, entryId: string): Promise<boolean> {
     try {
       await store.retain({ ref, refKind: "sticker-gallery", refId: entryId });
@@ -374,7 +337,6 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
       return false;
     }
   }
-
   async function commitSticker(message: ParsedMessage, candidate: Candidate, sticker: PreparedSticker): Promise<string | undefined> {
     if (disposed) return "disposed";
     const reason = precheckCommit(sticker);
@@ -400,12 +362,10 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
       await releaseQuietly(store, put.value, entryId);
       return "index_write_failed";
     }
-    hourly.push(now);
     sessionCollected += 1;
     log(`[sticker-gallery] collected ${entryId} (${sticker.size} bytes)`);
     return undefined;
   }
-
   async function collectOne(message: ParsedMessage, candidate: Candidate): Promise<void> {
     try {
       const prepared = await resolveAndDecode(message, candidate);
@@ -416,14 +376,11 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
       skip("internal_error");
     }
   }
-
   function precheckGate(): string | undefined {
-    pruneHourly(host.now());
-    if (hourly.length >= config.limits.maxPerHour) return "rate_limited";
+    if (rateLimited(host.now())) return "rate_limited";
     if (index.totals().entries >= config.limits.maxEntries) return "entry_quota";
     return undefined;
   }
-
   function runCandidateTask(message: ParsedMessage, candidate: Candidate, key: string): Promise<void> {
     let task: Promise<void>;
     task = collectOne(message, candidate).catch(() => { skip("internal_error"); }).finally(() => {
@@ -433,7 +390,6 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
     });
     return task;
   }
-
   function scheduleCandidate(message: ParsedMessage, candidate: Candidate, gate: string | undefined): void {
     const key = messageKey(message, candidate.index);
     if (seen.has(key)) return;
@@ -442,7 +398,6 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
     inFlight.add(key);
     pending.add(runCandidateTask(message, candidate, key));
   }
-
   function dispatchMessage(raw: unknown): void {
     const message = parseMessage(raw);
     if (message === undefined) return;
@@ -451,16 +406,13 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
     const gate = precheckGate();
     for (const candidate of message.candidates) scheduleCandidate(message, candidate, gate);
   }
-
   function handleMessage(raw: unknown): void {
     if (disposed) return;
     try { dispatchMessage(raw); } catch { log("[sticker-gallery] message handler failed"); }
   }
-
   async function whenIdle(): Promise<void> {
     while (pending.size > 0) await Promise.allSettled([...pending]);
   }
-
   async function dispose(): Promise<void> {
     if (disposed) return;
     disposed = true;
@@ -468,12 +420,14 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
     if (pending.size === 0) return;
     await waitBounded(whenIdle(), DISPOSE_DRAIN_MS);
   }
-
   return {
     handleMessage, whenIdle, dispose,
     hourlyCount(now = host.now()): number {
-      pruneHourly(now);
-      return hourly.length;
+      try {
+        return index.countCollectedSince(now - HOUR_MS);
+      } catch {
+        throw new Error("sticker-gallery: failed to read gallery index");
+      }
     },
     sessionCollected: () => sessionCollected,
     sessionSkipped: () => sessionSkipped,
