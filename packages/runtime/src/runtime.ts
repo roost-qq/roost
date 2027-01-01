@@ -11,6 +11,7 @@ import { filesStoreModule } from "@roost/filestore";
 import { stickerGalleryModule } from "@roost/sticker-gallery";
 import { storageSqliteModule } from "@roost/storage-sqlite";
 import { sessionBuiltinModule } from "@roost/session-builtin";
+import { messagesBuiltinModule } from "@roost/messages-builtin";
 import { openAiCompatibleModule, type OpenAiCompatibleConfig } from "@roost/ai-provider-openai-compatible";
 import {
   AGENT_SERVICE,
@@ -219,6 +220,17 @@ function mountModules(state: AssemblyState): void {
   state.fibers.push(ctx.plugin(storageSqliteModule, { file: RUNTIME_DB_FILE }));
   state.fibers.push(ctx.plugin(filesStoreModule, {}));
   state.fibers.push(ctx.plugin(sessionBuiltinModule, { file: RUNTIME_DB_FILE }));
+  if (state.config.messages.archive !== "off") {
+    state.fibers.push(
+      ctx.plugin(messagesBuiltinModule, {
+        file: RUNTIME_DB_FILE,
+        retentionDays: state.config.messages.retentionDays,
+        maxEntries: state.config.messages.maxEntries,
+        logger: state.hooks.logger,
+        secrets: [...state.hooks.secrets],
+      }),
+    );
+  }
   state.fibers.push(ctx.plugin(openAiCompatibleModule, providerConfig(state)));
   state.fibers.push(ctx.plugin(agentCommandModule, agentConfig(state)));
   if (state.config.stickerGallery.mode === "auto") {

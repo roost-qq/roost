@@ -7,6 +7,9 @@ export { RuntimeError, isRuntimeError, type RuntimeErrorCode } from "./errors.js
 export {
   DEFAULT_CHAT_BOT_ID,
   DEFAULT_DATA_DIR_LABEL,
+  DEFAULT_MESSAGES_ARCHIVE,
+  DEFAULT_MESSAGES_MAX_ENTRIES,
+  DEFAULT_MESSAGES_RETENTION_DAYS,
   DEFAULT_READY_TIMEOUT_MS,
   DEFAULT_STICKER_MAX_ENTRIES,
   DEFAULT_STICKER_MAX_PER_HOUR,
@@ -18,6 +21,8 @@ export {
   type FaceImagesMode,
   type FaceImagesRuntimeConfig,
   type LoadRuntimeConfigInput,
+  type MessagesArchiveMode,
+  type MessagesRuntimeConfig,
   type QqRuntimeConfig,
   type ResolvedRuntimeConfig,
   type RuntimeConfigOverrides,

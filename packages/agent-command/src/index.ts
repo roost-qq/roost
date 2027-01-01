@@ -2,7 +2,7 @@
 /**
  * @roost/agent-command — AstrBot-style command and conversation agent module.
  */
-export { agentCommandModule, SERVICE_NAME, METRICS_SERVICE, AGENT_SERVICE } from "./plugin.js";
+export { agentCommandModule, SERVICE_NAME, METRICS_SERVICE, AGENT_SERVICE, MESSAGE_DELIVERED_EVENT } from "./plugin.js";
 export type { AgentCommandService } from "./plugin.js";
 export { resolveConfig, DEFAULT_SYSTEM_PROMPT, DEFAULT_ERROR_REPLY, DEFAULT_SOURCE_CONTEXT_TEMPLATE } from "./config.js";
 export type {

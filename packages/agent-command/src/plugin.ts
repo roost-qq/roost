@@ -34,6 +34,7 @@ import { createLogSink, createMetrics, summarizeError, type AgentCommandMetrics,
 export const SERVICE_NAME = "agent-command";
 export const METRICS_SERVICE = "agent-command.metrics@1";
 export const AGENT_SERVICE = "agent@1";
+export const MESSAGE_DELIVERED_EVENT = "message.delivered";
 export interface AgentCommandService {
   readonly name: string;
   readonly version: string;
@@ -529,15 +530,15 @@ class AgentCommandRuntime {
     }
     this.log(context.event, fields);
   }
-  private async sendChunk(context: ChunkContext): Promise<"sent" | "failed" | "dropped"> {
+  private async sendChunk(context: ChunkContext): Promise<{ outcome: "sent" | "failed" | "dropped"; payload?: Record<string, unknown> }> {
     if (this.disposed) {
       this.dropRemaining({ ...context, event: "send-dropped" });
-      return "dropped";
+      return { outcome: "dropped" };
     }
     await this.pace(context.request.scopeId);
     if (this.disposed) {
       this.dropRemaining({ ...context, event: "send-dropped" });
-      return "dropped";
+      return { outcome: "dropped" };
     }
     const replyMessage = buildReplyMessage({
       source: context.request.source,
@@ -548,14 +549,15 @@ class AgentCommandRuntime {
       timestamp: this.config.now(),
     });
     try {
-      await context.request.adapter.send(replyMessage);
+      const sent = await context.request.adapter.send(replyMessage);
       this.metrics.inc("sent");
       this.lastSendAt.set(context.request.scopeId, this.config.now());
-      return "sent";
+      const payload = { platform: replyMessage.platform, botId: replyMessage.botId, scopeId: context.request.scopeId, channelType: replyMessage.channel.type, senderId: replyMessage.sender.id, senderRole: replyMessage.sender.role, externalId: sent?.id || replyMessage.id, content: context.chunk, timestamp: replyMessage.timestamp };
+      return { outcome: "sent", payload };
     } catch (error) {
       this.metrics.inc("sendErrors");
       this.dropRemaining({ ...context, event: "send-error", error });
-      return "failed";
+      return { outcome: "failed" };
     }
   }
   private async deliver(request: DeliveryRequest): Promise<DeliveryResult> {
@@ -568,11 +570,12 @@ class AgentCommandRuntime {
     // the body, so they are skipped before delivery (R-004 §7).
     const chunks = split.filter((chunk) => !isCleanupOnlyText(chunk));
     if (chunks.length === 0) return empty;
-    this.metrics.inc("replies");
-    this.metrics.inc("chunks", chunks.length);
+    this.metrics.inc("replies"); this.metrics.inc("chunks", chunks.length);
     let sentCount = 0;
+    const payloads: Array<Record<string, unknown>> = [];
     for (let index = 0; index < chunks.length; index += 1) {
-      const outcome = await this.sendChunk({ request, chunk: chunks[index]!, index, total: chunks.length });
+      const result = await this.sendChunk({ request, chunk: chunks[index]!, index, total: chunks.length });
+      const outcome = result.outcome;
       if (outcome !== "sent") {
         this.metrics.inc("replyFailed");
         this.log("reply-failed", {
@@ -584,9 +587,11 @@ class AgentCommandRuntime {
         });
         return { delivered: false, deliveredChunks: sentCount, totalChunks: chunks.length, status: outcome };
       }
+      if (result.payload) payloads.push(result.payload);
       sentCount += 1;
     }
     this.log("reply-sent", { messageId: request.source.id, scopeId: request.scopeId, chunks: sentCount });
+    for (const payload of payloads) { try { this.ctx.emit(MESSAGE_DELIVERED_EVENT, payload); } catch { /* listener failures must not affect delivery */ } }
     return { delivered: true, deliveredChunks: sentCount, totalChunks: chunks.length, status: "sent" };
   }
 }

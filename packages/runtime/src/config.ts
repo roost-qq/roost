@@ -13,12 +13,19 @@ export type AdapterId = "local" | "qq";
 export type FaceImagesMode = "auto" | "off";
 /** Vision negotiation for multimodal chat input (task 044). */
 export type AiVisionMode = "auto" | "off";
+/** Full message archive mode (`messages@1`); `auto` mounts the built-in archive. */
+export type MessagesArchiveMode = "auto" | "off";
 /** Optional sticker gallery module switch. */
 export type StickerGalleryMode = "off" | "auto";
 
 export const DEFAULT_CHAT_BOT_ID = "local-bot";
 export const DEFAULT_READY_TIMEOUT_MS = 15_000;
 export const DEFAULT_DATA_DIR_LABEL = "~/.roost";
+export const DEFAULT_MESSAGES_ARCHIVE: MessagesArchiveMode = "auto";
+export const DEFAULT_MESSAGES_RETENTION_DAYS = 90;
+export const DEFAULT_MESSAGES_MAX_ENTRIES = 100_000;
+export const MAX_MESSAGES_RETENTION_DAYS = 36_500;
+export const MAX_MESSAGES_ENTRIES = 10_000_000;
 export const DEFAULT_STICKER_MAX_PER_HOUR = 30;
 export const DEFAULT_STICKER_MAX_ENTRIES = 500;
 
@@ -43,6 +50,9 @@ export const RUNTIME_ENV_KEYS = [
   "ROOST_CHAT_BOT_ID",
   "ROOST_SYSTEM_PROMPT",
   "ROOST_READY_TIMEOUT_MS",
+  "ROOST_MESSAGES_ARCHIVE",
+  "ROOST_MESSAGES_RETENTION_DAYS",
+  "ROOST_MESSAGES_MAX_ENTRIES",
 ] as const;
 
 const KNOWN_ENV = new Set<string>(RUNTIME_ENV_KEYS);
@@ -69,6 +79,14 @@ export interface FaceImagesRuntimeConfig {
   size: number;
 }
 
+export interface MessagesRuntimeConfig {
+  archive: MessagesArchiveMode;
+  /** Days to retain archived messages; `0` disables age expiry. */
+  retentionDays: number;
+  /** Max archived rows; `0` disables the entry quota. */
+  maxEntries: number;
+}
+
 export interface StickerGalleryRuntimeConfig {
   mode: StickerGalleryMode;
   maxPerHour: number;
@@ -88,6 +106,9 @@ export interface RuntimeConfigSummary {
   aiVision: AiVisionMode;
   qqFaceImages: FaceImagesMode;
   qqFaceImageSize: number;
+  messagesArchive: MessagesArchiveMode;
+  messagesRetentionDays: number;
+  messagesMaxEntries: number;
   stickerGallery: StickerGalleryMode;
   stickerMaxPerHour: number;
   stickerMaxEntries: number;
@@ -107,6 +128,7 @@ export interface ResolvedRuntimeConfig {
   readyTimeoutMs: number;
   adapters: AdapterId[];
   faceImages: FaceImagesRuntimeConfig;
+  messages: MessagesRuntimeConfig;
   stickerGallery: StickerGalleryRuntimeConfig;
   summary: RuntimeConfigSummary;
 }
@@ -130,6 +152,9 @@ export interface RuntimeConfigOverrides {
   adapters: AdapterId[];
   faceImages: FaceImagesMode;
   faceImageSize: number;
+  messagesArchive: MessagesArchiveMode;
+  messagesRetentionDays: number;
+  messagesMaxEntries: number;
   stickerGallery: StickerGalleryMode;
   stickerMaxPerHour: number;
   stickerMaxEntries: number;
@@ -350,6 +375,50 @@ function buildFaceImageSize(value: unknown): number {
   return size;
 }
 
+function buildMessagesArchiveMode(value: unknown): MessagesArchiveMode {
+  if (value === undefined) return DEFAULT_MESSAGES_ARCHIVE;
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === "auto" || trimmed === "off") return trimmed;
+  }
+  invalid('ROOST_MESSAGES_ARCHIVE must be "auto" or "off"');
+}
+
+function buildMessagesRetentionDays(value: unknown): number {
+  if (value === undefined) return DEFAULT_MESSAGES_RETENTION_DAYS;
+  const days = parseInteger({ value, label: "ROOST_MESSAGES_RETENTION_DAYS", min: 0 });
+  if (days === undefined || days > MAX_MESSAGES_RETENTION_DAYS) {
+    invalid(`ROOST_MESSAGES_RETENTION_DAYS must be an integer between 0 and ${MAX_MESSAGES_RETENTION_DAYS}`);
+  }
+  return days;
+}
+
+function buildMessagesMaxEntries(value: unknown): number {
+  if (value === undefined) return DEFAULT_MESSAGES_MAX_ENTRIES;
+  const entries = parseInteger({ value, label: "ROOST_MESSAGES_MAX_ENTRIES", min: 0 });
+  if (entries === undefined || entries > MAX_MESSAGES_ENTRIES) {
+    invalid(`ROOST_MESSAGES_MAX_ENTRIES must be an integer between 0 and ${MAX_MESSAGES_ENTRIES}`);
+  }
+  return entries;
+}
+
+function buildMessagesConfig(
+  env: Record<string, string | undefined>,
+  overrides: Partial<RuntimeConfigOverrides>,
+): MessagesRuntimeConfig {
+  return {
+    archive: buildMessagesArchiveMode(
+      pick({ env, overrides, key: "ROOST_MESSAGES_ARCHIVE", field: "messagesArchive" }),
+    ),
+    retentionDays: buildMessagesRetentionDays(
+      pick({ env, overrides, key: "ROOST_MESSAGES_RETENTION_DAYS", field: "messagesRetentionDays" }),
+    ),
+    maxEntries: buildMessagesMaxEntries(
+      pick({ env, overrides, key: "ROOST_MESSAGES_MAX_ENTRIES", field: "messagesMaxEntries" }),
+    ),
+  };
+}
+
 function buildStickerGalleryMode(value: unknown): StickerGalleryMode {
   if (value === undefined) return "off";
   if (typeof value === "string") {
@@ -391,6 +460,9 @@ export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig,
     aiVision: config.ai.vision,
     qqFaceImages: config.faceImages.mode,
     qqFaceImageSize: config.faceImages.size,
+    messagesArchive: config.messages.archive,
+    messagesRetentionDays: config.messages.retentionDays,
+    messagesMaxEntries: config.messages.maxEntries,
     stickerGallery: config.stickerGallery.mode,
     stickerMaxPerHour: config.stickerGallery.maxPerHour,
     stickerMaxEntries: config.stickerGallery.maxEntries,
@@ -399,6 +471,7 @@ export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig,
       "storage-sqlite",
       "filestore",
       "session-builtin",
+      ...(config.messages.archive === "auto" ? ["messages-builtin"] : []),
       "ai-provider-openai-compatible",
       "agent-command",
       ...(config.stickerGallery.mode === "auto" ? ["sticker-gallery"] : []),
@@ -427,6 +500,7 @@ function resolveCommon(env: Record<string, string | undefined>, overrides: Parti
     }) ?? DEFAULT_READY_TIMEOUT_MS,
     adapters: resolveAdapters({ mode, value: overrides.adapters }),
     faceImages: buildFaceImages({ env, overrides }),
+    messages: buildMessagesConfig(env, overrides),
     stickerGallery: buildStickerGallery({ env, overrides }),
   };
 }
