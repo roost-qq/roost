@@ -113,13 +113,14 @@ export interface ExportItem {
 }
 export interface ImportedPutInput {
   kind: string; filename?: string; contentType: string; meta?: FileMeta; stream: ReadableStream<Uint8Array>; expectedSha256: string; signal?: AbortSignal;
+  usages: ReadonlyArray<{ refKind: string; refId: string }>; preserveUsages: boolean;
 }
+export interface ImportedPutResult { ref: FileRef; importedUsages: number }
 export interface ArchiveDeps {
   now: () => number; isClosed: () => boolean; maxMetaBytes: number;
   fetchVisiblePage: (input: { kind?: string; after?: { createdAt: number; id: string }; limit: number }) => ExportItem[];
   openRecordStream: (ref: FileRef, signal?: AbortSignal) => Promise<ReadableStream<Uint8Array>>;
-  putImported: (input: ImportedPutInput) => Promise<FileRef>;
-  retainImported: (ref: FileRef, refKind: string, refId: string) => Promise<void>;
+  putImported: (input: ImportedPutInput) => Promise<ImportedPutResult>;
 }
 type Cursor = { createdAt: number; id: string };
 const sliceChunkBytes = (value: Uint8Array): Uint8Array[] =>
@@ -271,23 +272,18 @@ async function readArchiveHeader(lines: NdjsonLineReader): Promise<void> {
   if (header.format !== FORMAT_NAME || header.version !== FORMAT_VERSION) failInvalid("filestore: unsupported archive format or version");
 }
 interface ImportProgress { importedAssets: number; importedUsages: number }
-async function retainUsages(deps: ArchiveDeps, ref: FileRef, usages: Array<{ refKind: string; refId: string }>): Promise<number> {
-  let count = 0;
-  for (const u of usages) { await deps.retainImported(ref, u.refKind, u.refId); count += 1; }
-  return count;
-}
 async function importOneEntry(deps: ArchiveDeps, lines: NdjsonLineReader, line: string, options: { preserveUsages: boolean; signal?: AbortSignal }): Promise<number> {
   const record = parseJsonObject(line, "entry");
   if (record.type !== "entry") throw archiveCorrupt("filestore: archive expected an entry record");
   const spec = parseEntrySpec({ obj: record, maxMetaBytes: deps.maxMetaBytes });
   let consumed = false;
   const stream = createEntryPayloadStream(lines, spec, (completed) => { consumed = completed; });
-  const ref = await deps.putImported({
+  const out = await deps.putImported({
     kind: spec.kind, filename: spec.filename, contentType: spec.contentType, meta: spec.meta, stream,
-    expectedSha256: spec.sha256, signal: options.signal,
+    expectedSha256: spec.sha256, signal: options.signal, usages: spec.usages, preserveUsages: options.preserveUsages,
   });
   if (!consumed) throw archiveCorrupt("filestore: import stream did not consume full asset payload");
-  return options.preserveUsages ? retainUsages(deps, ref, spec.usages) : 0;
+  return out.importedUsages;
 }
 async function runImportLoop(deps: ArchiveDeps, lines: NdjsonLineReader, options: { preserveUsages: boolean; signal?: AbortSignal }, progress: ImportProgress): Promise<void> {
   await readArchiveHeader(lines);

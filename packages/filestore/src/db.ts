@@ -115,17 +115,29 @@ export function insertFileAndAsset(db: HostDatabase, input: InsertAssetInput): b
 export const touchFileAccess = (db: HostDatabase, sha256: string, now: number): void => {
   db.run("UPDATE filestore_file SET last_access_at = ? WHERE sha256 = ?", [now, sha256]);
 };
-export const retainUsageRow = (db: HostDatabase, input: { owner: string; refKind: string; refId: string; assetId: string; now: number }): void => {
+export const retainUsageRow = (db: HostDatabase, input: { owner: string; refKind: string; refId: string; assetId: string; now: number }): number =>
   db.run(
     "INSERT INTO filestore_usage(owner, ref_kind, ref_id, asset_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(owner, ref_kind, ref_id, asset_id) DO NOTHING",
     [input.owner, input.refKind, input.refId, input.assetId, input.now],
-  );
-};
+  ).changes;
 export const releaseUsageRow = (db: HostDatabase, input: { owner: string; refKind: string; refId: string; assetId: string }): number =>
   db.run("DELETE FROM filestore_usage WHERE owner = ? AND ref_kind = ? AND ref_id = ? AND asset_id = ?", [input.owner, input.refKind, input.refId, input.assetId]).changes;
-export const listUsagesForAsset = (db: HostDatabase, assetId: string): Array<{ refKind: string; refId: string }> =>
-  db.all<{ ref_kind: string; ref_id: string }>("SELECT ref_kind, ref_id FROM filestore_usage WHERE asset_id = ? ORDER BY ref_kind ASC, ref_id ASC", [assetId])
+export interface UsageQueryFilter { owner?: string; allowedRefKinds?: readonly string[] }
+function usageWhere(assetId: string, filter: UsageQueryFilter): { clause: string; params: unknown[] } {
+  const parts = ["asset_id = ?"];
+  const params: unknown[] = [assetId];
+  if (filter.owner !== undefined) { parts.push("owner = ?"); params.push(filter.owner); }
+  if (filter.allowedRefKinds !== undefined) {
+    if (filter.allowedRefKinds.length === 0) parts.push("1 = 0");
+    else { parts.push(`ref_kind IN (${filter.allowedRefKinds.map(() => "?").join(", ")})`); params.push(...filter.allowedRefKinds); }
+  }
+  return { clause: parts.join(" AND "), params };
+}
+export const listUsagesForAsset = (db: HostDatabase, assetId: string, filter: UsageQueryFilter = {}): Array<{ refKind: string; refId: string }> => {
+  const { clause, params } = usageWhere(assetId, filter);
+  return db.all<{ ref_kind: string; ref_id: string }>(`SELECT ref_kind, ref_id FROM filestore_usage WHERE ${clause} ORDER BY ref_kind ASC, ref_id ASC`, params)
     .map((r) => ({ refKind: r.ref_kind, refId: r.ref_id }));
+};
 /** Caller wraps in `withTransaction`. Returns newly quarantined assets for event emission. */
 export function applyShaQuarantine(db: HostDatabase, input: { sha256: string; reason: string; now: number; blockHash: boolean }): QuarantinedAssetInfo[] {
   const fresh = db.all<{ id: string; kind: string; owner: string }>("SELECT id, kind, owner FROM filestore_asset WHERE sha256 = ? AND quarantined = 0", [input.sha256]);

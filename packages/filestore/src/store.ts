@@ -13,7 +13,7 @@ import { resolveAndCheckMime } from "./mime.js";
 import { deleteAssetIfUnreferenced, deleteFileIfUnreferenced, ensureFileStoreSchema, getAssetById, insertFileAndAsset, isShaBlacklisted, kindAggregates, listAssetRecords, listUnreferencedCandidates, listUsagesForAsset, releaseUsageRow, retainUsageRow, shaReferenceCounts, statsSummary, touchFileAccess, withTransaction, type AssetRecord, type SweepCandidateRow } from "./db.js";
 import { planSweep, type PlannedSweep } from "./retention.js";
 import { bytesToStream, cancelReaderBounded, closedError, combineSignals, peekPrefix, readWithAbort, releaseReader, wrapVerifyingStream } from "./stream.js";
-import { createExportStream, runImport, type ArchiveDeps, type ExportItem } from "./archive.js";
+import { createExportStream, runImport, type ArchiveDeps, type ExportItem, type ImportedPutInput, type ImportedPutResult } from "./archive.js";
 import { Sha256 } from "./sha256.js";
 import { assertHost, assertKindQuota, canSee, CORRUPT_QUARANTINE, MISSING_BLOB_QUARANTINE, mapError, newFileRef, resolveBackend, StoreCore, STRICT_QUARANTINE, trackPayloadStream } from "./core.js";
 const DEFAULT_IN_MEMORY_MAX_BYTES = 32 * 1024 * 1024;
@@ -21,6 +21,8 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 export interface FileStoreOptions extends FilesStoreConfig { host: HostApi; backend?: FileStoreBackend; backendKind?: string }
 export interface FileStore extends FilesStoreService { forScope(options: FileScopeOptions): FileStore }
 interface TrackState { sha: string; size: number; done: boolean }
+interface StageCommit { ref: FileRef; deduped: boolean; usagesInserted: number }
+type UsageInput = ReadonlyArray<{ refKind: string; refId: string }>;
 interface SweepCommitted { removedAssets: number; removedShas: string[]; freedBytes: number; now: number; deletedRows: Array<{ ref: FileRef; sha256: string; kind: string; owner: string }> }
 const permError = (m: string): FileStoreError => new FileStoreError(FILE_ERROR_CODES.PERMISSION_DENIED, m);
 const quarantineError = (m: string): FileStoreError => new FileStoreError(FILE_ERROR_CODES.QUARANTINED, m);
@@ -30,10 +32,8 @@ const isCoreClosed = (core: StoreCore): boolean => core.disposed || Boolean(core
 const isRecordBlocked = (core: StoreCore, record: AssetRecord): boolean => record.quarantined || core.isBlockedHash(record.sha256);
 const hasConsistentHash = (track: TrackState, res: BackendPutResult): boolean => track.done && res.key === track.sha && res.size === track.size && SHA256_RE.test(res.key);
 const isUnknownKindRejected = (s: ResolvedStoreSettings, kind: string): boolean => !s.isKnownKind(kind) && s.unknownKindPolicy === "reject";
-const isKindAllowedForPut = (input: { settings: ResolvedStoreSettings; isRoot: boolean; kind: string }): boolean =>
-  input.isRoot || input.settings.allowedKinds === undefined || input.settings.allowedKinds.includes(input.kind);
-const isScopeMismatch = (input: { settings: ResolvedStoreSettings; isRoot: boolean; scopeId?: string }): boolean =>
-  !input.isRoot && input.settings.scopeId !== undefined && input.scopeId !== undefined && input.scopeId !== input.settings.scopeId;
+const isKindAllowedForPut = (input: { settings: ResolvedStoreSettings; isRoot: boolean; kind: string }): boolean => input.isRoot || input.settings.allowedKinds === undefined || input.settings.allowedKinds.includes(input.kind);
+const isScopeMismatch = (input: { settings: ResolvedStoreSettings; isRoot: boolean; scopeId?: string }): boolean => !input.isRoot && input.settings.scopeId !== undefined && input.scopeId !== undefined && input.scopeId !== input.settings.scopeId;
 function assertPutKindAndScope(input: { settings: ResolvedStoreSettings; isRoot: boolean; kind: string; scopeId?: string }): void {
   if (isUnknownKindRejected(input.settings, input.kind)) failInvalid("filestore: unknown kind rejected by unknownKindPolicy");
   if (!isKindAllowedForPut(input)) throw permError("filestore: put kind is not in allowedKinds");
@@ -48,9 +48,7 @@ function assertTxInsertAllowed(core: StoreCore, sha256: string): void {
   if (core.isBlockedHash(sha256)) throw quarantineError("filestore: content is blacklisted");
 }
 async function stageCleanupFailed(input: { core: StoreCore; key: string; remove: boolean }): Promise<void> {
-  const shouldRemove = input.remove && SHA256_RE.test(input.key);
-  if (!shouldRemove) return;
-  await input.core.deleteBlobIfUnreferenced({ sha256: input.key, ignoreGrace: true });
+  if (input.remove && SHA256_RE.test(input.key)) await input.core.deleteBlobIfUnreferenced({ sha256: input.key, ignoreGrace: true });
 }
 async function cancelStageStreams(streams: { backend?: ReadableStream<Uint8Array>; peek?: ReadableStream<Uint8Array> }): Promise<void> {
   if (streams.backend) { await streams.backend.cancel().catch(() => undefined); return; }
@@ -76,8 +74,7 @@ function writeChunkAt(out: Uint8Array, offset: number, chunk: Uint8Array): numbe
   return offset + chunk.byteLength;
 }
 async function fillExactBuffer(input: { stream: ReadableStream<Uint8Array>; size: number; signal?: AbortSignal }): Promise<Uint8Array> {
-  const out = new Uint8Array(input.size);
-  const reader = input.stream.getReader();
+  const out = new Uint8Array(input.size), reader = input.stream.getReader();
   let offset = 0;
   try {
     for (;;) {
@@ -87,12 +84,8 @@ async function fillExactBuffer(input: { stream: ReadableStream<Uint8Array>; size
     }
     if (offset !== out.byteLength) throw integrityError("filestore: stream ended before expected byte count");
     return out;
-  } catch (error) {
-    await cancelReaderBounded(reader, error);
-    throw error;
-  } finally {
-    releaseReader(reader);
-  }
+  } catch (error) { await cancelReaderBounded(reader, error); throw error; }
+  finally { releaseReader(reader); }
 }
 async function computeStreamDigest(stream: ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<{ sha: string; bytes: number }> {
   const reader = stream.getReader();
@@ -106,29 +99,19 @@ async function computeStreamDigest(stream: ReadableStream<Uint8Array>, signal?: 
       hasher.update(value);
     }
     return { sha: hasher.digestHex(), bytes };
-  } finally {
-    await cancelReaderBounded(reader);
-    releaseReader(reader);
-  }
+  } finally { await cancelReaderBounded(reader); releaseReader(reader); }
 }
-const isRefKindDenied = (settings: ResolvedStoreSettings, isRoot: boolean, refKind: string): boolean =>
-  !isRoot && settings.allowedRefKinds !== undefined && !settings.allowedRefKinds.includes(refKind);
-const isSweepKindDenied = (input: { settings: ResolvedStoreSettings; isRoot: boolean; kind?: string }): boolean =>
-  !input.isRoot && input.kind !== undefined && input.settings.allowedKinds !== undefined && !input.settings.allowedKinds.includes(input.kind);
-function deleteSelectedAssetsTx(db: HostDatabase, selected: readonly SweepCandidateRow[]): SweepCandidateRow[] {
-  return selected.map((row) => ({ row, removed: deleteAssetIfUnreferenced(db, row.id) })).filter((a) => a.removed).map((a) => a.row);
-}
+const isRefKindDenied = (settings: ResolvedStoreSettings, isRoot: boolean, refKind: string): boolean => !isRoot && settings.allowedRefKinds !== undefined && !settings.allowedRefKinds.includes(refKind);
+const isSweepKindDenied = (input: { settings: ResolvedStoreSettings; isRoot: boolean; kind?: string }): boolean => !input.isRoot && input.kind !== undefined && input.settings.allowedKinds !== undefined && !input.settings.allowedKinds.includes(input.kind);
+const deleteSelectedAssetsTx = (db: HostDatabase, selected: readonly SweepCandidateRow[]): SweepCandidateRow[] => selected.map((row) => ({ row, removed: deleteAssetIfUnreferenced(db, row.id) })).filter((a) => a.removed).map((a) => a.row);
 function removeUnreferencedFilesTx(db: HostDatabase, removedRows: readonly SweepCandidateRow[], selected: readonly SweepCandidateRow[]): { removedShas: string[]; freedBytes: number } {
-  const sizes = new Map(selected.map((r) => [r.sha256, r.size] as const));
-  const shas = [...new Set(removedRows.map((r) => r.sha256))];
+  const sizes = new Map(selected.map((r) => [r.sha256, r.size] as const)), shas = [...new Set(removedRows.map((r) => r.sha256))];
   const done = shas.map((sha) => ({ sha, removed: deleteFileIfUnreferenced(db, sha), bytes: sizes.get(sha) ?? 0 })).filter((x) => x.removed);
   return { removedShas: done.map((x) => x.sha), freedBytes: done.reduce((sum, x) => sum + x.bytes, 0) };
 }
 function executeSweepTx(core: StoreCore, planFor: () => PlannedSweep): SweepCommitted {
   return withTransaction(core.db, () => {
-    const plan = planFor();
-    const removedRows = deleteSelectedAssetsTx(core.db, plan.selected);
-    const files = removeUnreferencedFilesTx(core.db, removedRows, plan.selected);
+    const plan = planFor(), removedRows = deleteSelectedAssetsTx(core.db, plan.selected), files = removeUnreferencedFilesTx(core.db, removedRows, plan.selected);
     return {
       removedAssets: removedRows.length, removedShas: files.removedShas, freedBytes: files.freedBytes, now: core.host.now(),
       deletedRows: removedRows.map((r) => ({ ref: r.id, sha256: r.sha256, kind: r.kind, owner: r.owner })),
@@ -148,15 +131,13 @@ class FileStoreImpl implements FileStore {
   private readonly settings: ResolvedStoreSettings;
   private readonly isRoot: boolean;
   constructor(core: StoreCore, settings: ResolvedStoreSettings, isRoot: boolean) { this.core = core; this.settings = settings; this.isRoot = isRoot; }
-  private ensureUsable(): void {
-    if (this.viewClosed || isCoreClosed(this.core)) throw closedError();
-  }
+  private ensureUsable(): void { if (this.viewClosed || isCoreClosed(this.core)) throw closedError(); }
   private async guard<T>(fn: () => Promise<T> | T): Promise<T> {
     try { return await fn(); } catch (error) { throw mapError(error, this.core); }
   }
   forScope(options: FileScopeOptions): FileStore {
     this.ensureUsable();
-    return new FileStoreImpl(this.core, resolveScopeBinding(this.settings, options), false);
+    return new FileStoreImpl(this.core, resolveScopeBinding(this.settings, options, this.isRoot), false);
   }
   private getAssetChecked(ref: unknown, allowQuarantined: boolean): AssetRecord {
     this.ensureUsable();
@@ -177,9 +158,10 @@ class FileStoreImpl implements FileStore {
     assertPutKindAndScope({ settings: this.settings, isRoot: this.isRoot, kind: input.kind, scopeId: input.scopeId });
     const policy = this.settings.policyFor(input.kind);
     assertKindQuota({ db: this.core.db, kind: input.kind, policy, incomingBytes: input.bytes ? input.bytes.byteLength : 0 });
-    return this.stageAndInsert(input, policy);
+    const out = await this.stageAndInsert(input, policy);
+    return { ref: out.ref, deduped: out.deduped };
   }
-  private async stageAndInsert(input: ValidatedPutInput, policy: KindRetention): Promise<PutResult> {
+  private async stageAndInsert(input: ValidatedPutInput, policy: KindRetention, usages: UsageInput = []): Promise<StageCommit> {
     const combined = combineSignals([input.signal, this.core.abort.signal]);
     const signal = combined.signal!;
     const source = input.bytes ? bytesToStream(input.bytes) : input.stream!;
@@ -202,27 +184,21 @@ class FileStoreImpl implements FileStore {
         const id = newFileRef({ host: this.core.host, sha256: key, counter: this.core.nextCounter() });
         const scopeId = orDefault(input.scopeId, this.settings.scopeId);
         const deduped = insertFileAndAsset(this.core.db, { id, kind: input.kind, filename: input.filename, contentType, sha256: key, size: bRes.size, owner: this.settings.owner, scopeId, metaJson: input.metaJson, now });
-        return { ref: id, deduped };
+        const usagesInserted = usages.reduce((n, u) => n + (retainUsageRow(this.core.db, { owner: this.settings.owner, refKind: u.refKind, refId: u.refId, assetId: id, now }) > 0 ? 1 : 0), 0);
+        return { ref: id, deduped, usagesInserted };
       });
       this.core.emit({ type: "created", ref: out.ref, sha256: key, kind: input.kind, at: now }, { kind: input.kind, owner: this.settings.owner });
       return out;
-    } catch (error) {
-      await stageCleanupFailed({ core: this.core, key, remove: removeOnFail });
-      throw error;
-    } finally {
-      await cancelStageStreams({ backend: backendStream, peek: peekStream });
-      combined.cleanup();
-    }
+    } catch (error) { await stageCleanupFailed({ core: this.core, key, remove: removeOnFail }); throw error; }
+    finally { await cancelStageStreams({ backend: backendStream, peek: peekStream }); combined.cleanup(); }
   }
   private async prepareVerifiedStream(record: AssetRecord, signal?: AbortSignal, onSettled?: () => void): Promise<ReadableStream<Uint8Array>> {
     const opened = await openBackendPayload(this.core, record.sha256, signal);
     if (!opened) { onSettled?.(); return failMissingOpened(this.core, record.sha256); }
     if (opened.size !== record.size) { onSettled?.(); return failSizeMismatchOpened(this.core, record, opened.stream); }
     const onCorrupt = () => this.core.quarantineSha(record.sha256, "integrity-mismatch", CORRUPT_QUARANTINE);
-    return wrapVerifyingStream({
-      stream: opened.stream, expectedSize: record.size, expectedSha256: record.sha256, signal, onCorrupt, onSettled,
-      isClosed: () => this.viewClosed || isCoreClosed(this.core), onRegisterCancel: (cancel) => this.core.registerStreamCancel(cancel),
-    });
+    return wrapVerifyingStream({ stream: opened.stream, expectedSize: record.size, expectedSha256: record.sha256, signal, onCorrupt, onSettled,
+      isClosed: () => this.viewClosed || isCoreClosed(this.core), onRegisterCancel: (cancel) => this.core.registerStreamCancel(cancel) });
   }
   private async openVerifiedStreamFor(record: AssetRecord, callerSignal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
     const combined = combineSignals([callerSignal, this.core.abort.signal]);
@@ -305,10 +281,7 @@ class FileStoreImpl implements FileStore {
   private async sweepExclusive(opts: { kind?: string; dryRun: boolean }): Promise<SweepResult> {
     this.ensureUsable();
     if (isSweepKindDenied({ settings: this.settings, isRoot: this.isRoot, kind: opts.kind })) throw permError("filestore: sweep kind is outside allowedKinds");
-    if (opts.dryRun) {
-      const p = this.planCurrentSweep(opts.kind);
-      return { removedFiles: p.removedFiles, removedAssets: p.removedAssets, freedBytes: p.freedBytes };
-    }
+    if (opts.dryRun) { const p = this.planCurrentSweep(opts.kind); return { removedFiles: p.removedFiles, removedAssets: p.removedAssets, freedBytes: p.freedBytes }; }
     const committed = executeSweepTx(this.core, () => this.planCurrentSweep(opts.kind));
     await Promise.all(committed.removedShas.map((sha) => this.core.deleteBlobIfUnreferenced({ sha256: sha, ignoreGrace: false })));
     if (this.isRoot) await this.core.reapOrphanBlobs();
@@ -324,24 +297,38 @@ class FileStoreImpl implements FileStore {
     return this.guard(async () => {
       const record = this.getAssetChecked(opts.ref, true);
       const opened = await openBackendPayload(this.core, record.sha256, opts.signal);
-      if (!opened) {
-        this.core.quarantineSha(record.sha256, "missing-blob", MISSING_BLOB_QUARANTINE);
-        return { ok: false, expectedSha256: record.sha256, actualSha256: "" };
-      }
+      if (!opened) { this.core.quarantineSha(record.sha256, "missing-blob", MISSING_BLOB_QUARANTINE); return { ok: false, expectedSha256: record.sha256, actualSha256: "" }; }
       const { sha: actualSha256, bytes } = await computeStreamDigest(opened.stream, opts.signal);
       const ok = bytes === record.size && opened.size === record.size && actualSha256 === record.sha256;
       if (!ok) this.core.quarantineSha(record.sha256, "integrity-mismatch", CORRUPT_QUARANTINE);
       return { ok, expectedSha256: record.sha256, actualSha256 };
     });
   }
+  private async importEntry(input: ImportedPutInput): Promise<ImportedPutResult> {
+    this.ensureUsable();
+    return this.core.runExclusive(() => this.guard(() => this.importEntryExclusive(input)));
+  }
+  private async importEntryExclusive(input: ImportedPutInput): Promise<ImportedPutResult> {
+    this.ensureUsable();
+    assertPutKindAndScope({ settings: this.settings, isRoot: this.isRoot, kind: input.kind, scopeId: undefined });
+    const usages = input.preserveUsages ? input.usages : [];
+    for (const u of usages) if (isRefKindDenied(this.settings, this.isRoot, u.refKind)) throw permError("filestore: refKind is not permitted for this handle");
+    const validated = validatePutOptions({ kind: input.kind, stream: input.stream, filename: input.filename, contentType: input.contentType, meta: input.meta, expectedSha256: input.expectedSha256, signal: input.signal }, this.settings.maxMetaBytes);
+    const policy = this.settings.policyFor(input.kind);
+    assertKindQuota({ db: this.core.db, kind: input.kind, policy, incomingBytes: 0 });
+    const out = await this.stageAndInsert(validated, policy, usages);
+    return { ref: out.ref, importedUsages: out.usagesInserted };
+  }
+  private exportUsagesFor(assetId: FileRef) {
+    return this.isRoot ? listUsagesForAsset(this.core.db, assetId) : listUsagesForAsset(this.core.db, assetId, { owner: this.settings.owner, allowedRefKinds: this.settings.allowedRefKinds });
+  }
   private archiveDeps(): ArchiveDeps {
     return {
       now: () => this.core.host.now(), maxMetaBytes: this.settings.maxMetaBytes,
       fetchVisiblePage: ({ kind, after, limit }) => listAssetRecords(this.core.db, { kind, after, limit, visibleOwner: this.isRoot ? undefined : this.settings.owner, allowedKinds: this.isRoot ? undefined : this.settings.allowedKinds })
-        .map((row): ExportItem => ({ ref: row.id, kind: row.kind, filename: row.filename, contentType: row.contentType, sha256: row.sha256, size: row.size, createdAt: row.createdAt, meta: row.meta, usages: listUsagesForAsset(this.core.db, row.id) })),
+        .map((row): ExportItem => ({ ref: row.id, kind: row.kind, filename: row.filename, contentType: row.contentType, sha256: row.sha256, size: row.size, createdAt: row.createdAt, meta: row.meta, usages: this.exportUsagesFor(row.id) })),
       openRecordStream: async (ref, signal) => this.openVerifiedStreamFor(this.getAssetChecked(ref, false), signal),
-      putImported: async (input) => (await this.put({ ...input })).ref,
-      retainImported: (ref, refKind, refId) => this.retain({ ref, refKind, refId }),
+      putImported: async (input) => this.importEntry(input),
       isClosed: () => this.viewClosed || isCoreClosed(this.core),
     };
   }
@@ -363,15 +350,13 @@ class FileStoreImpl implements FileStore {
     this.ensureUsable();
     if (typeof handler !== "function") failInvalid("filestore: onFileEvent handler must be a function");
     const unsub = this.core.subscribe(handler, this.isRoot ? undefined : (meta) => canSee({ settings: this.settings, isRoot: false, item: { kind: meta.kind ?? "", owner: meta.owner ?? "" } }));
-    const wrapped = () => { this.viewUnsubs.delete(wrapped); unsub(); };
-    this.viewUnsubs.add(wrapped);
+    const wrapped = () => { this.viewUnsubs.delete(wrapped); unsub(); }; this.viewUnsubs.add(wrapped);
     return wrapped;
   }
   dispose(): Promise<void> {
     if (this.isRoot) return this.core.dispose();
     if (this.viewClosed) return Promise.resolve();
-    this.viewClosed = true;
-    for (const unsub of [...this.viewUnsubs]) { try { unsub(); } catch { /* continue */ } }
+    this.viewClosed = true; for (const unsub of [...this.viewUnsubs]) { try { unsub(); } catch { /* continue */ } }
     this.viewUnsubs.clear();
     return Promise.resolve();
   }

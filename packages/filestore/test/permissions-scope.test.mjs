@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createFileStore } from "@roost/filestore";
 import {
-  C, FIX, collectStream, expectCode, expectSyncCode, withHarness, withRawDb,
+  C, FIX, collectStream, expectCode, expectSyncCode, exportText, parseNdjson, sha256Hex, withHarness, withRawDb,
 } from "./helpers.mjs";
 
 test("root handle defaults owner to runtime and exposes full operations", async () => {
@@ -48,9 +48,11 @@ test("put allowedKinds restriction and scopeId anti-forgery on scoped handles", 
 test("derived scope lists intersect with parent and can only narrow rights (never widen)", async () => {
   await withHarness({}, async ({ store }) => {
     const parent = store.forScope({ owner: "alice", allowedKinds: ["image", "audio"], allowQuarantine: false, allowSweep: false });
-    const child = parent.forScope({ owner: "alice", allowedKinds: ["image", "document"], allowQuarantine: true, allowSweep: true });
+    expectSyncCode({ run: () => parent.forScope({ owner: "alice", allowedKinds: ["image", "document"] }), code: C.PERMISSION_DENIED });
+    expectSyncCode({ run: () => parent.forScope({ owner: "alice", allowQuarantine: true }), code: C.PERMISSION_DENIED });
+    expectSyncCode({ run: () => parent.forScope({ owner: "alice", allowSweep: true }), code: C.PERMISSION_DENIED });
+    const child = parent.forScope({ owner: "alice", allowedKinds: ["image"] });
     await expectCode({ promise: child.put({ kind: "audio", bytes: FIX.mp3Id3 }), code: C.PERMISSION_DENIED });
-    await expectCode({ promise: child.put({ kind: "document", bytes: FIX.pdf }), code: C.PERMISSION_DENIED });
     const img = await child.put({ kind: "image", bytes: FIX.png });
     await expectCode({ promise: child.quarantine({ ref: img.ref, reason: "x" }), code: C.PERMISSION_DENIED });
     await expectCode({ promise: child.sweep(), code: C.PERMISSION_DENIED });
@@ -88,8 +90,8 @@ test("list visibility for scoped handles matches canSee including unrestricted k
     assert.deepEqual(new Set(await alice.list()), new Set([ownDoc.ref, bobImg, bobAudio]));
     const restricted = store.forScope({ owner: "alice", allowedKinds: ["image"] });
     assert.deepEqual(new Set(await restricted.list()), new Set([ownDoc.ref, bobImg]));
-    const narrowedEmpty = restricted.forScope({ owner: "alice", allowedKinds: ["document"] });
-    assert.deepEqual(await narrowedEmpty.list(), [ownDoc.ref], "empty allowedKinds intersection still shows own-owner assets");
+    const narrowedEmpty = restricted.forScope({ owner: "alice", allowedKinds: [] });
+    assert.deepEqual(await narrowedEmpty.list(), [ownDoc.ref], "empty allowedKinds subset still shows own-owner assets");
     await expectCode({ promise: narrowedEmpty.get(bobImg), code: C.PERMISSION_DENIED });
   });
 });
@@ -138,7 +140,9 @@ test("root handle with allowQuarantine:false / allowSweep:false also denied 007 
     const { ref } = await store.put({ kind: "temp", bytes: FIX.text });
     await expectCode({ promise: store.quarantine({ ref, reason: "x" }), code: C.PERMISSION_DENIED });
     await expectCode({ promise: store.sweep(), code: C.PERMISSION_DENIED });
-    const child = store.forScope({ owner: "alice", allowQuarantine: true, allowSweep: true });
+    expectSyncCode({ run: () => store.forScope({ owner: "alice", allowQuarantine: true }), code: C.PERMISSION_DENIED });
+    expectSyncCode({ run: () => store.forScope({ owner: "alice", allowSweep: true }), code: C.PERMISSION_DENIED });
+    const child = store.forScope({ owner: "alice" });
     await expectCode({ promise: child.quarantine({ ref, reason: "x" }), code: C.PERMISSION_DENIED });
     await expectCode({ promise: child.sweep(), code: C.PERMISSION_DENIED });
   });
@@ -192,14 +196,20 @@ test("scoped export contains only visible non-quarantined assets and import bind
     const archiveText = new TextDecoder().decode(await collectStream(expStream));
     assert.equal(archiveText.includes("bob-audio-marker"), false);
     assert.equal(archiveText.includes("audio"), false, "kind audio outside allowedKinds excluded from scoped export");
-    assert.equal(archiveText.includes("bob-msg"), true, "doc kind allowed in export even when owned by bob");
+    assert.equal(archiveText.includes("bob-msg"), false, "scoped export never leaks another owner's usage refKind/refId");
+    const entries = archiveText.trimEnd().split("\n").map((l) => JSON.parse(l)).filter((r) => r.type === "entry");
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].kind, "document", "doc kind allowed in export even when owned by bob");
+    assert.deepEqual(entries[0].usages, [], "bob-owned usage filtered out of alice scoped export");
 
     const aliceImp = store.forScope({ owner: "alice" });
     const res = await aliceImp.import(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(archiveText)); c.close(); } }));
     assert.equal(res.importedAssets, 1);
-    assert.equal(res.importedUsages, 1);
+    assert.equal(res.importedUsages, 0);
     const usageOwners = withRawDb({ dir }, (db) => db.all("SELECT DISTINCT owner AS o FROM filestore_usage WHERE ref_id = 'bob-msg'").map((r) => r.o));
-    assert.deepEqual(usageOwners.sort(), ["alice", "bob"], "imported usage is owned by importing handle alice, original bob usage untouched");
+    assert.deepEqual(usageOwners, ["bob"], "original bob usage untouched and no forged alice usage copied from filtered export");
+    const rootArchive = await exportText(store);
+    assert.equal(rootArchive.includes("bob-msg"), true, "root export remains unfiltered and still carries bob usage");
   });
 });
 
@@ -282,5 +292,157 @@ test("forScope on disposed root handle fails 010", async () => {
   await withHarness({}, async ({ store }) => {
     await store.dispose();
     expectSyncCode({ run: () => store.forScope({ owner: "late" }), code: C.STORE_CLOSED });
+  });
+});
+
+test("061 #54-03 derived handle cannot rebind owner: cross-owner read/list/stat/verify/export/release denied with state unchanged", async () => {
+  await withHarness({}, async ({ store, dir }) => {
+    const alice = store.forScope({ owner: "alice" });
+    const aliceDoc = await alice.put({ kind: "document", bytes: FIX.pdf });
+    await alice.retain({ ref: aliceDoc.ref, refKind: "message", refId: "a-msg-1" });
+    await alice.retain({ ref: aliceDoc.ref, refKind: "session", refId: "a-sess-1" });
+    const bob = store.forScope({ owner: "bob", allowedKinds: ["image"], allowedRefKinds: ["message"] });
+    await expectCode({ promise: bob.get(aliceDoc.ref), code: C.PERMISSION_DENIED });
+    await expectCode({ promise: bob.getBytes(aliceDoc.ref), code: C.PERMISSION_DENIED });
+    await expectCode({ promise: bob.stat(aliceDoc.ref), code: C.PERMISSION_DENIED });
+    await expectCode({ promise: bob.verify({ ref: aliceDoc.ref }), code: C.PERMISSION_DENIED });
+    assert.deepEqual(await bob.list(), []);
+    expectSyncCode({ run: () => bob.forScope({ owner: "alice" }), code: C.INVALID_INPUT });
+    assert.throws(() => bob.forScope({ owner: "alice" }), (e) => {
+      assert.equal(e.message.includes("alice"), false);
+      assert.equal(e.cause, undefined);
+      return true;
+    });
+    const bobDerived = bob.forScope({});
+    assert.notEqual(bobDerived, bob);
+    await expectCode({ promise: bobDerived.get(aliceDoc.ref), code: C.PERMISSION_DENIED });
+    const bobArchive = await exportText(bob);
+    assert.equal(parseNdjson(bobArchive).filter((r) => r.type === "entry").length, 0, "bob export excludes alice document");
+    assert.equal(bobArchive.includes(sha256Hex(FIX.pdf)), false);
+    await expectCode({ promise: bobDerived.release({ ref: aliceDoc.ref, refKind: "session", refId: "a-sess-1" }), code: C.PERMISSION_DENIED });
+    await bobDerived.release({ ref: aliceDoc.ref, refKind: "message", refId: "a-msg-1" });
+    assert.equal((await store.stat(aliceDoc.ref)).usageCount, 2, "alice usages unchanged after bob release attempts");
+    const owners = withRawDb({ dir }, (db) => db.all("SELECT owner, ref_kind AS rk FROM filestore_usage WHERE asset_id = ? ORDER BY ref_kind", [aliceDoc.ref]));
+    assert.deepEqual(owners.map((r) => [r.owner, r.rk]), [["alice", "message"], ["alice", "session"]]);
+    const rootAlice = store.forScope({ owner: "alice" });
+    assert.equal((await rootAlice.getBytes(aliceDoc.ref)).size, FIX.pdf.byteLength, "root may assign owner explicitly");
+    await rootAlice.release({ ref: aliceDoc.ref, refKind: "message", refId: "a-msg-1" });
+    assert.equal((await store.stat(aliceDoc.ref)).usageCount, 1, "root-assigned owner handle can release that owner's usage");
+  });
+});
+
+test("061 #54-03 multi-level derivation inherits owner and narrows monotonically", async () => {
+  await withHarness({}, async ({ store, dir }) => {
+    const alice = store.forScope({ owner: "alice" });
+    const aliceDoc = await alice.put({ kind: "document", bytes: FIX.pdf });
+    await alice.retain({ ref: aliceDoc.ref, refKind: "message", refId: "a-msg" });
+    const b = store.forScope({ owner: "bob", scopeId: "scope-B", allowedKinds: ["image", "audio"], allowedRefKinds: ["message"], allowQuarantine: true, allowSweep: false });
+    const b2 = b.forScope({ allowQuarantine: true });
+    const b3 = b2.forScope({ allowedKinds: ["image"], allowQuarantine: true });
+    expectSyncCode({ run: () => b3.forScope({ owner: "alice" }), code: C.INVALID_INPUT });
+    for (const bad of [
+      () => b3.forScope({ allowedKinds: ["image", "audio"] }),
+      () => b3.forScope({ allowedKinds: ["document"] }),
+      () => b3.forScope({ allowedRefKinds: ["message", "session"] }),
+      () => b3.forScope({ allowSweep: true }),
+      () => b2.forScope({ allowSweep: true }),
+      () => b3.forScope({ scopeId: "scope-C" }),
+    ]) expectSyncCode({ run: bad, code: C.PERMISSION_DENIED });
+    await expectCode({ promise: b3.put({ kind: "audio", bytes: FIX.mp3Id3 }), code: C.PERMISSION_DENIED });
+    const img = await b3.put({ kind: "image", bytes: FIX.png });
+    const row = withRawDb({ dir }, (db) => db.get("SELECT owner, scope_id AS scope FROM filestore_asset WHERE id = ?", [img.ref]));
+    assert.deepEqual([row.owner, row.scope], ["bob", "scope-B"], "owner and scopeId inherited through derivation chain");
+    await expectCode({ promise: b3.get(aliceDoc.ref), code: C.PERMISSION_DENIED });
+    assert.deepEqual(await b3.list(), [img.ref]);
+    await expectCode({ promise: b3.release({ ref: aliceDoc.ref, refKind: "session", refId: "a-msg" }), code: C.PERMISSION_DENIED });
+    await b3.release({ ref: aliceDoc.ref, refKind: "message", refId: "a-msg" });
+    assert.equal((await store.stat(aliceDoc.ref)).usageCount, 1, "multi-level derived release cannot touch alice usage");
+    await b3.quarantine({ ref: img.ref, reason: "retained permission" });
+    assert.equal((await store.stat(img.ref)).quarantined, true);
+  });
+});
+
+test("061 #54-03 permission narrowing matrix across all scope dimensions and parent handle unaffected", async () => {
+  await withHarness({}, async ({ store }) => {
+    const parent = store.forScope({ owner: "alice", allowedKinds: ["image", "audio"], allowedRefKinds: ["message", "session"], allowQuarantine: true, allowSweep: true });
+    const child = parent.forScope({ owner: "alice", allowedKinds: ["image"], allowedRefKinds: ["message"], allowQuarantine: false, allowSweep: false });
+    const img = await child.put({ kind: "image", bytes: FIX.png });
+    await expectCode({ promise: child.put({ kind: "audio", bytes: FIX.mp3Id3 }), code: C.PERMISSION_DENIED });
+    await expectCode({ promise: child.retain({ ref: img.ref, refKind: "session", refId: "s1" }), code: C.PERMISSION_DENIED });
+    await child.retain({ ref: img.ref, refKind: "message", refId: "m1" });
+    await expectCode({ promise: child.quarantine({ ref: img.ref, reason: "x" }), code: C.PERMISSION_DENIED });
+    await expectCode({ promise: child.sweep(), code: C.PERMISSION_DENIED });
+    const retained = parent.forScope({ owner: "alice", allowQuarantine: true, allowSweep: true });
+    const audio = await parent.put({ kind: "audio", bytes: FIX.mp3Id3 });
+    await parent.retain({ ref: audio.ref, refKind: "session", refId: "s-parent" });
+    assert.equal((await parent.sweep({ dryRun: true })).removedAssets, 0);
+    assert.equal((await parent.getBytes(audio.ref)).size, FIX.mp3Id3.byteLength, "old parent handle keeps full rights after children derived");
+    const own2 = await retained.put({ kind: "image", bytes: FIX.jpeg });
+    await retained.quarantine({ ref: own2.ref, reason: "allowed" });
+    assert.equal((await store.stat(own2.ref)).quarantined, true);
+  });
+});
+
+test("061 #54-03 unrestricted root scope can narrow allowedKinds/refKinds and empty lists deny all", async () => {
+  await withHarness({}, async ({ store }) => {
+    const open = store.forScope({ owner: "alice" });
+    const doc = await open.put({ kind: "document", bytes: FIX.pdf });
+    await open.retain({ ref: doc.ref, refKind: "session", refId: "s1" });
+    const bobDoc = await store.forScope({ owner: "bob" }).put({ kind: "document", bytes: FIX.pdf });
+    const narrowed = open.forScope({ owner: "alice", allowedKinds: ["image"], allowedRefKinds: ["message"] });
+    await expectCode({ promise: narrowed.put({ kind: "document", bytes: FIX.pdf }), code: C.PERMISSION_DENIED });
+    const img = await narrowed.put({ kind: "image", bytes: FIX.png });
+    await expectCode({ promise: narrowed.retain({ ref: img.ref, refKind: "session", refId: "s2" }), code: C.PERMISSION_DENIED });
+    await narrowed.retain({ ref: img.ref, refKind: "message", refId: "m2" });
+    assert.equal((await narrowed.getBytes(doc.ref)).size, FIX.pdf.byteLength, "own-owner asset stays visible");
+    await expectCode({ promise: narrowed.get(bobDoc.ref), code: C.PERMISSION_DENIED });
+    const none = open.forScope({ owner: "alice", allowedKinds: [], allowedRefKinds: [] });
+    await expectCode({ promise: none.put({ kind: "image", bytes: FIX.png }), code: C.PERMISSION_DENIED });
+    await expectCode({ promise: none.retain({ ref: doc.ref, refKind: "message", refId: "m3" }), code: C.PERMISSION_DENIED });
+    assert.deepEqual(new Set(await none.list()), new Set([doc.ref, img.ref]), "empty allowedKinds still shows own-owner assets");
+    const noneEntries = parseNdjson(await exportText(none)).filter((r) => r.type === "entry");
+    assert.equal(noneEntries.length, 2);
+    assert.ok(noneEntries.every((e) => e.usages.length === 0), "empty allowedRefKinds filters every usage from scoped export");
+    const openDoc = await open.put({ kind: "document", bytes: FIX.pdf });
+    await open.retain({ ref: openDoc.ref, refKind: "session", refId: "s-open" });
+    assert.equal((await open.stat(openDoc.ref)).usageCount, 1, "old open handle unaffected by child narrowing");
+  });
+});
+
+test("061 #54-03 derived scope validation rejects malformed owner/lists/flags and inherits omitted owner", async () => {
+  await withHarness({}, async ({ store, dir }) => {
+    expectSyncCode({ run: () => store.forScope({}), code: C.INVALID_INPUT });
+    const parent = store.forScope({ owner: "carol", allowedKinds: ["image"] });
+    const inherited = parent.forScope({});
+    const img = await inherited.put({ kind: "image", bytes: FIX.png });
+    const row = withRawDb({ dir }, (db) => db.get("SELECT owner FROM filestore_asset WHERE id = ?", [img.ref]));
+    assert.equal(row.owner, "carol");
+    for (const bad of [
+      () => parent.forScope({ owner: "bad owner" }),
+      () => parent.forScope({ owner: 123 }),
+      () => parent.forScope({ allowedKinds: "image" }),
+      () => parent.forScope({ allowedKinds: ["BAD"] }),
+      () => parent.forScope({ allowedRefKinds: "message" }),
+      () => parent.forScope({ allowQuarantine: "yes" }),
+      () => parent.forScope({ allowSweep: 1 }),
+      () => parent.forScope({ extra: true }),
+    ]) expectSyncCode({ run: bad, code: C.INVALID_INPUT });
+    expectSyncCode({ run: () => parent.forScope({ owner: "dave" }), code: C.INVALID_INPUT });
+  });
+});
+
+test("061 #54-03 derived handle retains full own-asset lifecycle within narrowed rights", async () => {
+  await withHarness({}, async ({ store }) => {
+    const base = store.forScope({ owner: "erin", allowedKinds: ["image", "document"], allowedRefKinds: ["message", "session"] });
+    const leaf = base.forScope({ allowedKinds: ["document"], allowedRefKinds: ["message"] });
+    const { ref } = await leaf.put({ kind: "document", bytes: FIX.pdf, filename: "leaf.pdf", meta: { _v: 1 } });
+    await leaf.retain({ ref, refKind: "message", refId: "m-leaf" });
+    assert.equal((await leaf.stat(ref)).usageCount, 1);
+    assert.equal((await leaf.getBytes(ref)).size, FIX.pdf.byteLength);
+    assert.deepEqual(await leaf.list(), [ref]);
+    assert.equal((await leaf.verify({ ref })).ok, true);
+    await leaf.release({ ref, refKind: "message", refId: "m-leaf" });
+    assert.equal((await leaf.stat(ref)).usageCount, 0);
+    await expectCode({ promise: leaf.retain({ ref, refKind: "session", refId: "s-leaf" }), code: C.PERMISSION_DENIED });
   });
 });

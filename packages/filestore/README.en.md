@@ -4,7 +4,7 @@ title: "@roost/filestore file storage foundation (files.store@1)"
 lang: en
 type: readme
 status: active
-updated: 2027-01-01
+updated: 2027-01-02
 tags: [filestore, storage, cas, files-store, security]
 summary: Default files.store@1 implementation over content-addressed blobs and a SQLite three-table index, with usage-pinned retention, per-kind TTL/quota, quarantine anti-replay, scoped permissions and streaming I/O.
 related: [PKG-FILESTORE]
@@ -78,7 +78,7 @@ Migrations are recorded in `roost_schema_migrations` for `module = 'filestore'` 
 | `owner` | `"runtime"` | Root handle principal, `/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/` |
 | `scopeId` | unset | Bound scope (e.g. a `resolveScopeId` `scp2_...` id, whose encoding must be valid); also any 1–200 char control-free identifier |
 | `allowedKinds` / `allowedRefKinds` | unset | Allowlist arrays applied to scoped views |
-| `allowQuarantine` / `allowSweep` | root `true`, scoped `false` | Scoped views can only enable what the parent already allows |
+| `allowQuarantine` / `allowSweep` | root `true`, scoped `false` | Scoped views default to denied; a derived handle may request `true` only when the parent already allows it, otherwise `007` (never widens) |
 | `defaultKindPolicy` | `{}` | Overrides applied to every kind on top of built-in defaults |
 | `kinds` | `{}` | Per-kind overrides keyed by `/^[a-z][a-z0-9-]{0,63}$/`; precedence: built-in < `defaultKindPolicy` < `kinds[kind]` |
 | `unknownKindPolicy` | `"temp"` | Unknown well-formed kinds use the `temp` fallback (plus `kinds[kind]` if present), or `"reject"` to refuse new `put` (existing `get`/`sweep` still work) |
@@ -119,9 +119,9 @@ All cross-module `FilesStoreService` methods return Promises:
 - `sweep({ kind?, dryRun? })` → `{ removedFiles, removedAssets, freedBytes }`: assets with `usageCount > 0` are never evicted by TTL/quota; among unreferenced assets, quarantined ones are immediate candidates and ordinary ones are evicted by TTL or oldest-first for quota. `file` rows and physical blobs are deleted only when no `asset` references them. `dryRun` has zero side effects and matches a subsequent real run on unchanged state. `put` over quota fails with `006` and compensates by removing its newly created unreferenced blob — it never implicitly evicts other assets. Quotas never block `sweep`/`release`/`quarantine`.
 - `stats()` → `{ files, assets, usages, bytes, perKind: { [kind]: { count, bytes } } }` (payload byte accounting).
 - `verify({ ref, signal? })` → `{ ok, expectedSha256, actualSha256 }` (forensic check even on quarantined assets, no bytes returned); missing blob returns `{ ok: false, actualSha256: "" }` and marks the asset quarantined without blacklisting the hash so re-upload repair stays possible.
-- `export({ kind?, limit?, signal? })` / `import(stream, { preserveUsages?, signal? })`: streaming NDJSON (`roost.filestore-export` v1), strict `entry → bytes* → end` state machine, 4 MiB line cap, ≤64 KiB raw chunks in canonical base64. Import recreates `usage` under the importing handle's `owner` (`preserveUsages` defaults to true). Entries are individually atomic and the batch is not rolled back as a whole: when entry N fails, the error message appends only the integer count of fully imported assets. Archive `entry` rows carrying `owner` or unknown keys are rejected with `002`.
+- `export({ kind?, limit?, signal? })` / `import(stream, { preserveUsages?, signal? })`: streaming NDJSON (`roost.filestore-export` v1), strict `entry → bytes* → end` state machine, 4 MiB line cap, ≤64 KiB raw chunks in canonical base64. A scoped `export` includes only assets visible to that handle and non-quarantined, and each entry's `usages` keeps only rows with `usage.owner === handle.owner` and `refKind ∈ allowedRefKinds` (when set), never leaking another owner's refKind or raw refId; root export remains complete. Import first pre-checks per-entry permissions (`allowedKinds`/`unknownKindPolicy` for `kind`, `allowedRefKinds` for every usage), then inserts the `asset` and all `usage` rows in one transaction; any failure rolls back that entry and removes newly written unreferenced blobs/temp files, leaving no file, asset or usage row behind. Returned `importedUsages` counts actual newly inserted distinct usage rows. Import recreates `usage` under the importing handle's `owner` (`preserveUsages` defaults to true; `false` skips usage rows and their refKind checks). Entries are individually atomic and the batch is not rolled back as a whole: when entry N fails, the error message appends only the integer count of fully imported assets. Archive `entry` rows carrying `owner` or unknown keys are rejected with `002`.
 - `onFileEvent(handler)` → `Promise<() => void>`: synchronous callback list for `created` / `deleted` / `quarantined` / `swept` (`swept` carries aggregate counts only, no `ref`), with subscriber error isolation.
-- `forScope(options)` → restricted view sharing the same underlying store; view `dispose()` closes only that view and unsubscribes its listeners, whereas root `dispose()` closes the shared store and connection (root `dispose()` is idempotent and returns the same Promise).
+- `forScope(options)` → restricted view sharing the same underlying store; view `dispose()` closes only that view and unsubscribes its listeners, whereas root `dispose()` closes the shared store and connection (root `dispose()` is idempotent and returns the same Promise). Only the root handle may assign `owner`; a derived handle inherits the parent `owner` when omitted and rejects an explicit different `owner` with `002`. Every permission dimension can only stay the same or narrow along the derivation chain: `allowedKinds`/`allowedRefKinds` must be subsets of the parent sets, `allowQuarantine`/`allowSweep` cannot be requested as `true` when the parent is `false`, and a bound `scopeId` cannot change; widening attempts fail with `007`, and existing handles keep their permissions and usage counts unaffected.
 - `dispose()`: blocks new calls (`010`), aborts in-flight work, bounded-cancels active streams and waits for in-flight tasks to clean staging files before closing backend and database.
 
 ### Scoped permission summary
@@ -132,7 +132,8 @@ All cross-module `FilesStoreService` methods return Promises:
 - `get`/`getBytes`/`stat`/`verify`: visible when `kind ∈ allowedKinds` (or no `allowedKinds` set) or `asset.owner === handle.owner`; existing but forbidden assets return `007`, nonexistent ones `003`.
 - `retain`/`release`: operate only on `usage` rows with `usage.owner === handle.owner` and `refKind ∈ allowedRefKinds` (when set); modules can never release another owner's pins.
 - `quarantine`/`sweep`: denied by default (`007`); when explicitly granted, scoped `sweep` only evicts unreferenced candidates owned by `handle.owner` (quota totals measured for that owner).
-- `list`/`export`: include only visible, non-quarantined assets; `import` assigns assets and `usage` rows to the importing handle's `owner`.
+- `list`/`export`: include only visible, non-quarantined assets; scoped `export` keeps only the handle owner's usages with allowed `refKind` values while root export includes all usages; `import` assigns assets and `usage` rows to the importing handle's `owner` and enforces its `allowedKinds`/`allowedRefKinds`.
+- `forScope` derivation: only the root handle assigns `owner`; derived handles inherit the parent `owner`, a different explicit `owner` fails `002`, and every permission dimension may only narrow (widening fails `007`).
 - `onFileEvent`: delivers `created`/`deleted`/`quarantined` only for visible assets; aggregate `swept` events are delivered to every subscriber.
 
 ## MIME, filename and `meta` boundaries

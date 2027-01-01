@@ -180,19 +180,35 @@ export function resolveStoreSettings(raw: FilesStoreConfig | Record<string, unkn
 function narrowNameList(input: { value: unknown; label: string; fn: (v: unknown) => string; base?: readonly string[] }): readonly string[] | undefined {
   const list = validateNameList({ value: input.value, label: input.label, validator: input.fn });
   if (list === undefined) return input.base;
-  return input.base === undefined ? list : Object.freeze(list.filter((x) => input.base!.includes(x)));
+  if (input.base !== undefined && !list.every((x) => input.base!.includes(x))) {
+    throw new FileStoreError(FILE_ERROR_CODES.PERMISSION_DENIED, `filestore: derived ${input.label} cannot widen parent permissions`);
+  }
+  return list;
+}
+function resolveScopedOwner(parent: ResolvedStoreSettings, raw: unknown, isRoot: boolean): string {
+  if (raw === undefined) {
+    if (isRoot) failInvalid("filestore: scope owner is required");
+    return parent.owner;
+  }
+  const owner = validateOwner(raw);
+  if (!isRoot && owner !== parent.owner) throw new FileStoreError(FILE_ERROR_CODES.INVALID_INPUT, "filestore: derived handle cannot change owner");
+  return owner;
+}
+function resolveScopedFlag(input: { value: unknown; label: string; parent: boolean }): boolean {
+  const requested = optionalBoolean({ value: input.value, label: input.label });
+  if (requested === true && !input.parent) throw new FileStoreError(FILE_ERROR_CODES.PERMISSION_DENIED, `filestore: derived ${input.label} cannot widen parent permissions`);
+  return requested === true;
 }
 /** Resolves a scoped view binding relative to its parent handle (can only narrow rights). */
-export function resolveScopeBinding(parent: ResolvedStoreSettings, raw: FileScopeOptions): ResolvedStoreSettings {
+export function resolveScopeBinding(parent: ResolvedStoreSettings, raw: FileScopeOptions, isRoot = false): ResolvedStoreSettings {
   const r = assertPlainRecord(raw, "scope");
   assertAllowedKeys(r, ["owner", "scopeId", "allowedKinds", "allowedRefKinds", "allowQuarantine", "allowSweep"], "scope");
   const scopeId = r.scopeId === undefined ? parent.scopeId : validateScopeId(r.scopeId);
-  const forbidden = parent.scopeId !== undefined && scopeId !== parent.scopeId;
-  if (forbidden) throw new FileStoreError(FILE_ERROR_CODES.PERMISSION_DENIED, "filestore: cannot derive handle outside bound scopeId");
+  if (parent.scopeId !== undefined && scopeId !== parent.scopeId) throw new FileStoreError(FILE_ERROR_CODES.PERMISSION_DENIED, "filestore: cannot derive handle outside bound scopeId");
   const out: ResolvedStoreSettings = {
-    ...parent, owner: validateOwner(r.owner),
-    allowQuarantine: orDefault(optionalBoolean({ value: r.allowQuarantine, label: "allowQuarantine" }), false) && parent.allowQuarantine,
-    allowSweep: orDefault(optionalBoolean({ value: r.allowSweep, label: "allowSweep" }), false) && parent.allowSweep,
+    ...parent, owner: resolveScopedOwner(parent, r.owner, isRoot),
+    allowQuarantine: resolveScopedFlag({ value: r.allowQuarantine, label: "allowQuarantine", parent: parent.allowQuarantine }),
+    allowSweep: resolveScopedFlag({ value: r.allowSweep, label: "allowSweep", parent: parent.allowSweep }),
   };
   assignOptional(out, "scopeId", scopeId);
   if (scopeId === undefined) delete (out as Partial<ResolvedStoreSettings>).scopeId;
