@@ -6,7 +6,9 @@
  */
 import { createContext, type Context, type Fiber, type Kernel, type ModuleDefinition } from "@roost/kernel";
 import { CONTRACTS, type AdapterBot, type Message } from "@roost/sdk";
-import { createNodeHostRuntime, type NodeHostRuntime } from "@roost/host-node";
+import { attachNodeFileBackend, createNodeHostRuntime, type NodeHostRuntime } from "@roost/host-node";
+import { filesStoreModule } from "@roost/filestore";
+import { stickerGalleryModule } from "@roost/sticker-gallery";
 import { storageSqliteModule } from "@roost/storage-sqlite";
 import { sessionBuiltinModule } from "@roost/session-builtin";
 import { openAiCompatibleModule, type OpenAiCompatibleConfig } from "@roost/ai-provider-openai-compatible";
@@ -212,12 +214,23 @@ function agentConfig(state: AssemblyState): AgentCommandConfig {
 
 function mountModules(state: AssemblyState): void {
   const { ctx, hostRuntime } = state;
-  ctx.provide(CONTRACTS.host, hostRuntime.host);
+  ctx.provide(CONTRACTS.host, attachNodeFileBackend(hostRuntime.host));
   ctx.effect(() => () => hostRuntime.closeAll());
   state.fibers.push(ctx.plugin(storageSqliteModule, { file: RUNTIME_DB_FILE }));
+  state.fibers.push(ctx.plugin(filesStoreModule, {}));
   state.fibers.push(ctx.plugin(sessionBuiltinModule, { file: RUNTIME_DB_FILE }));
   state.fibers.push(ctx.plugin(openAiCompatibleModule, providerConfig(state)));
   state.fibers.push(ctx.plugin(agentCommandModule, agentConfig(state)));
+  if (state.config.stickerGallery.mode === "auto") {
+    state.fibers.push(ctx.plugin(stickerGalleryModule, {
+      mode: "auto",
+      limits: {
+        maxPerHour: state.config.stickerGallery.maxPerHour,
+        maxEntries: state.config.stickerGallery.maxEntries,
+      },
+      logger: state.hooks.logger,
+    }));
+  }
   for (const id of state.adapters) {
     const plan = adapterPlan(state, id);
     state.fibers.push(ctx.plugin(plan.module, plan.config));

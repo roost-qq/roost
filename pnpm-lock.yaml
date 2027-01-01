@@ -360,6 +360,9 @@ importers:
       '@roost/ai-provider-openai-compatible':
         specifier: workspace:*
         version: link:../ai-provider-openai-compatible
+      '@roost/filestore':
+        specifier: workspace:*
+        version: link:../filestore
       '@roost/host-node':
         specifier: workspace:*
         version: link:../host-node
@@ -375,6 +378,9 @@ importers:
       '@roost/session-builtin':
         specifier: workspace:*
         version: link:../session-builtin
+      '@roost/sticker-gallery':
+        specifier: workspace:*
+        version: link:../sticker-gallery
       '@roost/storage-sqlite':
         specifier: workspace:*
         version: link:../storage-sqlite
@@ -392,6 +398,22 @@ importers:
         specifier: workspace:*
         version: link:../sdk
     devDependencies:
+      '@roost/host-node':
+        specifier: workspace:*
+        version: link:../host-node
+
+  packages/sticker-gallery:
+    dependencies:
+      '@roost/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@roost/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+    devDependencies:
+      '@roost/filestore':
+        specifier: workspace:*
+        version: link:../filestore
       '@roost/host-node':
         specifier: workspace:*
         version: link:../host-node

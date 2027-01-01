@@ -8,6 +8,8 @@ export {
   DEFAULT_CHAT_BOT_ID,
   DEFAULT_DATA_DIR_LABEL,
   DEFAULT_READY_TIMEOUT_MS,
+  DEFAULT_STICKER_MAX_ENTRIES,
+  DEFAULT_STICKER_MAX_PER_HOUR,
   RUNTIME_ENV_KEYS,
   buildRuntimeSummary,
   loadRuntimeConfig,
@@ -21,6 +23,8 @@ export {
   type RuntimeConfigOverrides,
   type RuntimeConfigSummary,
   type RuntimeMode,
+  type StickerGalleryMode,
+  type StickerGalleryRuntimeConfig,
 } from "./config.js";
 export {
   LOCAL_ADAPTER_SERVICE,
