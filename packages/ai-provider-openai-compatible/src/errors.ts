@@ -51,6 +51,10 @@ export function redactText(text: string, secrets: readonly string[]): string {
   for (const secret of secrets) {
     if (secret.length > 0 && out.includes(secret)) out = out.split(secret).join("***");
   }
+  // Task 044: multimodal payloads must never leak through any error surface
+  // (R-009): strip self-contained data URLs (base64 image bytes) first so a
+  // server echo of the request body is reduced to a bounded placeholder.
+  out = out.replace(DATA_URL_PATTERN, "data:***redacted***");
   out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer ***");
   out = out.replace(/\bBasic\s+[A-Za-z0-9._~+/=-]+/gi, "Basic ***");
   out = out.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-***");
@@ -63,6 +67,8 @@ export function redactText(text: string, secrets: readonly string[]): string {
   out = out.replace(CREDENTIAL_KEY_VALUE_PATTERN, "$1$2***");
   return out;
 }
+
+const DATA_URL_PATTERN = /data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]{64,}/gi;
 
 const CREDENTIAL_KEY_NAMES =
   "api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|key|authorization|proxy-authorization|cookie";

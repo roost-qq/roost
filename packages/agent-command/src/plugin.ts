@@ -24,6 +24,7 @@ import {
 } from "@roost/sdk";
 import { buildReplyMessage, splitReply, toPlainText, truncateReply } from "@roost/agent-core";
 import { resolveConfig, type AgentCommandConfig, type ResolvedConfig } from "./config.js";
+import { resolveTurnParts } from "./attachments.js";
 import { decideTrigger, type TriggerResult } from "./trigger.js";
 import { checkAccess, createGroupSwitchStore, isPrivileged, type ActorIdentity, type GroupSwitchStore, type GroupSwitchTarget } from "./access.js";
 import { buildChatMessages, buildSourceContext, resolveMessageScope } from "./context.js";
@@ -369,6 +370,9 @@ class AgentCommandRuntime {
         ? buildSourceContext({ message: turn.message, template: this.config.sourceContext.template })
         : undefined,
     });
+    // Task 044: current-turn attachments become multimodal parts on the last
+    // (current) user message only; history/storage/logs keep text placeholders.
+    await this.attachTurnParts(turn, messages);
     if (this.disposed) {
       this.ignore({ reason: "disposed", message: turn.message });
       return;
@@ -387,6 +391,24 @@ class AgentCommandRuntime {
     const delivery = await this.deliver({ text: formatted, source: turn.message, adapter: turn.adapter, capabilities: turn.capabilities, scopeId: turn.scopeId, quote: this.config.output.quote });
     if (!delivery.delivered) return;
     await this.appendTurn(turn, result);
+  }
+  private async attachTurnParts(turn: TurnContext, messages: ChatMessage[]): Promise<void> {
+    try {
+      const resolved = await resolveTurnParts({
+        ctx: this.ctx,
+        message: turn.message,
+        config: this.config.attachments,
+        log: this.log,
+        messageId: turn.message.id,
+      });
+      if (resolved === undefined) return;
+      const current = messages[messages.length - 1];
+      if (current === undefined || current.role !== "user") return;
+      current.parts = resolved.parts;
+      this.log("attachments-attached", { messageId: turn.message.id, images: resolved.images, files: resolved.files, unsupported: resolved.unsupported });
+    } catch (error) {
+      this.log("attachments-error", { messageId: turn.message.id, error: summarizeError(error, this.config.secrets) });
+    }
   }
   private async appendTurn(turn: TurnContext, result: ChatResponse): Promise<void> {
     const assistant: SessionAppendInput = {

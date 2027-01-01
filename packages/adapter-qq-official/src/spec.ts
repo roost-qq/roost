@@ -13,6 +13,7 @@ import {
   normalizeFaceImageSize,
   type QQOutboundSender,
 } from "@roost/qq-media";
+import { inboundAttachmentAllowlist } from "@roost/qq-media";
 import { AccessTokenProvider } from "./access-token.js";
 import { QQGateway, type QQGatewaySocket } from "./gateway.js";
 import { normalizeDispatch } from "./inbound.js";
@@ -33,6 +34,13 @@ export interface QQOfficialOptions {
   faceImages?: "auto" | "off";
   /** Inline face image size in px (integer 8–32; default 20). */
   faceImageSize?: number;
+  /**
+   * Inbound attachment handling (task 044): "auto" (default) resolves
+   * attachments lazily through `attachments.resolve@1`; "off" keeps
+   * metadata placeholders only. Extra hosts extend the default download
+   * allowlist (defaults are always enforced).
+   */
+  attachments?: { mode?: "auto" | "off"; hostAllowlist?: string[] };
   /** Host API supplied by the module plugin (dataDir/fetch/clock). */
   host?: HostApi;
 }
@@ -56,6 +64,7 @@ const MERGE_KEYS = [
   "heartbeatTimeoutMs",
   "faceImages",
   "faceImageSize",
+  "attachments",
   "host",
 ] as const;
 
@@ -83,6 +92,9 @@ function validateConfig(config: QQOfficialOptions): void {
   if (!config.appId) throw new Error("adapter-qq-official: appId is required");
   if (!config.clientSecret) throw new Error("adapter-qq-official: clientSecret is required");
   rejectInvalidFaceImageSize(config.faceImageSize);
+  // Fail-closed validation of the attachment surface (R-006): invalid
+  // attachment config must reject module startup, never silently degrade.
+  inboundAttachmentAllowlist(config.attachments?.hostAllowlist);
 }
 
 async function resolveGatewayUrl(config: QQOfficialOptions, api: QQOpenApi): Promise<string> {
@@ -128,7 +140,11 @@ function createGateway(input: {
     log: input.runtime.log,
     onReady: () => input.ready.resolve(),
     onDispatch: (event, data) => {
-      const message = normalizeDispatch(event, data, { appId: input.config.appId, now: input.now });
+      const message = normalizeDispatch(event, data, {
+        appId: input.config.appId,
+        now: input.now,
+        attachmentHostAllowlist: inboundAttachmentAllowlist(input.config.attachments?.hostAllowlist),
+      });
       if (!message) return;
       if (message.channel.type === "group") {
         input.tracker.recordInbound({ groupId: message.channel.id, msgId: message.id });

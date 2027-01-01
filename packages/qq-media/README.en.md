@@ -1,13 +1,13 @@
 ---
 id: PKG-QQ-MEDIA-EN
-title: "@roost/qq-media QQ message endpoints and face-inline Markdown outbound"
+title: "@roost/qq-media QQ message endpoints, face-inline Markdown outbound and inbound attachment chain"
 lang: en
 type: readme
 status: active
 updated: 2027-01-01
-tags: [qq-official, media, markdown, outbound]
-summary: QQ official OpenAPI client (text/markdown message endpoints) and the face-inline Markdown outbound sender (single msg_type=2, one passive slot, no local assets, no network, no degradation, redacted summaries); zero external deps, fully injectable.
-related: [PKG-QQ-MEDIA, PKG-QQ-FACE-EN, PKG-ADAPTER-QQ-OFFICIAL-EN, R-004]
+tags: [qq-official, media, markdown, outbound, attachments]
+summary: QQ official OpenAPI client (text/markdown message endpoints), the face-inline Markdown outbound sender (single msg_type=2, one passive slot, no local assets, no network, no degradation, redacted summaries) and the inbound attachment chain (attachments parsing, URL security validation, bounded in-memory download and the attachments.resolve@1 resolver); zero external deps, fully injectable.
+related: [PKG-QQ-MEDIA, PKG-QQ-FACE-EN, PKG-ADAPTER-QQ-OFFICIAL-EN, R-004, R-006, R-009]
 translationOf: PKG-QQ-MEDIA
 ---
 
@@ -15,9 +15,9 @@ translationOf: PKG-QQ-MEDIA
 
 ## Purpose
 
-`@roost/qq-media` holds all QQ official message outbound logic (043: text + face-inline Markdown) so `adapter-qq-official` stays a minimal wiring layer. The package has zero third-party dependencies, no static `node:*` imports and no global singletons; every dependency (`fetchImpl`/`token`) is injectable and tests run fully offline. Shared helpers (outbound payloads, Markdown rendering, direct-link/size mapping, text summaries) live in `@roost/qq-face` and are re-exported here.
+`@roost/qq-media` holds all QQ official message outbound logic (043: text + face-inline Markdown) and the inbound attachment chain (044: attachment parsing, secure download and resolver) so `adapter-qq-official` stays a minimal wiring layer within its manifest source budget (≤1200 lines). The package has zero third-party dependencies, no static `node:*` imports and no global singletons; every dependency (`fetchImpl`/`token`/`filesStore`) is injectable and tests run fully offline. Shared helpers (outbound payloads, Markdown rendering, direct-link/size mapping, text summaries) live in `@roost/qq-face` and are re-exported here.
 
-Since 043 the package **no longer contains** rich-media upload (`/files`), face image download/cache, local asset I/O or automatic degradation: the single face outbound path is one `msg_type=2` Markdown message inlining QFace direct-link images, which the QQ platform transfers and renders itself.
+Since 043 the package **no longer contains** outbound rich-media upload (`/files`), face image download/cache, local asset I/O or automatic degradation: the single face outbound path is one `msg_type=2` Markdown message inlining QFace direct-link images, which the QQ platform transfers and renders itself. The 044 inbound attachment download serves model input only (bounded in-memory, never written to disk, no gallery) and never uploads.
 
 ## Modules
 
@@ -35,6 +35,19 @@ Since 043 the package **no longer contains** rich-media upload (`/files`), face 
   3. **One passive slot**: group explicit `reply` uses `reserveExplicitReply` (sharing quota and window with automatic replies), group automatic uses `reserveAutoReply`; without a slot the send is proactive without `msg_id` (quota semantics, not degradation); private keeps the explicit `msg_id` passthrough. One message with any number of faces consumes exactly one passive reply and increments `msg_seq` once.
   4. **No degradation**: send failures log a redacted summary (`sanitizeSummary` plus credential-pattern replacement, also for non-`Error` throw values) and rethrow the original error; the slot is released, no retry, no stripped resend, no silent success.
   5. Empty sanitized content is rejected (no empty message); `dispose()` is a no-op (no timers or handles).
+
+### Inbound attachment parsing (`src/attachments.ts`, 044)
+
+- `parseAttachments({ list, extraHosts? })`: normalizes official event `attachments[]` into `MessageAttachment { kind, contentType, filename, size, width?, height?, url? }`; at most `ATTACHMENT_MAX_COUNT=8` per message, malformed entries skipped without throwing; filenames go through `sanitizeAttachmentFilename` (C0/C1/zero-width/bidi controls and path separators stripped, 64 code points max); dimensions are bounded positive integers.
+- `validateAttachmentUrl({ url, allowlist })` (fail-closed, R-006): only `https://`, no userinfo, no port, host on the merged allowlist (default `multimedia.nt.qq.com.cn`, exact or subdomain match); any other shape yields `undefined` and the raw URL is never kept.
+- `attachmentPlaceholder(attachment)`: bounded readable placeholder (`[图片: name]`/`[文件: name]`/`[语音]`/`[视频]`/`[附件: name]`) used by message text segments and history/logs.
+
+### Secure download and resolver (`src/attachment-resolver.ts`, 044)
+
+- `resolveAttachmentOptions` / `inboundAttachmentAllowlist`: fail-closed config validation (`mode: "auto"|"off"`, merged host allowlist, timeout/size defaults).
+- `downloadAttachment`: bounded in-memory download — `AbortController` timeout (default 10000ms), `Content-Length` pre-check plus incremental over-limit `cancel` (images 5MB, files 1MB by default), `redirect:"manual"` redirects re-validated hop-by-hop against the allowlist (at most 2 hops); never written to disk; failures return URL-free fixed reason strings and never throw uncaught errors.
+- `sniffImageMime` (PNG/JPEG/GIF/WebP magic bytes), `looksLikeMarkup` (HTML/SVG/script impostors rejected), `bytesToBase64` (Buffer-free chunked encoding), `sanitizeFileText`/`truncateFileText` (control/invisible/lone-surrogate sanitization and code-point truncation).
+- `createAttachmentResolver({ options, fetchImpl?, filesStore?, log? })`: implements `attachments.resolve@1` (`AttachmentResolveService`) — images yield data-URL content, text-like files get bounded extraction, voice/video/other yield readable `unsupported` reasons; successful downloads are stored via `files.store@1` as `kind:"inbound-attachment"` with a `retain` message reference (`refKind:"message"`/`refId:messageId`), failures log and degrade only; `dispose()` idempotently stops further resolution.
 
 ## Configuration
 

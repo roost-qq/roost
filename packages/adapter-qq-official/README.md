@@ -29,6 +29,7 @@ related: [PKG-ADAPTER-QQ-OFFICIAL-EN, ADR-0002]
 | `heartbeatTimeoutMs` | `number` | 否 | 网关心跳 ACK 超时（毫秒），默认 `45000`；超时后关闭旧连接并按退避重连 |
 | `faceImages` | `"auto" \| "off"` | 否 | 表情出站模式：`auto`（默认，单条 Markdown `msg_type=2` 内联直链小图）或 `off`（显式关闭表情出站，剥离全部标记为纯文本，除 QQ API 外不发任何请求）；对应 `ROOST_QQ_FACE_IMAGES` |
 | `faceImageSize` | `number` | 否 | 内联表情图边长（整数 8–32，默认 20；非法值连接前 fail-closed 拒绝）；对应 `ROOST_QQ_FACE_IMAGE_SIZE` |
+| `attachments` | `{ mode?: "auto" \| "off"; hostAllowlist?: string[] }` | 否 | 附件入站（044）：`mode` 默认 `auto`（解析并允许安全下载入站附件），`off` 显式关闭（忽略全部附件字段，仅保留文本占位，不发任何下载请求）；`hostAllowlist` 为附件下载域白名单（合并默认 `multimedia.nt.qq.com.cn`），仅接受 `https` 且无 userinfo/端口的 URL |
 
 `fetchImpl`、`socketFactory`、`now`（时间源，默认 `Date.now`）与 `host` 为测试/嵌入注入点，生产环境无需设置。043 起不再存在 `mediaFs`/`faceImageService`/`uploader`/`faceImageDir`/`dataDir` 注入点（本地表情素材链路已整体移除）。
 
@@ -69,9 +70,18 @@ QQ 官方群聊中，携带入站 `msg_id` 的消息属于被动回复，无需�
 - 截断与空内容：`maxTextLen` 截断不切开代理对、不残留控制字符；清洗后 `content` 为空的消息在发送层拒绝发送（与 agent-command 交付空文本语义对齐），调用方收到明确的发送失败。
 - 文本截断（`toQQPayload` 的 `maxTextLen` 与 `openapi` 错误摘要）按码点/代理对边界裁剪并把孤立代理项替换为 U+FFFD，不残留代理码元；`0x14+faceId` 已废弃（仅 `decodeFaceChars` 用于读取历史日志）。
 
+## 附件入站（044）
+
+QQ 官方事件中的 `attachments[]`（图片/文件等）在入站边界解析为结构化附件并随 `Message.attachments` 透传，供多模态链路消费。解析/安全下载/resolver 实现位于 `@roost/qq-media`（`src/attachments.ts`、`src/attachment-resolver.ts`），本包原样再导出以保持 API 兼容，同时使 adapter 源码保持在 manifest 预算（≤1200 行）内：
+
+- **解析与占位**：每条消息最多取前 8 个附件（`ATTACHMENT_MAX_COUNT=8`），畸形条目跳过不崩溃。文件名经消毒（剥离控制字符/路径分隔符、上限 64 字符）。文本占位按 `content_type` 生成（`[图片: 名称]`/`[文件: 名称]`/`[语音]`/`[视频]`/`[附件: 名称]`）并追加到消息文本段；**纯附件消息**（`content` 为空）也会携带占位段正常触发。历史/日志只保存占位文本，不保存任何二进制。
+- **URL 安全校验**（fail-closed）：仅接受 `https://`、无 userinfo、无端口的 URL，且主机必须命中 `attachments.hostAllowlist`（默认 `multimedia.nt.qq.com.cn`，精确或子域名匹配）。校验失败时附件不携带可下载 URL，仅保留占位。
+- **安全下载**（懒执行，由 `attachments.resolve@1` 服务在当前轮触发）：`AbortController` 超时（默认 10000ms）、`Content-Length` 预检 + 增量读取超限即中止（图片默认 5MB、文件默认 1MB）、重定向 `manual` 逐跳校验（最多 2 跳，每跳重新过白名单）、图片按魔数嗅探 MIME（PNG/JPEG/GIF/WebP），HTML/SVG/脚本伪装拒绝；**全程内存、不落盘**。下载成功后经 `files.store@1` 以 `kind:"inbound-attachment"` 入库，`retain` 挂 `refKind:"message"`/`refId:msgId` 消息引用（TTL 7 天、上限 10000 条的 filestore 策略）；入库失败仅记日志并降级为占位，不阻断回复。
+- **模型可见**：图片附件经 agent-command 转为 data URL 图像段交给具备视觉能力的模型；文本类文件做有界提取（控制字符/双向字符消毒 + 码点截断）并以不可信数据包裹（R-010 注入边界）。`attachments.mode: "off"` 时跳过全部下载与解析，仅保留占位文本。
+
 ## 限制
 
-首期支持文本消息收发与 Markdown 内联系统表情出站，覆盖私聊与群 @ 两种场景；不支持用户上传图片/语音/视频/文件等其他媒体上传（`mediaUpload: false`，043 起表情直链亦不需要上传），不支持频道（guild）全量事件、按钮与键盘、消息撤回 API（`recall` 声明为 `false`，待实现撤回接口后再开启）。网关在发送心跳后若超过 `heartbeatTimeoutMs` 未收到 ACK 或任何合法下行消息，会关闭旧 socket 并按指数退避重连；模块卸载（含连接未完成时的卸载）会立即关闭迟到连接、不注册服务且不残留定时器。真实联调需要有效的 QQ 开放平台凭据，单元测试全部使用 mock，不访问真实网络。
+首期支持文本消息收发与 Markdown 内联系统表情出站，覆盖私聊与群 @ 两种场景；不支持用户上传图片/语音/视频/文件等其他媒体上传（`mediaUpload: false`，043 起表情直链亦不需要上传；入站附件的解析与安全下载见「附件入站（044）」），不支持频道（guild）全量事件、按钮与键盘、消息撤回 API（`recall` 声明为 `false`，待实现撤回接口后再开启）。网关在发送心跳后若超过 `heartbeatTimeoutMs` 未收到 ACK 或任何合法下行消息，会关闭旧 socket 并按指数退避重连；模块卸载（含连接未完成时的卸载）会立即关闭迟到连接、不注册服务且不残留定时器。真实联调需要有效的 QQ 开放平台凭据，单元测试全部使用 mock，不访问真实网络。
 
 ## 场景覆盖
 

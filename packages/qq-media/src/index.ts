@@ -1,10 +1,43 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * @roost/qq-media — QQ official message support for Roost: OpenAPI client
- * (text/markdown message endpoints) and the face-inline markdown outbound
- * sender with the shared passive-reply quota. There is no rich-media upload,
- * no face image download/cache and no automatic degradation (043).
+ * (text/markdown message endpoints), the face-inline markdown outbound
+ * sender with the shared passive-reply quota (043), and the inbound
+ * attachment chain (044): official `attachments[]` normalization with
+ * security-validated URLs plus the secure in-memory downloader /
+ * `attachments.resolve@1` resolver. No rich-media upload, no face image
+ * download/cache and no automatic degradation.
  */
+export {
+  ATTACHMENT_MAX_COUNT,
+  DEFAULT_ATTACHMENT_HOSTS,
+  attachmentPlaceholder,
+  parseAttachments,
+  sanitizeAttachmentFilename,
+  validateAttachmentUrl,
+  type ParseAttachmentsInput,
+} from "./attachments.js";
+export {
+  DEFAULT_ATTACHMENT_MAX_FILE_BYTES,
+  DEFAULT_ATTACHMENT_MAX_IMAGE_BYTES,
+  DEFAULT_ATTACHMENT_TIMEOUT_MS,
+  MAX_FILE_TEXT_CHARS,
+  bytesToBase64,
+  createAttachmentResolver,
+  downloadAttachment,
+  inboundAttachmentAllowlist,
+  looksLikeMarkup,
+  resolveAttachmentOptions,
+  sanitizeFileText,
+  sniffImageMime,
+  truncateFileText,
+  type AttachmentMode,
+  type AttachmentOptionsInput,
+  type AttachmentResolver,
+  type AttachmentResolverOptions,
+  type ImageMime,
+  type ResolvedAttachmentOptions,
+} from "./attachment-resolver.js";
 export {
   QQOpenApi,
   type QQMessagePayload,
