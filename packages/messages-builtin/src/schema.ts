@@ -12,6 +12,7 @@ import { MESSAGES_MODULE_NAME, MESSAGES_SCHEMA_VERSION } from "./types.js";
 export { MESSAGES_MODULE_NAME, MESSAGES_SCHEMA_VERSION } from "./types.js";
 export const SCHEMA_MIGRATIONS_TABLE = "roost_schema_migrations";
 export const MESSAGES_FTS_TABLE = "messages_fts";
+export const MESSAGES_META_TABLE = "messages_meta";
 export interface MessagesMigration {
   version: number;
   sql: string;
@@ -21,22 +22,12 @@ export const MESSAGES_MIGRATIONS: readonly MessagesMigration[] = [
     version: 1,
     sql: `CREATE TABLE IF NOT EXISTS messages (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
-      id TEXT NOT NULL UNIQUE,
-      external_id TEXT,
-      platform TEXT NOT NULL,
-      bot_id TEXT NOT NULL,
-      scope_id TEXT NOT NULL,
-      channel_type TEXT NOT NULL,
-      sender_id TEXT NOT NULL,
-      sender_role TEXT,
+      id TEXT NOT NULL UNIQUE, external_id TEXT, platform TEXT NOT NULL,
+      bot_id TEXT NOT NULL, scope_id TEXT NOT NULL, channel_type TEXT NOT NULL,
+      sender_id TEXT NOT NULL, sender_role TEXT, reply_to TEXT, thread_id TEXT, meta TEXT,
       direction TEXT NOT NULL CHECK(direction IN ('in', 'out')),
-      content TEXT NOT NULL,
-      content_bytes INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL,
-      archived_at INTEGER NOT NULL,
-      reply_to TEXT,
-      thread_id TEXT,
-      meta TEXT
+      content TEXT NOT NULL, content_bytes INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL, archived_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_messages_scope_created ON messages(scope_id, created_at, seq);
     CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at, seq);
@@ -49,14 +40,8 @@ export const MESSAGES_MIGRATIONS: readonly MessagesMigration[] = [
     CREATE TABLE IF NOT EXISTS message_attachments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-      file_ref TEXT,
-      kind TEXT NOT NULL,
-      filename TEXT,
-      content_type TEXT,
-      size INTEGER,
-      width INTEGER,
-      height INTEGER,
-      meta TEXT
+      file_ref TEXT, kind TEXT NOT NULL, filename TEXT, content_type TEXT,
+      size INTEGER, width INTEGER, height INTEGER, meta TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_message_attachments_message ON message_attachments(message_id);`,
   },
@@ -118,6 +103,9 @@ export function ensureMessagesSchema(db: HostDatabase, targetVersion = MESSAGES_
       db.exec(`CREATE TABLE IF NOT EXISTS ${SCHEMA_MIGRATIONS_TABLE} (module TEXT PRIMARY KEY, version INTEGER NOT NULL)`);
     }
     if (current < targetVersion) runMigrations(db, current, targetVersion);
+    // Idempotent DDL, not a version bump: sibling modules sharing this file
+    // fail closed when global `user_version` exceeds their supported version.
+    createMessagesMeta(db);
     writeModuleVersion(db, targetVersion);
     if (globalVersion < targetVersion) db.exec(`PRAGMA user_version = ${targetVersion}`);
     db.exec("COMMIT");
@@ -127,8 +115,12 @@ export function ensureMessagesSchema(db: HostDatabase, targetVersion = MESSAGES_
   }
 }
 /**
- * Create the FTS5 index if absent and backfill any missing rows. Returns
- * false (leaving the service on the LIKE path) when FTS5 cannot be used.
+ * Create the FTS5 index if absent, reconcile it with the main table, and
+ * backfill missing rows. Reconciliation removes orphan FTS rows (rowids with
+ * no matching `messages.seq`, left by deletions made while FTS5 was
+ * unavailable and flagged dirty in `messages_meta`) in bounded batches, then
+ * clears the dirty flag, in one transaction. On failure the index is dropped
+ * (service degrades to LIKE) and the dirty flag is kept for retry.
  */
 export function setupMessagesFts(db: HostDatabase): boolean {
   try {
@@ -136,17 +128,26 @@ export function setupMessagesFts(db: HostDatabase): boolean {
       `CREATE VIRTUAL TABLE IF NOT EXISTS ${MESSAGES_FTS_TABLE}
        USING fts5(search_text, raw_content UNINDEXED, sender_id UNINDEXED, tokenize = 'unicode61')`,
     );
-    const rows = db.all<{ seq: number; content: string; sender_id: string }>(
-      `SELECT m.seq AS seq, m.content AS content, m.sender_id AS sender_id
-       FROM messages m
-       WHERE NOT EXISTS (SELECT 1 FROM ${MESSAGES_FTS_TABLE} f WHERE f.rowid = m.seq)
-       ORDER BY m.seq ASC`,
-    );
-    for (const row of rows) {
-      db.run(
-        `INSERT INTO ${MESSAGES_FTS_TABLE}(rowid, search_text, raw_content, sender_id) VALUES (?, ?, ?, ?)`,
-        [row.seq, normalizeForFts(row.content), row.content, row.sender_id],
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (tableExists(db, "messages")) deleteOrphanFtsRows(db);
+      const rows = db.all<{ seq: number; content: string; sender_id: string }>(
+        `SELECT m.seq AS seq, m.content AS content, m.sender_id AS sender_id
+         FROM messages m
+         WHERE NOT EXISTS (SELECT 1 FROM ${MESSAGES_FTS_TABLE} f WHERE f.rowid = m.seq)
+         ORDER BY m.seq ASC`,
       );
+      for (const row of rows) {
+        db.run(
+          `INSERT INTO ${MESSAGES_FTS_TABLE}(rowid, search_text, raw_content, sender_id) VALUES (?, ?, ?, ?)`,
+          [row.seq, normalizeForFts(row.content), row.content, row.sender_id],
+        );
+      }
+      clearFtsDirty(db);
+      db.exec("COMMIT");
+    } catch (error) {
+      rollbackQuietly(db);
+      throw error;
     }
     return true;
   } catch {
@@ -156,5 +157,35 @@ export function setupMessagesFts(db: HostDatabase): boolean {
       /* best-effort cleanup before degrading to LIKE */
     }
     return false;
+  }
+}
+const FTS_DIRTY_KEY = "fts_dirty";
+const FTS_REBUILD_BATCH = 400;
+function createMessagesMeta(db: HostDatabase): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS ${MESSAGES_META_TABLE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+}
+/** Flag the FTS index as stale after deletions made while FTS5 was unavailable. */
+export function markFtsDirty(db: HostDatabase): void {
+  createMessagesMeta(db);
+  db.run(
+    `INSERT INTO ${MESSAGES_META_TABLE}(key, value) VALUES (?, '1')
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [FTS_DIRTY_KEY],
+  );
+}
+function clearFtsDirty(db: HostDatabase): void {
+  if (tableExists(db, MESSAGES_META_TABLE)) db.run(`DELETE FROM ${MESSAGES_META_TABLE} WHERE key = ?`, [FTS_DIRTY_KEY]);
+}
+/** Delete orphan FTS rows in bounded batches; returns the number removed. */
+function deleteOrphanFtsRows(db: HostDatabase): number {
+  let removed = 0;
+  for (;;) {
+    const changes = db.run(
+      `DELETE FROM ${MESSAGES_FTS_TABLE} WHERE rowid IN (
+         SELECT f.rowid FROM ${MESSAGES_FTS_TABLE} f LEFT JOIN messages m ON m.seq = f.rowid
+         WHERE m.seq IS NULL LIMIT ${FTS_REBUILD_BATCH})`,
+    ).changes;
+    removed += changes;
+    if (changes < FTS_REBUILD_BATCH) return removed;
   }
 }

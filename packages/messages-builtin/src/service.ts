@@ -9,7 +9,7 @@ import type { HostApi, HostDatabase } from "@roost/sdk";
 import { isFileRef } from "@roost/sdk";
 import { fail, type ResolvedMessagesSettings } from "./config.js";
 import { describeError } from "./log.js";
-import { deleteRows, enforceIncremental, sweepArchive, type PruneRow } from "./prune.js";
+import { deleteRows, enforceIncremental, sweepArchive, chunked, placeholders, type PruneRow } from "./prune.js";
 import {
   buildFtsQuery,
   buildLikeTerms,
@@ -103,22 +103,13 @@ interface NormalizedInput {
   metaText: string | null;
   attachments: readonly NormalizedAttachment[];
 }
-interface WhereClause {
-  sql: string;
-  params: unknown[];
-}
+interface WhereClause { sql: string; params: unknown[]; }
 interface WhereContext { filter: MessageScopeFilter; alias: string; clauses: string[]; params: unknown[]; }
 interface SearchQuery { db: HostDatabase; query: string; where: WhereClause; limit: number; offset: number; }
 interface SearchRow extends MessageRow {
   rank?: number | null;
 }
-interface StatsRow {
-  count?: number;
-  bytes?: number;
-  firstAt?: number | null;
-  lastAt?: number | null;
-  scopes?: number;
-}
+interface StatsRow { count?: number; bytes?: number; firstAt?: number | null; lastAt?: number | null; scopes?: number; }
 const MESSAGE_COLUMNS =
   "m.seq, m.id, m.external_id, m.platform, m.bot_id, m.scope_id, m.channel_type, m.sender_id, m.sender_role, m.direction, m.content, m.content_bytes, m.created_at, m.archived_at, m.reply_to, m.thread_id, m.meta";
 const ATTACHMENT_COLUMNS =
@@ -184,6 +175,17 @@ function optionalTime(value: unknown, field: string): number | undefined {
   if (!isFiniteNumber(value)) fail(`${field} must be a finite number`);
   return value;
 }
+/**
+ * Caller-supplied `archivedAt` is audit metadata, never a clock source: it
+ * must be a safe integer and negative or far-future values are clamped to the
+ * trusted host clock so one entry can never move the retention cutoff.
+ */const ARCHIVED_AT_MAX_FUTURE_MS = 5 * 60_000;
+function clampArchivedAt(value: number | undefined, now: number): number {
+  if (value === undefined) return now;
+  if (!isIntegerNumber(value)) fail("archivedAt must be a safe integer of epoch milliseconds");
+  if (value < 0 || value > now + ARCHIVED_AT_MAX_FUTURE_MS) return now;
+  return value;
+}
 function serializeMeta(raw: unknown): string | null {
   if (raw === undefined) return null;
   if (!isRecord(raw)) fail("meta must be a plain object");
@@ -238,9 +240,7 @@ function normalizeAttachments(raw: unknown): readonly NormalizedAttachment[] {
   return Object.freeze(raw.map(normalizeAttachment));
 }
 function isDirection(value: unknown): value is MessageDirection {
-  if (value === "in") return true;
-  if (value === "out") return true;
-  return false;
+  return value === "in" || value === "out";
 }
 function normalizeAppendInput(raw: unknown): NormalizedInput {
   if (!isRecord(raw)) fail("append input must be an object");
@@ -298,14 +298,6 @@ function mapMessageRow(row: MessageRow, attachments: readonly AttachmentRow[]): 
   assignNotNull(entry, "threadId", row.thread_id);
   assignOptional(entry, "meta", parseMeta(row.meta));
   return Object.freeze(entry);
-}
-function chunked<T>(items: readonly T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
-  return out;
-}
-function placeholders(count: number): string {
-  return Array.from({ length: count }, () => "?").join(", ");
 }
 function addAttachmentRows(out: Map<string, AttachmentRow[]>, rows: readonly AttachmentRow[]): void {
   for (const row of rows) {
@@ -437,22 +429,10 @@ function insertMessageRow(options: { db: HostDatabase; input: NormalizedInput; i
        direction, content, content_bytes, created_at, archived_at, reply_to, thread_id, meta)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      options.id,
-      input.externalId ?? null,
-      input.platform,
-      input.botId,
-      input.scopeId,
-      input.channelType,
-      input.senderId,
-      input.senderRole ?? null,
-      input.direction,
-      input.content,
-      utf8Bytes(input.content),
-      options.createdAt,
-      options.archivedAt,
-      input.replyTo ?? null,
-      input.threadId ?? null,
-      input.metaText,
+      options.id, input.externalId ?? null, input.platform, input.botId, input.scopeId,
+      input.channelType, input.senderId, input.senderRole ?? null, input.direction,
+      input.content, utf8Bytes(input.content), options.createdAt, options.archivedAt,
+      input.replyTo ?? null, input.threadId ?? null, input.metaText,
     ],
   );
   return Number(inserted.lastInsertRowid);
@@ -463,15 +443,9 @@ function insertAttachmentRows(db: HostDatabase, messageId: string, attachments: 
       `INSERT INTO message_attachments(message_id, file_ref, kind, filename, content_type, size, width, height, meta)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        messageId,
-        attachment.fileRef ?? null,
-        attachment.kind,
-        attachment.filename ?? null,
-        attachment.contentType ?? null,
-        attachment.size ?? null,
-        attachment.width ?? null,
-        attachment.height ?? null,
-        attachment.metaText,
+        messageId, attachment.fileRef ?? null, attachment.kind, attachment.filename ?? null,
+        attachment.contentType ?? null, attachment.size ?? null, attachment.width ?? null,
+        attachment.height ?? null, attachment.metaText,
       ],
     );
   }
@@ -487,8 +461,7 @@ function runFtsSearch(input: SearchQuery): SearchRow[] {
   if (ftsQuery === null) return [];
   return input.db.all<SearchRow>(
     `SELECT ${MESSAGE_COLUMNS}, bm25(${MESSAGES_FTS_TABLE}) AS rank
-     FROM ${MESSAGES_FTS_TABLE}
-     JOIN messages m ON m.seq = ${MESSAGES_FTS_TABLE}.rowid
+     FROM ${MESSAGES_FTS_TABLE} JOIN messages m ON m.seq = ${MESSAGES_FTS_TABLE}.rowid
      WHERE ${MESSAGES_FTS_TABLE} MATCH ? AND ${input.where.sql}
      ORDER BY rank ASC, m.seq DESC LIMIT ? OFFSET ?`,
     [ftsQuery, ...input.where.params, input.limit, input.offset],
@@ -596,14 +569,14 @@ export function createMessagesService(
         const existing = findExistingEntry(db, input);
         if (existing) return Object.freeze({ entry: existing, deduped: true });
         const now = host.now();
-        const archivedAt = input.archivedAt ?? now;
+        const archivedAt = clampArchivedAt(input.archivedAt, now);
         const createdAt = input.createdAt ?? archivedAt;
         const id = input.id ?? host.uuid();
         const seq = insertMessageRow({ db, input, id, createdAt, archivedAt });
         insertAttachmentRows(db, id, input.attachments);
         if (ftsAvailable) indexFtsRow(db, seq, input.content, input.senderId);
         const entry = loadEntryBySeq(seq);
-        enforceIncremental(db, settings, archivedAt, ftsAvailable);
+        enforceIncremental(db, settings, now, ftsAvailable);
         return Object.freeze({ entry, deduped: false });
       }),
     );
@@ -634,12 +607,12 @@ export function createMessagesService(
   };
   const statsNow = (options: MessagesStatsOptions): MessagesStats => {
     const scope = resolveStatsScope(options);
-    const row = db.get<StatsRow>(
-      `SELECT COUNT(*) AS count, COALESCE(SUM(content_bytes), 0) AS bytes,
-         MIN(created_at) AS firstAt, MAX(created_at) AS lastAt, COUNT(DISTINCT scope_id) AS scopes
-       FROM messages${scope.whereSql}`,
-      scope.params,
-    );
+  const row = db.get<StatsRow>(
+    `SELECT COUNT(*) AS count, COALESCE(SUM(content_bytes), 0) AS bytes,
+       MIN(created_at) AS firstAt, MAX(created_at) AS lastAt, COUNT(DISTINCT scope_id) AS scopes
+     FROM messages${scope.whereSql}`,
+    scope.params,
+  );
     return mapStats(row, scope.scopeId, ftsAvailable);
   };
   const deleteScopeNow = (scopeId: string): Promise<MessagesDeleteScopeResult> =>

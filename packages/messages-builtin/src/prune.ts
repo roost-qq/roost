@@ -2,14 +2,23 @@
 /**
  * Retention and quota pruning for the message archive. Oldest rows (by
  * `created_at`, then `seq`) are evicted first; every removal keeps the FTS
- * index and attachment metadata in sync in the same transaction.
+ * index and attachment metadata in sync in the same transaction. While FTS5
+ * is unavailable, deletions flag the index dirty for later reconciliation.
  */
 import type { HostDatabase } from "@roost/sdk";
 import type { ResolvedMessagesSettings } from "./config.js";
-import { MESSAGES_FTS_TABLE } from "./schema.js";
+import { markFtsDirty, MESSAGES_FTS_TABLE } from "./schema.js";
 import type { MessagesSweepResult } from "./types.js";
 const DAY_MS = 86_400_000;
 const DELETE_CHUNK = 400;
+export function chunked<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
+  return out;
+}
+export function placeholders(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
 export interface PruneRow {
   seq: number;
   id: string;
@@ -36,14 +45,6 @@ export interface SweepInput {
   now: number;
   ftsAvailable: boolean;
   dryRun: boolean;
-}
-function chunked<T>(items: readonly T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
-  return out;
-}
-function placeholders(count: number): string {
-  return Array.from({ length: count }, () => "?").join(", ");
 }
 function markRemoved(state: PlanState, row: PruneRow): void {
   if (state.removedSeqs.has(row.seq)) return;
@@ -117,6 +118,7 @@ export function deleteRows(
   ftsAvailable: boolean,
 ): { deletedMessages: number; deletedAttachments: number } {
   if (rows.length === 0) return { deletedMessages: 0, deletedAttachments: 0 };
+  if (!ftsAvailable) markFtsDirty(db);
   const deletedAttachments = countAttachments(db, rows);
   let deletedMessages = 0;
   for (const part of chunked(rows, DELETE_CHUNK)) deletedMessages += deleteChunk(db, part, ftsAvailable);
