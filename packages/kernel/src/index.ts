@@ -47,6 +47,15 @@ export interface Context {
 
 type Listener = (...args: unknown[]) => void;
 
+interface ServiceEntry {
+  readonly token: symbol;
+  readonly value: unknown;
+}
+
+interface ListenerEntry {
+  readonly handler: Listener;
+}
+
 interface FiberImpl extends Fiber {
   state: FiberState;
   disposers: Disposer[];
@@ -55,6 +64,10 @@ interface FiberImpl extends Fiber {
   owner: Kernel;
   resolveReady: () => void;
   rejectReady: (error: unknown) => void;
+  /** Shared in-flight unload promise (resolves with collected cleanup errors). */
+  activeUnload?: Promise<unknown[]>;
+  /** Single-flight public dispose promise for this fiber. */
+  disposePromise?: Promise<void>;
 }
 
 interface ReadyDeferred {
@@ -100,14 +113,36 @@ function disposedBeforeReadyError(fiber: FiberImpl): Error {
   return new Error(`kernel: fiber "${fiber.name}" disposed before ready`);
 }
 
+/**
+ * Aggregate cleanup failures without leaking error messages into the wrapper
+ * message: a single failure propagates unchanged; multiple failures become an
+ * AggregateError whose `errors` array keeps every original value.
+ */
+function aggregateCleanupErrors(errors: unknown[], target: string): unknown {
+  if (errors.length === 1) return errors[0];
+  return new AggregateError(errors, `kernel: ${errors.length} cleanup errors while disposing ${target}`);
+}
+
+function runSyncDisposers(disposers: Disposer[], errors: unknown[]): void {
+  for (const disposer of disposers) {
+    try {
+      const result = disposer();
+      if (isPromiseLike(result)) void Promise.resolve(result).catch(() => {});
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+}
+
 export class Kernel implements Context {
   readonly root: Context = this;
-  private readonly services = new Map<string, unknown>();
-  private readonly listeners = new Map<string, Set<Listener>>();
+  private readonly services = new Map<string, ServiceEntry>();
+  private readonly listeners = new Map<string, Set<ListenerEntry>>();
   private readonly fiberSet = new Set<FiberImpl>();
   private readonly disposers: Disposer[] = [];
   private nextFiberId = 1;
   private disposed = false;
+  private disposePromise?: Promise<void>;
 
   private readonly parent?: { fiber: FiberImpl };
 
@@ -122,19 +157,20 @@ export class Kernel implements Context {
   provide<T>(name: string, value: T): Disposer {
     this.assertRegistrationAllowed(`provide "${name}"`);
     if (this.services.has(name)) throw new Error(`kernel: service "${name}" already provided`);
-    this.services.set(name, value);
-    const disposer: Disposer = () => {
-      if (this.services.get(name) === value) this.services.delete(name);
-    };
+    const token = Symbol(name);
+    this.services.set(name, { token, value });
+    const disposer = this.track(() => {
+      const current = this.services.get(name);
+      if (current?.token === token) this.services.delete(name);
+    }, false);
     // Track the cleanup BEFORE activating pending dependents: if activation
     // fails, the caller's rollback path must still remove this service.
-    this.track(disposer);
     this.activatePending();
     return disposer;
   }
 
   get<T = unknown>(name: string): T | undefined {
-    return this.services.get(name) as T | undefined;
+    return this.services.get(name)?.value as T | undefined;
   }
 
   has(name: string): boolean {
@@ -148,27 +184,27 @@ export class Kernel implements Context {
       set = new Set();
       this.listeners.set(event, set);
     }
-    set.add(handler);
-    const disposer: Disposer = () => {
-      set?.delete(handler);
-    };
-    this.track(disposer);
-    return disposer;
+    const entry: ListenerEntry = { handler };
+    set.add(entry);
+    return this.track(() => {
+      const current = this.listeners.get(event);
+      if (!current) return;
+      current.delete(entry);
+      if (current.size === 0 && this.listeners.get(event) === current) this.listeners.delete(event);
+    }, false);
   }
 
   emit(event: string, ...args: unknown[]): void {
     const set = this.listeners.get(event);
     if (!set) return;
-    for (const handler of [...set]) handler(...args);
+    for (const entry of [...set]) entry.handler(...args);
   }
 
   effect(setup: () => Disposer | void): Disposer {
     this.assertRegistrationAllowed("register effect");
     const cleanup = setup();
-    if (typeof cleanup === "function") this.track(cleanup);
-    return () => {
-      /* effect lifetime is owned by the context; disposal runs the cleanup */
-    };
+    if (typeof cleanup !== "function") return () => {};
+    return this.track(cleanup, true);
   }
 
   plugin<C>(mod: ModuleDefinition<C>, config?: C): Fiber {
@@ -186,9 +222,7 @@ export class Kernel implements Context {
       children: new Set(),
       pending: true,
       owner: this,
-      dispose: async () => {
-        await this.disposeFiber(fiber);
-      },
+      dispose: () => this.disposeFiber(fiber),
     };
     this.fiberSet.add(fiber);
     this.parent?.fiber.children.add(fiber);
@@ -241,8 +275,8 @@ export class Kernel implements Context {
     const child = new Kernel({ fiber });
     // Share the root registry: a child context delegates services/events to its root.
     const shared = child as unknown as {
-      services: Map<string, unknown>;
-      listeners: Map<string, Set<Listener>>;
+      services: Map<string, ServiceEntry>;
+      listeners: Map<string, Set<ListenerEntry>>;
       pendingFibers: Map<FiberImpl, ModuleDefinition>;
       activatePending: () => void;
     };
@@ -301,80 +335,200 @@ export class Kernel implements Context {
   }
 
   private rollbackFiberSync(fiber: FiberImpl): unknown[] {
-    if (fiber.state === "DISPOSED") return [];
+    if (fiber.state === "DISPOSED" || fiber.activeUnload) return [];
     const errors: unknown[] = [];
-    fiber.state = "DISPOSED";
+    fiber.state = "UNLOADING";
     fiber.pending = false;
     fiber.owner.pendingFibers.delete(fiber);
     fiber.owner.fiberSet.delete(fiber);
     fiber.owner.parent?.fiber.children.delete(fiber);
-    for (const child of [...fiber.children].reverse()) {
-      errors.push(...child.owner.rollbackFiberSync(child));
-    }
-    fiber.children.clear();
-    for (const disposer of fiber.disposers.splice(0).reverse()) {
-      try {
-        const result = disposer();
-        if (isPromiseLike(result)) void Promise.resolve(result).catch(() => {});
-      } catch (error) {
-        errors.push(error);
+    try {
+      const children = [...fiber.children].reverse();
+      fiber.children.clear();
+      for (const child of children) {
+        try {
+          errors.push(...child.owner.rollbackFiberSync(child));
+        } catch (error) {
+          errors.push(error);
+        }
       }
+      runSyncDisposers(fiber.disposers.splice(0).reverse(), errors);
+    } finally {
+      this.detachFiber(fiber);
     }
     return errors;
   }
 
   private async rollbackFiber(fiber: FiberImpl): Promise<unknown[]> {
-    if (fiber.state === "DISPOSED") return [];
-    const errors: unknown[] = [];
+    return this.startUnload(fiber, false);
+  }
+
+  private track(disposer: Disposer, once: boolean): Disposer {
+    const list = this.parent ? this.parent.fiber.disposers : this.disposers;
+    let active = true;
+    let detached = false;
+    const tracked: Disposer = () => {
+      if (once && !active) return;
+      if (once) active = false;
+      if (!detached) {
+        detached = true;
+        const index = list.indexOf(tracked);
+        if (index >= 0) list.splice(index, 1);
+      }
+      return disposer();
+    };
+    list.push(tracked);
+    return tracked;
+  }
+
+  private detachFiber(fiber: FiberImpl): void {
     fiber.state = "DISPOSED";
     fiber.pending = false;
     fiber.owner.pendingFibers.delete(fiber);
     fiber.owner.fiberSet.delete(fiber);
     fiber.owner.parent?.fiber.children.delete(fiber);
-    for (const child of [...fiber.children].reverse()) {
-      errors.push(...(await child.owner.rollbackFiber(child)));
-    }
+  }
+
+  /**
+   * Single-flight unload core shared by fiber.dispose(), parent/context
+   * cascade and apply-failure rollback. Never rejects; resolves with the
+   * collected cleanup errors so each caller can decide how to surface them.
+   * `onSettled` runs in the same turn as the final cleanup step so callers
+   * observe the same microtask latency as a direct async unload.
+   */
+  private joinUnload(existing: Promise<unknown[]>, onSettled?: (errors: unknown[]) => void): Promise<unknown[]> {
+    if (onSettled) void existing.then(onSettled);
+    return existing;
+  }
+
+  private resolveDisposedUnload(onSettled?: (errors: unknown[]) => void): Promise<unknown[]> {
+    if (onSettled) onSettled([]);
+    return Promise.resolve([]);
+  }
+
+  private startUnload(
+    fiber: FiberImpl,
+    rejectReadyOnUnsettled: boolean,
+    onSettled?: (errors: unknown[]) => void,
+  ): Promise<unknown[]> {
+    if (fiber.activeUnload) return this.joinUnload(fiber.activeUnload, onSettled);
+    if (fiber.state === "DISPOSED") return this.resolveDisposedUnload(onSettled);
+    let resolveErrors!: (errors: unknown[]) => void;
+    const result = new Promise<unknown[]>((resolve) => {
+      resolveErrors = resolve;
+    });
+    fiber.activeUnload = result;
+    const settle = (errors: unknown[]): void => {
+      if (fiber.activeUnload === result) fiber.activeUnload = undefined;
+      if (onSettled) onSettled(errors);
+      resolveErrors(errors);
+    };
+    void this.runUnload(fiber, rejectReadyOnUnsettled, settle);
+    return result;
+  }
+
+  private async unloadChildFibers(fiber: FiberImpl, errors: unknown[]): Promise<void> {
+    const children = [...fiber.children].reverse();
     fiber.children.clear();
-    for (const disposer of fiber.disposers.splice(0).reverse()) {
+    for (const child of children) {
       try {
-        await disposer();
+        errors.push(...(await child.owner.startUnload(child, true)));
       } catch (error) {
         errors.push(error);
       }
     }
-    return errors;
   }
 
-  private track(disposer: Disposer): void {
-    if (this.parent) this.parent.fiber.disposers.push(disposer);
-    else this.disposers.push(disposer);
-  }
-
-  private async disposeFiber(fiber: FiberImpl): Promise<void> {
-    if (fiber.state === "DISPOSED" || fiber.state === "UNLOADING") return;
+  private async runUnload(
+    fiber: FiberImpl,
+    rejectReadyOnUnsettled: boolean,
+    onSettled: (errors: unknown[]) => void,
+  ): Promise<void> {
     const wasUnsettled = fiber.state === "PENDING" || fiber.state === "LOADING";
     fiber.state = "UNLOADING";
     fiber.pending = false;
-    this.pendingFibers.delete(fiber);
+    fiber.owner.pendingFibers.delete(fiber);
     // Settle `ready` right away so disposing a fiber that is still waiting for
     // dependencies (or whose async apply has not settled) can never hang.
-    if (wasUnsettled) fiber.rejectReady(disposedBeforeReadyError(fiber));
-    for (const child of [...fiber.children]) await child.owner.disposeFiber(child);
-    fiber.children.clear();
-    const list = fiber.disposers.splice(0).reverse();
-    for (const disposer of list) await disposer();
-    fiber.state = "DISPOSED";
-    this.fiberSet.delete(fiber);
-    this.parent?.fiber.children.delete(fiber);
+    if (rejectReadyOnUnsettled && wasUnsettled) fiber.rejectReady(disposedBeforeReadyError(fiber));
+    const errors: unknown[] = [];
+    try {
+      if (fiber.children.size > 0) await this.unloadChildFibers(fiber, errors);
+      const list = fiber.disposers.splice(0).reverse();
+      for (const disposer of list) {
+        try {
+          await disposer();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    } catch (error) {
+      errors.push(error);
+    } finally {
+      fiber.disposers.length = 0;
+      this.detachFiber(fiber);
+    }
+    onSettled(errors);
   }
 
-  async dispose(): Promise<void> {
-    if (this.disposed) return;
+  private disposeFiber(fiber: FiberImpl): Promise<void> {
+    if (fiber.disposePromise) return fiber.disposePromise;
+    if (fiber.state === "DISPOSED" && !fiber.activeUnload) {
+      fiber.disposePromise = Promise.resolve();
+      return fiber.disposePromise;
+    }
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    fiber.disposePromise = promise;
+    this.startUnload(fiber, true, (errors) => {
+      if (errors.length === 0) resolve();
+      else reject(aggregateCleanupErrors(errors, `fiber "${fiber.name}"`));
+    });
+    return promise;
+  }
+
+  dispose(): Promise<void> {
+    if (this.disposePromise) return this.disposePromise;
     this.disposed = true;
-    for (const fiber of [...this.fiberSet]) await this.disposeFiber(fiber);
-    for (const disposer of this.disposers.splice(0).reverse()) await disposer();
-    this.services.clear();
-    this.listeners.clear();
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    this.disposePromise = promise;
+    void this.performDispose().then(resolve, reject);
+    return promise;
+  }
+
+  private async performDispose(): Promise<void> {
+    const errors: unknown[] = [];
+    try {
+      for (const fiber of [...this.fiberSet]) {
+        try {
+          errors.push(...(await fiber.owner.startUnload(fiber, true)));
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      const list = this.disposers.splice(0).reverse();
+      for (const disposer of list) {
+        try {
+          await disposer();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    } finally {
+      this.disposers.length = 0;
+      this.services.clear();
+      this.listeners.clear();
+    }
+    if (errors.length > 0) throw aggregateCleanupErrors(errors, "context");
   }
 }
 
