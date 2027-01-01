@@ -84,7 +84,8 @@ test("matrix ①: text-face-text renders one msg_type 2 markdown message with in
     { type: "face", kind: "system", name: "幽灵", display: "【表情: 幽灵】" },
     { type: "text", text: " end" },
   ] }));
-  assert.deepEqual(result, { id: "sent-1" });
+  // The result reports the semantic text actually delivered (063).
+  assert.deepEqual(result, { id: "sent-1", content: "hi 【表情: 幽灵】 end" });
   assert.deepEqual(api.calls.map((call) => call.payload), [
     { msg_type: 2, markdown: { content: `hi ${GHOST_IMAGE} end` }, msg_id: "auto-msg", msg_seq: 1 },
   ]);
@@ -465,4 +466,71 @@ test("matrix ⑧: a network-level rejection (non-Error) is stringified redacted 
   const { sender, logs } = createSender({ api });
   await assert.rejects(() => sender.send(chatMessage({ segments: [{ type: "text", text: "hi 【表情: 微笑】" }] })), /raw failure/);
   assert.equal(logs.join("\n").includes("tok-secret-value"), false);
+});
+
+// --- 063: budget skip-and-continue + delivered-content consistency (#55-06) ---
+
+test("063: 1925 chars + face + tail sends the tail and reports it as the delivered content", async () => {
+  const api = createFakeApi();
+  const { sender } = createSender({ api, maxTextLen: 2000 });
+  const result = await sender.send(chatMessage({ segments: [
+    { type: "text", text: `${"a".repeat(1925)}【表情: 微笑】尾` },
+  ] }));
+  const content = api.calls[0].payload.markdown.content;
+  // Old behavior stopped at the image and lost the tail; now it is rendered.
+  assert.equal(content, `${"a".repeat(1925)}尾`);
+  assert.equal(content.length, 1926);
+  // The result content is the semantic text actually delivered (no mark for
+  // the skipped image), so receipts/history never claim unsent tails.
+  assert.deepEqual(result, { id: "sent-1", content: `${"a".repeat(1925)}尾` });
+});
+
+test("063: the 1922 boundary delivers image and tail end-to-end with the full 1999 units", async () => {
+  const api = createFakeApi();
+  const { sender } = createSender({ api, maxTextLen: 2000 });
+  const result = await sender.send(chatMessage({ segments: [
+    { type: "text", text: `${"a".repeat(1922)}【表情: 微笑】尾` },
+  ] }));
+  const content = api.calls[0].payload.markdown.content;
+  assert.equal(content, `${"a".repeat(1922)}${SMILE_IMAGE}尾`);
+  assert.equal(content.length, 1999);
+  assert.deepEqual(result, { id: "sent-1", content: `${"a".repeat(1922)}【表情: 微笑】尾` });
+});
+
+test("063: multiple faces with a tight budget skip only overflowing images and keep later text", async () => {
+  const api = createFakeApi();
+  const tracker = createFakeTracker();
+  const { sender } = createSender({ api, tracker, maxTextLen: 100 });
+  const result = await sender.send(chatMessage({ segments: [
+    { type: "text", text: "【表情: 微笑】中【表情: 幽灵】尾" },
+  ] }));
+  assert.equal(api.calls[0].payload.markdown.content, `${SMILE_IMAGE}中尾`);
+  assert.equal(api.calls.length, 1);
+  assert.equal(api.calls[0].payload.msg_seq, 1);
+  assert.equal(tracker.state.commits, 1);
+  assert.equal(result.content, "【表情: 微笑】中尾");
+});
+
+test("063: pure-text sends stay msg_type 0 and report no delivered content (plain path unchanged)", async () => {
+  const api = createFakeApi();
+  const { sender } = createSender({ api });
+  const result = await sender.send(chatMessage({ segments: [{ type: "text", text: "plain reply" }] }));
+  assert.deepEqual(api.calls[0].payload, { content: "plain reply", msg_type: 0 });
+  assert.deepEqual(result, { id: "sent-1" });
+  const off = createSender({ api: createFakeApi(), faceImagesEnabled: false });
+  const offResult = await off.sender.send(chatMessage({ segments: [{ type: "text", text: "a【表情: 微笑】b" }] }));
+  assert.deepEqual(offResult, { id: "sent-1" });
+});
+
+test("063: private markdown failures still propagate and release nothing extra when content is reported", async () => {
+  const api = createFakeApi({ fail: () => true });
+  const { sender } = createSender({ api });
+  await assert.rejects(
+    () => sender.send(chatMessage({
+      channelType: "private",
+      segments: [{ type: "reply", messageId: "in-1" }, { type: "text", text: "【表情: 微笑】" }],
+    })),
+    /QQ API HTTP 500/,
+  );
+  assert.equal(api.calls.length, 1);
 });

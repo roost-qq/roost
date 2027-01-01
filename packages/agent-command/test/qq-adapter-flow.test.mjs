@@ -440,3 +440,71 @@ test("several faces in one reply consume exactly one passive slot (msg_seq 1)", 
     await flow.ctx.dispose();
   }
 });
+
+// --- 063: delivered content / history consistency (#55-06) ---
+
+test("063: tail after a non-fitting face is sent and delivered content, history record it consistently", async () => {
+  const reply = `${"a".repeat(1925)}【表情: 微笑】尾`;
+  const flow = await createFlow({ aiHandler: () => reply, config: { output: { maxTextLen: 2000 } } });
+  const deliveredEvents = [];
+  flow.ctx.on("message.delivered", (payload) => deliveredEvents.push(payload));
+  try {
+    flow.emitGroup("in-tail", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.equal(messageCalls.length, 1);
+    // Old behavior: the image left only 75 of the 2000 budget, rendering
+    // stopped and the tail was lost while records still claimed the full text.
+    const wire = messageCalls[0].body.markdown.content;
+    assert.equal(wire, `${"a".repeat(1925)}尾`);
+    assert.equal(wire.length, 1926);
+    // The delivered event records exactly what was sent — no unsent tail, no
+    // mark for the skipped image.
+    assert.equal(deliveredEvents.length, 1);
+    assert.equal(deliveredEvents[0].content, `${"a".repeat(1925)}尾`);
+    // Session history records the delivered semantic text as well.
+    const history = await flow.session.service.history(
+      flow.ctx.get(AGENT_SERVICE).resolveScope({
+        platform: "qq-official",
+        botId: "app1",
+        channel: { id: "g1", type: "group" },
+        sender: { id: "u1" },
+      }),
+    );
+    assert.deepEqual(history.map((entry) => [entry.role, entry.content]), [
+      ["user", "hello"],
+      ["assistant", `${"a".repeat(1925)}尾`],
+    ]);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("063: fully delivered markdown replies record the semantic text with marks in receipts and history", async () => {
+  const flow = await createFlow({ aiHandler: () => "收到【表情: 微笑】", config: { output: { maxTextLen: 2000 } } });
+  const deliveredEvents = [];
+  flow.ctx.on("message.delivered", (payload) => deliveredEvents.push(payload));
+  try {
+    flow.emitGroup("in-consistent", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.equal(messageCalls.length, 1);
+    assert.equal(messageCalls[0].body.markdown.content, "收到![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)");
+    assert.equal(deliveredEvents.length, 1);
+    assert.equal(deliveredEvents[0].content, "收到【表情: 微笑】");
+    const history = await flow.session.service.history(
+      flow.ctx.get(AGENT_SERVICE).resolveScope({
+        platform: "qq-official",
+        botId: "app1",
+        channel: { id: "g1", type: "group" },
+        sender: { id: "u1" },
+      }),
+    );
+    assert.deepEqual(history.map((entry) => [entry.role, entry.content]), [
+      ["user", "hello"],
+      ["assistant", "收到【表情: 微笑】"],
+    ]);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});

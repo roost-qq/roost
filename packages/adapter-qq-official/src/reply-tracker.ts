@@ -13,6 +13,14 @@
  * burned record may still be inside the reply window. Explicit reservations
  * for untracked/expired/exhausted msg_ids fail safe (undefined → the sender
  * degrades to a proactive message) instead of resetting msg_seq to 1.
+ *
+ * Fail-closed under capacity pressure (063): the burned cache is bounded too.
+ * When a burned record that may still be inside the reply window is itself
+ * evicted, that group's safe next seq becomes unknowable, so the group is
+ * marked "uncertain" until the window must have expired; states re-acquired
+ * in an uncertain group regain no passive quota (senders degrade to
+ * proactive) instead of risking a re-allocated msg_seq. Uncertainty is
+ * bounded by group count and self-expires with the reply window.
  */
 // QQ official group passive reply rule: an inbound group message id (msg_id) may
 // be used to reply passively within 5 minutes, at most 5 replies per inbound message.
@@ -22,6 +30,8 @@ const MAX_TRACKED_STATES = 1024;
 const MAX_SEEN_INBOUND = 2048;
 const MAX_TRACKED_GROUPS = 512;
 const MAX_BURNED_STATES = 2048;
+/** Upper bound for per-group uncertainty marks (fail-closed after burn eviction). */
+const MAX_UNCERTAIN_GROUPS = 512;
 interface GroupReplyState {
   groupId: string;
   msgId: string;
@@ -32,6 +42,7 @@ interface GroupReplyState {
 }
 /** Seq watermark burned when a tracked state is evicted from the bounded cache. */
 interface BurnedState {
+  groupId: string;
   seq: number;
   at: number;
 }
@@ -87,6 +98,41 @@ export function createGroupReplyTracker(now: () => number = Date.now): GroupRepl
   const latestKeys = new Map<string, string>();
   const seenInbound = new Map<string, true>();
   const burned = new Map<string, BurnedState>();
+  const uncertain = new Map<string, number>();
+  /** Mark the group uncertain until a live-window burn lost at `at` must have expired. */
+  function markUncertain(input: { groupId: string; at: number }): void {
+    const until = input.at + PASSIVE_REPLY_WINDOW_MS;
+    const existing = uncertain.get(input.groupId);
+    if (existing !== undefined && existing >= until) return;
+    setBounded({ map: uncertain, key: input.groupId, value: until, max: MAX_UNCERTAIN_GROUPS });
+  }
+  /** True while a lost (evicted) live-window watermark may still cover this group. */
+  function isGroupUncertain(groupId: string): boolean {
+    const until = uncertain.get(groupId);
+    if (until === undefined) return false;
+    if (now() >= until) {
+      uncertain.delete(groupId);
+      return false;
+    }
+    return true;
+  }
+  /**
+   * Insert a burned watermark and keep the cache bounded. When the bounded
+   * burned cache itself evicts a record that may still be inside the reply
+   * window, the group becomes uncertain (fail-closed): the seq watermark is
+   * unknowable, so states re-acquired there regain no passive quota instead
+   * of risking a re-allocated msg_seq.
+   */
+  function recordBurned(state: GroupReplyState, key: string): void {
+    burned.set(key, { groupId: state.groupId, seq: state.nextSeq, at: now() });
+    while (burned.size > MAX_BURNED_STATES) {
+      const oldestKey = burned.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = burned.get(oldestKey)!;
+      burned.delete(oldestKey);
+      if (now() - oldest.at <= PASSIVE_REPLY_WINDOW_MS) markUncertain({ groupId: oldest.groupId, at: oldest.at });
+    }
+  }
   /** Burn the seq watermark of the oldest state; active-window quota is not restored on re-record. */
   function evictOverflow(): void {
     while (states.size > MAX_TRACKED_STATES) {
@@ -94,7 +140,7 @@ export function createGroupReplyTracker(now: () => number = Date.now): GroupRepl
       if (oldestKey === undefined) break;
       const state = states.get(oldestKey)!;
       states.delete(oldestKey);
-      setBounded({ map: burned, key: oldestKey, value: { seq: state.nextSeq, at: now() }, max: MAX_BURNED_STATES });
+      recordBurned(state, oldestKey);
       if (latestKeys.get(state.groupId) === oldestKey) latestKeys.delete(state.groupId);
     }
   }
@@ -125,23 +171,33 @@ export function createGroupReplyTracker(now: () => number = Date.now): GroupRepl
   }
   /**
    * Return the tracked state for `key` or re-acquire one after eviction:
-   * the burned seq watermark is resumed, and while the burned record may
-   * still be inside the reply window the re-acquired state conservatively
-   * regains no passive quota.
+   * a surviving burned seq watermark is resumed (with no passive quota while
+   * it may still be inside the reply window). When the burned record was
+   * itself evicted while live, the group is uncertain: the re-acquired state
+   * conservatively regains no passive quota instead of trusting seq 1.
    */
   function acquireState(input: { key: string; inbound: GroupReplyInbound }): GroupReplyState {
     const existing = states.get(input.key);
     if (existing) return existing;
+    const at = now();
     const burn = burned.get(input.key);
-    const state = createState({
+    if (burn !== undefined) {
+      burned.delete(input.key);
+      return createState({
+        groupId: input.inbound.groupId,
+        msgId: input.inbound.msgId,
+        receivedAt: at,
+        used: at - burn.at <= PASSIVE_REPLY_WINDOW_MS ? MAX_PASSIVE_REPLIES : 0,
+        nextSeq: burn.seq,
+      });
+    }
+    return createState({
       groupId: input.inbound.groupId,
       msgId: input.inbound.msgId,
-      receivedAt: now(),
-      used: burn !== undefined && now() - burn.at <= PASSIVE_REPLY_WINDOW_MS ? MAX_PASSIVE_REPLIES : 0,
-      nextSeq: burn !== undefined ? burn.seq : 1,
+      receivedAt: at,
+      used: isGroupUncertain(input.inbound.groupId) ? MAX_PASSIVE_REPLIES : 0,
+      nextSeq: 1,
     });
-    burned.delete(input.key);
-    return state;
   }
   return {
     recordInbound(input: GroupReplyInbound): void {
@@ -185,6 +241,7 @@ export function createGroupReplyTracker(now: () => number = Date.now): GroupRepl
       latestKeys.clear();
       seenInbound.clear();
       burned.clear();
+      uncertain.clear();
     },
   };
 }

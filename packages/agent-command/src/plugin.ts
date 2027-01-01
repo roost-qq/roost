@@ -67,6 +67,8 @@ interface DeliveryResult {
   deliveredChunks: number;
   totalChunks: number;
   status: DeliveryStatus;
+  /** Semantic text actually delivered across all chunks (063); set on success. */
+  content?: string;
 }
 interface ResolvedEndpoint {
   adapter: AdapterBot;
@@ -96,9 +98,7 @@ interface DropContext {
   event: string;
   error?: unknown;
 }
-function hasTemplatePlaceholder(template: string): boolean {
-  return template.includes("{platform}") || template.includes("{botId}");
-}
+function hasTemplatePlaceholder(template: string): boolean { return template.includes("{platform}") || template.includes("{botId}"); }
 function substituteTemplate(input: { template: string; platform: string; botId: string }): string {
   return input.template
     .split("{platform}")
@@ -134,6 +134,12 @@ function originOf(message: Message): SessionOrigin {
 function pickModel(input: { result: ChatResponse; configured: string | undefined }): string | null {
   if (input.result.model !== undefined) return input.result.model;
   return input.configured ?? null;
+}
+
+/** Actual delivered content reported by rendering adapters (063); else the chunk. */
+function deliveredContentOf(sent: unknown, fallback: string): string {
+  const content = (sent as { content?: unknown } | undefined)?.content;
+  return typeof content === "string" && content.length > 0 ? content : fallback;
 }
 class AgentCommandRuntime {
   private readonly ctx: Context;
@@ -197,10 +203,7 @@ class AgentCommandRuntime {
     if (this.disposed) return;
     this.metrics.inc("received");
     const message = raw as Message;
-    if (!message || typeof message !== "object") {
-      this.metrics.incIgnored("invalid");
-      return;
-    }
+    if (!message || typeof message !== "object") { this.metrics.incIgnored("invalid"); return; }
     let scopeId: string;
     try {
       scopeId = resolveMessageScope(message, this.config.scopePolicy);
@@ -367,9 +370,7 @@ class AgentCommandRuntime {
     const history = await this.readHistory(turn);
     if (!history) return;
     const messages = buildChatMessages(this.config.systemPrompt, history, this.pendingUserEntry(turn), {
-      sourceContext: this.config.sourceContext.enabled
-        ? buildSourceContext({ message: turn.message, template: this.config.sourceContext.template })
-        : undefined,
+      sourceContext: this.config.sourceContext.enabled ? buildSourceContext({ message: turn.message, template: this.config.sourceContext.template }) : undefined,
     });
     // Task 044: current-turn attachments become multimodal parts on the last
     // (current) user message only; history/storage/logs keep text placeholders.
@@ -391,7 +392,7 @@ class AgentCommandRuntime {
     const formatted = this.formatReply({ content: result.content, capabilities: turn.capabilities });
     const delivery = await this.deliver({ text: formatted, source: turn.message, adapter: turn.adapter, capabilities: turn.capabilities, scopeId: turn.scopeId, quote: this.config.output.quote });
     if (!delivery.delivered) return;
-    await this.appendTurn(turn, result);
+    await this.appendTurn(turn, result, delivery.content);
   }
   private async attachTurnParts(turn: TurnContext, messages: ChatMessage[]): Promise<void> {
     try {
@@ -411,10 +412,11 @@ class AgentCommandRuntime {
       this.log("attachments-error", { messageId: turn.message.id, error: summarizeError(error, this.config.secrets) });
     }
   }
-  private async appendTurn(turn: TurnContext, result: ChatResponse): Promise<void> {
+  private async appendTurn(turn: TurnContext, result: ChatResponse, deliveredContent?: string): Promise<void> {
     const assistant: SessionAppendInput = {
       role: "assistant",
-      content: result.content,
+      // 063: history records what was actually delivered when the adapter reports it.
+      content: deliveredContent ?? result.content,
       origin: originOf(turn.message),
       meta: { model: pickModel({ result, configured: this.config.model }), finishReason: result.finishReason ?? null, trigger: turn.trigger.reason },
     };
@@ -464,9 +466,7 @@ class AgentCommandRuntime {
       return response;
     } catch (error) {
       this.metrics.inc("modelErrors");
-      const secrets = turn.trigger.content.length > 0
-        ? [...this.config.secrets, turn.trigger.content]
-        : this.config.secrets;
+      const secrets = turn.trigger.content.length > 0 ? [...this.config.secrets, turn.trigger.content] : this.config.secrets;
       this.log("model-error", { messageId: turn.message.id, scopeId: turn.scopeId, durationMs: this.config.now() - started, error: summarizeError(error, secrets) });
       if (!this.disposed) await this.sendErrorReply(turn);
       return undefined;
@@ -552,7 +552,7 @@ class AgentCommandRuntime {
       const sent = await context.request.adapter.send(replyMessage);
       this.metrics.inc("sent");
       this.lastSendAt.set(context.request.scopeId, this.config.now());
-      const payload = { platform: replyMessage.platform, botId: replyMessage.botId, scopeId: context.request.scopeId, channelType: replyMessage.channel.type, senderId: replyMessage.sender.id, senderRole: replyMessage.sender.role, externalId: sent?.id || replyMessage.id, content: context.chunk, timestamp: replyMessage.timestamp };
+      const payload = { platform: replyMessage.platform, botId: replyMessage.botId, scopeId: context.request.scopeId, channelType: replyMessage.channel.type, senderId: replyMessage.sender.id, senderRole: replyMessage.sender.role, externalId: sent?.id || replyMessage.id, content: deliveredContentOf(sent, context.chunk), timestamp: replyMessage.timestamp };
       return { outcome: "sent", payload };
     } catch (error) {
       this.metrics.inc("sendErrors");
@@ -565,9 +565,8 @@ class AgentCommandRuntime {
     if (typeof request.text !== "string" || request.text.length === 0) return empty;
     const bounded = truncateReply(request.text, this.config.output.maxReplyChars);
     const split = splitReply(bounded, effectiveMaxTextLen(this.config, request.capabilities));
-    // Chunks that consist only of never-sendable markup sanitize to empty in
-    // every adapter; sending them would fail the batch and drop the rest of
-    // the body, so they are skipped before delivery (R-004 §7).
+    // Never-sendable markup chunks sanitize to empty in every adapter and
+    // would fail the batch, dropping the body; skip them first (R-004 §7).
     const chunks = split.filter((chunk) => !isCleanupOnlyText(chunk));
     if (chunks.length === 0) return empty;
     this.metrics.inc("replies"); this.metrics.inc("chunks", chunks.length);
@@ -592,7 +591,7 @@ class AgentCommandRuntime {
     }
     this.log("reply-sent", { messageId: request.source.id, scopeId: request.scopeId, chunks: sentCount });
     for (const payload of payloads) { try { this.ctx.emit(MESSAGE_DELIVERED_EVENT, payload); } catch { /* listener failures must not affect delivery */ } }
-    return { delivered: true, deliveredChunks: sentCount, totalChunks: chunks.length, status: "sent" };
+    return { delivered: true, deliveredChunks: sentCount, totalChunks: chunks.length, status: "sent", content: payloads.map((payload) => payload.content).join("") };
   }
 }
 export const agentCommandModule: ModuleDefinition<AgentCommandConfig> = {

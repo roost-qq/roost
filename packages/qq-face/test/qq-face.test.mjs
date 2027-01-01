@@ -9,6 +9,7 @@ import {
   QQ_FACE_IMAGE_SIZE_MIN,
   QQ_FACE_TABLE,
   buildQQMarkdownPayload,
+  buildQQMarkdownPayloadDetailed,
   decodeFaceChars,
   encodeFaceMarks,
   escapeQQMarkdownText,
@@ -21,6 +22,7 @@ import {
   qqFaceCodec,
   renderFaceInlineImage,
   renderQQMarkdownContent,
+  renderQQMarkdownContentDetailed,
   stickerFaceNameFromExt,
   stripAllFaceMarks,
   systemFaceNameFromExt,
@@ -325,12 +327,13 @@ test("renderQQMarkdownContent renders ordered segments and truncates without spl
     renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 2000 }),
     "前![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)中![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)尾",
   );
-  // Budget 100 fits the first image but not the second: dropped whole, text kept.
+  // Budget 100 fits the first image but not the second: the second image is
+  // skipped whole and the still-fitting text keeps rendering (063, no lost tail).
   const short = renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 100 });
-  assert.equal(short, "前![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)中");
-  // Budget 60 fits text only: the image is dropped without leaving partial syntax.
+  assert.equal(short, "前![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)中尾");
+  // Budget 60 fits text only: both images are skipped without partial syntax.
   const tiny = renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 60 });
-  assert.equal(tiny, "前");
+  assert.equal(tiny, "前中尾");
   assert.equal(renderQQMarkdownContent({ segments, sizePx: 20, maxLen: 0 }), "");
   assert.throws(() => renderQQMarkdownContent({ segments, sizePx: 99, maxLen: 100 }), /invalid face image size/);
 });
@@ -396,4 +399,96 @@ test("normalizeFaceImageSize accepts the exact boundary strings 8 and 32", () =>
 test("faceImageUrl accepts the highest valid faceId and rejects anything above", () => {
   assert.equal(faceImageUrl({ faceId: 9999 }).includes("9999"), true);
   assert.equal(faceImageUrl({ faceId: 10000 }), undefined);
+});
+
+// --- 063: budget skip-and-continue + delivered-text consistency (#55-06) ---
+
+const SMILE_IMAGE = "![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)";
+const GHOST_IMAGE = "![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)";
+
+test("063: 1925 ASCII + face + tail renders the tail instead of dropping it behind the image", () => {
+  const segments = planFaceOutbound({ text: `${"a".repeat(1925)}【表情: 微笑】尾` });
+  const rendered = renderQQMarkdownContentDetailed({ segments, sizePx: 20, maxLen: 2000 });
+  // Old behavior: the image (76 units) left only 75 and rendering stopped, losing 尾.
+  assert.equal(rendered.content, `${"a".repeat(1925)}尾`);
+  assert.equal(rendered.content.length, 1926);
+  // Delivered text mirrors the wire content: no mark for the skipped image.
+  assert.equal(rendered.deliveredText, `${"a".repeat(1925)}尾`);
+});
+
+test("063: the 1922 boundary sends the full 1999 units including image and tail", () => {
+  const segments = planFaceOutbound({ text: `${"a".repeat(1922)}【表情: 微笑】尾` });
+  const rendered = renderQQMarkdownContentDetailed({ segments, sizePx: 20, maxLen: 2000 });
+  assert.equal(rendered.content, `${"a".repeat(1922)}${SMILE_IMAGE}尾`);
+  assert.equal(rendered.content.length, 1999);
+  assert.equal(rendered.deliveredText, `${"a".repeat(1922)}【表情: 微笑】尾`);
+});
+
+test("063: remaining 75/76/77 units switch between skip-image and image+tail deterministically", () => {
+  const cases = [
+    [1925, `${"a".repeat(1925)}尾`],
+    [1924, `${"a".repeat(1924)}${SMILE_IMAGE}`],
+    [1923, `${"a".repeat(1923)}${SMILE_IMAGE}尾`],
+  ];
+  for (const [prefixLen, expected] of cases) {
+    const segments = planFaceOutbound({ text: `${"a".repeat(prefixLen)}【表情: 微笑】尾` });
+    const rendered = renderQQMarkdownContentDetailed({ segments, sizePx: 20, maxLen: 2000 });
+    assert.equal(rendered.content, expected, String(prefixLen));
+    assert.equal(rendered.deliveredText, expected.replace(SMILE_IMAGE, "【表情: 微笑】"), String(prefixLen));
+  }
+});
+
+test("063: multiple faces with a tight budget skip only the images that do not fit", () => {
+  const segments = planFaceOutbound({ text: "【表情: 微笑】中【表情: 幽灵】尾" });
+  const rendered = renderQQMarkdownContentDetailed({ segments, sizePx: 20, maxLen: 100 });
+  // The first image fits (76 of 100); the second (77+76>100) is skipped and
+  // the still-fitting text keeps rendering.
+  assert.equal(rendered.content, `${SMILE_IMAGE}中尾`);
+  assert.equal(rendered.deliveredText, "【表情: 微笑】中尾");
+  const roomy = renderQQMarkdownContentDetailed({ segments, sizePx: 20, maxLen: 200 });
+  assert.equal(roomy.content, `${SMILE_IMAGE}中${GHOST_IMAGE}尾`);
+  assert.equal(roomy.deliveredText, "【表情: 微笑】中【表情: 幽灵】尾");
+});
+
+test("063: delivered text keeps raw markdown-structural characters that the wire escapes", () => {
+  const segments = planFaceOutbound({ text: "a[b](c)<d>【表情: 微笑】尾" });
+  const rendered = renderQQMarkdownContentDetailed({ segments, sizePx: 20, maxLen: 2000 });
+  assert.equal(rendered.content.includes("［b］（c）＜d＞"), true);
+  assert.equal(rendered.deliveredText, "a[b](c)<d>【表情: 微笑】尾");
+  // The escaped text slice and the raw slice have identical code-unit counts.
+  const wireTextOnly = rendered.content.replace(SMILE_IMAGE, "");
+  assert.equal(wireTextOnly.length, rendered.deliveredText.replace("【表情: 微笑】", "").length);
+});
+
+test("063: a face image larger than the whole budget is skipped and text still renders", () => {
+  const segments = planFaceOutbound({ text: "【表情: 微笑】尾" });
+  const rendered = renderQQMarkdownContentDetailed({ segments, sizePx: 20, maxLen: 10 });
+  assert.equal(rendered.content, "尾");
+  assert.equal(rendered.deliveredText, "尾");
+});
+
+test("063: zero budget yields empty content and delivered text; surrogate tails stay well-formed", () => {
+  const zero = renderQQMarkdownContentDetailed({ segments: planFaceOutbound({ text: "【表情: 微笑】" }), sizePx: 20, maxLen: 0 });
+  assert.deepEqual(zero, { content: "", deliveredText: "" });
+  const segments = planFaceOutbound({ text: `${"a".repeat(1998)}😀😀` });
+  const rendered = renderQQMarkdownContentDetailed({ segments, sizePx: 20, maxLen: 2000 });
+  // Budget 2000 cuts between the pair on the wire and mirrors it in delivered text.
+  assert.equal(rendered.content.length, 2000);
+  assert.equal(rendered.deliveredText.length, 2000);
+  assert.equal(rendered.content.includes("😀"), true);
+  assert.equal(rendered.deliveredText.includes("😀"), true);
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(rendered.content), false);
+});
+
+test("063: buildQQMarkdownPayloadDetailed returns the payload plus the delivered text", () => {
+  const built = buildQQMarkdownPayloadDetailed({ text: `${"a".repeat(1925)}【表情: 微笑】尾`, msgId: "in-1", msgSeq: 2 });
+  assert.deepEqual(built.payload, {
+    msg_type: 2,
+    markdown: { content: `${"a".repeat(1925)}尾` },
+    msg_id: "in-1",
+    msg_seq: 2,
+  });
+  assert.equal(built.deliveredText, `${"a".repeat(1925)}尾`);
+  assert.deepEqual(buildQQMarkdownPayload({ text: "hi 【表情: 微笑】" }).markdown.content, `hi ${SMILE_IMAGE}`);
+  assert.throws(() => buildQQMarkdownPayloadDetailed({ text: "[表情包: 休息]" }), /empty content after face sanitization/);
 });
