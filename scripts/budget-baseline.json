@@ -1,0 +1,12 @@
+{
+  "adapter-local": { "maxSrcLines": 1200, "maxFiles": 12, "maxExports": 30 },
+  "adapter-qq-official": { "maxSrcLines": 1200, "maxFiles": 12, "maxExports": 30 },
+  "agent-command": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 },
+  "ai-provider-openai-compatible": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 },
+  "messages-builtin": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 },
+  "session-builtin": { "maxSrcLines": 1500, "maxFiles": 10, "maxExports": 30 },
+  "sticker-gallery": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 },
+  "storage-sqlite": { "maxSrcLines": 1200, "maxFiles": 12, "maxExports": 30 },
+  "ui-cli": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 },
+  "ui-web": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 }
+}

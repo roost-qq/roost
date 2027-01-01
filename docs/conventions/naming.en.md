@@ -70,7 +70,7 @@ Applies to all `roost-*` repositories, modules, interfaces, commands and documen
 ## 6. Tests, docs and versions
 
 - Tests: `packages/<pkg>/test/<topic>.test.mjs`; sentence-style English test names; scenario ids `SC-<MODULE>-<NNN>`, files `scenarios/<module>/<slug>.scenario.yaml` (actual file names carry the `.scenario` infix).
-- Doc ids: `ADR-NNNN`, `ARCH-NNN`, `POLICY-NNN`, `CONV-<NAME>`, `GLOSSARY`, `ROOST-PLAN-001`; rule ids `R-<NNN>`.
+- Doc ids: `ADR-NNNN`, `ARCH-NNN`, `POLICY-NNN`, `CONV-<NAME>`, `GLOSSARY`, `ROOST-PLAN-001`, `CONSTRAINT-<NAME>` (real-device/platform constraint registry); rule ids `R-<NNN>`.
 - Branches `feat|fix|chore|docs|refactor/<kebab>`; Conventional Commits in English with package basename scope; tags `vX.Y.Z`; semantic product versions.
 - Assets: `<module>/<kind>/<name>`.
 

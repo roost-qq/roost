@@ -78,12 +78,12 @@ ROOST_AI_BASE_URL=<url> ROOST_AI_API_KEY=<key> ROOST_AI_MODEL=<model> \
 
 - 产品规划：[docs/plan/product-plan-v1.6.md](docs/plan/product-plan-v1.6.md) · [English summary](docs/plan/product-plan-v1.6.en.md)
 - 术语表：[docs/GLOSSARY.md](docs/GLOSSARY.md) · [English](docs/GLOSSARY.en.md)
-- 架构决策：[docs/adr/](docs/adr/) · 质量与边界约定：[docs/conventions/](docs/conventions/) · 规则库：[rules/](rules/)
+- 架构决策：[docs/adr/](docs/adr/) · 真机/平台约束台账：[docs/constraints/](docs/constraints/) · 质量与边界约定：[docs/conventions/](docs/conventions/) · 规则库：[rules/](rules/)
 - 面向 AI 的入口：[AGENTS.md](AGENTS.md) · [llms.txt](llms.txt)
 
 ## 质量门禁
 
-CI 依次执行 `install --frozen-lockfile`、`build`、`test:scenario`、`typecheck`、`check:gen`、`check:gates` 与 `test:coverage`（Codecov 上传不阻塞）；分支保护必需检查为 `test`、`CodeScene Code Health Review (main)` 与 `codecov/patch`。`check:gates` 的 `docs` 门禁除中英配对与 front-matter 外，还校验相对链接与标题锚点、禁词与过程痕迹、规划版本与术语表一致性、README 中英 CodeScene 平均/热点动态徽章及 ci/codecov 徽章。CodeScene 平均/热点徽章与 codecov 徽章为质量追踪信号，判定以必需检查为准。
+CI 依次执行 `install --frozen-lockfile`、`build`、`test:scenario`、`typecheck`、`check:gen`、`check:gates` 与 `test:coverage`（Codecov 上传不阻塞）；分支保护必需检查为 `test`、`CodeScene Code Health Review (main)` 与 `codecov/patch`（strict，分支须基于最新 main）。`check:gates` 的 `docs` 门禁除中英配对与 front-matter 外，还校验相对链接与标题锚点、禁词与过程痕迹、规划版本与术语表一致性、ADR 编号唯一性、真机/平台约束台账 ID 与配对、README 中英 CodeScene 平均/热点动态徽章及 ci/codecov 徽章；`module-size` 门禁依据 `scripts/budget-baseline.json` 冻结各包既有预算基线（manifest `budget` 只可收紧，基线文件缺失或无效即失败）。CodeScene 平均/热点徽章与 codecov 徽章为质量追踪信号，判定以必需检查为准。
 
 ## 许可
 
