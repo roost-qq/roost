@@ -19,7 +19,7 @@ function jsonResponse(body, status = 200) {
   });
 }
 
-async function createFlow({ aiHandler, config = {}, sendBehavior } = {}) {
+async function createFlow({ aiHandler, config = {}, sendBehavior, adapterOptions = {} } = {}) {
   let clock = START;
   const calls = [];
   const sockets = [];
@@ -72,7 +72,7 @@ async function createFlow({ aiHandler, config = {}, sendBehavior } = {}) {
     emitMessage: (message) => ctx.emit("message.received", message),
   };
   const bot = await createQQOfficialSpec().connect(
-    { appId: "app1", clientSecret: "secret", fetchImpl, socketFactory, now: () => clock },
+    { appId: "app1", clientSecret: "secret", fetchImpl, socketFactory, now: () => clock, ...adapterOptions },
     runtime,
   );
   ctx.provide("adapter.qq-official@1", bot);
@@ -89,6 +89,9 @@ async function createFlow({ aiHandler, config = {}, sendBehavior } = {}) {
     sockets,
     messageCalls() {
       return calls.filter((call) => call.url.includes("/messages"));
+    },
+    allCalls() {
+      return calls;
     },
     emitGroup(id, content = "ping", member = "u1") {
       sockets[0].emitMessage({
@@ -269,7 +272,7 @@ test("delivery leaves no half legacy placeholder residue at chunk boundaries", a
   }
 });
 
-test("inbound face context reaches the model and an unavailable face image degrades to stripped text outbound", async () => {
+test("inbound face context reaches the model and the reply is one markdown message with an inline face image", async () => {
   const flow = await createFlow({ aiHandler: () => "收到【表情: 幽灵】", config: { output: { maxTextLen: 200 } } });
   try {
     flow.emitGroup(
@@ -284,15 +287,21 @@ test("inbound face context reaches the model and an unavailable face image degra
     assert.ok(prompt.includes("[表情包: 休息]"));
     assert.equal(prompt.includes("<faceType="), false);
     assert.equal(prompt.includes("[face:"), false);
-    // The face image download is mocked as 404, so the face mark is stripped and
-    // the body text is still delivered as a plain msg_type 0 message (no 0x14).
+    // 043: the face is rendered by code into a single msg_type 2 markdown
+    // message with an inline QFace image; no download/upload happens and the
+    // outer content stays empty (no 0x14, no literal marks).
     const messageCalls = flow.messageCalls();
     assert.equal(messageCalls.length, 1);
-    const content = messageCalls[0].body.content;
-    assert.equal(content, "收到");
-    assert.equal(content.includes("\u0014"), false);
-    assert.equal(content.includes("【表情"), false);
-    assert.equal(content.includes("[face:"), false);
+    const body = messageCalls[0].body;
+    assert.equal(body.msg_type, 2);
+    assert.equal(body.content, undefined);
+    assert.equal(body.markdown.content, `收到![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)`);
+    assert.equal(JSON.stringify(body).includes("\u0014"), false);
+    assert.equal(JSON.stringify(body).includes("【表情"), false);
+    assert.equal(JSON.stringify(body).includes("[face:"), false);
+    // No request other than token/gateway/message endpoints (no /files, no
+    // image download) ever leaves the process.
+    assert.equal(flow.allCalls().some((call) => !call.url.includes("/messages") && !call.url.endsWith("/gateway") && !call.url.includes("/getAppAccessToken")), false);
     const history = await flow.session.service.history(
       flow.ctx.get(AGENT_SERVICE).resolveScope({
         platform: "qq-official",
@@ -305,6 +314,128 @@ test("inbound face context reaches the model and an unavailable face image degra
       ["user", "hi 【表情: 幽灵】 [表情包: 休息]"],
       ["assistant", "收到【表情: 幽灵】"],
     ]);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("adapter off mode end-to-end: face marks in the reply are stripped to plain msg_type 0 chunks", async () => {
+  const flow = await createFlow({
+    aiHandler: () => "好【表情: 幽灵】[表情包: 休息]",
+    config: { output: { maxTextLen: 200 } },
+    adapterOptions: { faceImages: "off" },
+  });
+  try {
+    flow.emitGroup("in-off", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.equal(messageCalls.length, 1);
+    assert.deepEqual(messageCalls[0].body, { content: "好", msg_type: 0, msg_id: "in-off", msg_seq: 1 });
+    assert.equal(JSON.stringify(messageCalls[0].body).includes("markdown"), false);
+    assert.equal(JSON.stringify(messageCalls[0].body).includes("表情"), false);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("markdown end-to-end: injected image syntax is escaped while the semantic face stays inline", async () => {
+  const flow = await createFlow({
+    aiHandler: () => "![x](http://evil) 看【表情: 幽灵】",
+    config: { output: { maxTextLen: 200 } },
+  });
+  try {
+    flow.emitGroup("in-inject", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.equal(messageCalls.length, 1);
+    assert.equal(messageCalls[0].body.msg_type, 2);
+    const content = messageCalls[0].body.markdown.content;
+    const withoutOwnImage = content.split("![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)").join("");
+    assert.equal(/!\[|\]\(/.test(withoutOwnImage), false);
+    assert.ok(content.includes("http://evil"));
+    assert.ok(content.includes("![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)"));
+    assert.equal(messageCalls[0].body.content, undefined);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("markdown send failure end-to-end records reply-failed and keeps history empty", async () => {
+  const flow = await createFlow({
+    aiHandler: () => "收到【表情: 幽灵】",
+    config: { output: { maxTextLen: 200 } },
+    sendBehavior: (count) => (count === 1 ? jsonResponse({ message: "rejected" }, 400) : undefined),
+  });
+  try {
+    flow.emitGroup("in-md-fail", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.equal(messageCalls.length, 1);
+    assert.equal(messageCalls[0].body.msg_type, 2);
+    const failed = flow.logs.find((line) => line.includes("reply-failed"));
+    assert.ok(failed);
+    assert.ok(failed.includes('status="failed"'));
+    const history = await flow.session.service.history(flow.ctx.get(AGENT_SERVICE).resolveScope({
+      platform: "qq-official",
+      botId: "app1",
+      channel: { id: "g1", type: "group" },
+      sender: { id: "u1" },
+    }));
+    assert.deepEqual(history, []);
+    assert.equal(flow.logs.join("\n").includes("收到【表情: 幽灵】"), false);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("private markdown reply keeps the explicit msg_id passthrough end-to-end", async () => {
+  const flow = await createFlow({ aiHandler: () => "私聊【表情: 微笑】", config: { output: { maxTextLen: 200, quote: true } } });
+  try {
+    flow.sockets[0].emitMessage({
+      op: 0,
+      s: 2,
+      t: "C2C_MESSAGE_CREATE",
+      d: { id: "dm-1", content: "hi", timestamp: 1_000_000, author: { user_openid: "u9" } },
+    });
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.equal(messageCalls.length, 1);
+    assert.equal(messageCalls[0].body.msg_type, 2);
+    assert.equal(messageCalls[0].body.msg_id, "dm-1");
+    assert.equal(messageCalls[0].body.msg_seq, undefined);
+    assert.ok(messageCalls[0].body.markdown.content.includes("![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)"));
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("a sticker-only model reply is never sent as markdown or literal text", async () => {
+  const flow = await createFlow({ aiHandler: () => "[表情包: 休息]", config: { output: { maxTextLen: 200 } } });
+  try {
+    flow.emitGroup("in-sticker", "hello", "u1");
+    await flow.settle();
+    assert.equal(flow.messageCalls().length, 0);
+    assert.ok(flow.logs.find((line) => line.includes("reply-failed")));
+    assert.equal(JSON.stringify(flow.messageCalls()).includes("表情"), false);
+  } finally {
+    await flow.ctx.dispose();
+  }
+});
+
+test("several faces in one reply consume exactly one passive slot (msg_seq 1)", async () => {
+  const flow = await createFlow({
+    aiHandler: () => "【表情: 微笑】a【表情: 幽灵】b【表情: 强】",
+    config: { output: { maxTextLen: 2000 } },
+  });
+  try {
+    flow.emitGroup("in-multi", "hello", "u1");
+    await flow.settle();
+    const messageCalls = flow.messageCalls();
+    assert.equal(messageCalls.length, 1);
+    assert.equal(messageCalls[0].body.msg_seq, 1);
+    assert.equal(messageCalls[0].body.msg_id, "in-multi");
+    const content = messageCalls[0].body.markdown.content;
+    assert.equal((content.match(/!\[/g) ?? []).length, 3);
   } finally {
     await flow.ctx.dispose();
   }

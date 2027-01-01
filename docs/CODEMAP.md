@@ -19,7 +19,7 @@
 | `packages/kernel` | `@roost/kernel` | Roost headless kernel: reversible effects, service injection, fiber lifecycle | `./dist/index.js` |
 | `packages/pack` | `@roost/pack` | Roost feature pack manifest validation and module reference checks | `./dist/index.js` |
 | `packages/qq-face` | `@roost/qq-face` | Roost QQ official face semantics: system face code table, ext decoding, inbound tag normalization, outbound face planning and face image URL mapping (no 0x14 outbound encoding) | `./dist/index.js` |
-| `packages/qq-media` | `@roost/qq-media` | Roost QQ official rich-media support: OpenAPI client, face image download/cache, media upload cache and ordered outbound planning/sending with degradation | `./dist/index.js` |
+| `packages/qq-media` | `@roost/qq-media` | Roost QQ official message support: OpenAPI client (text/markdown) and the face-inline markdown outbound sender with the shared passive-reply quota (043: no upload, no local assets, no degradation) | `./dist/index.js` |
 | `packages/runtime` | `@roost/runtime` | Roost shared runtime assembly and configuration layer (@roost/runtime) | `./dist/index.js` |
 | `packages/scenario-core` | `@roost/scenario-core` | Roost zero-dependency scenario YAML parser and expectation validator | `./dist/index.js` |
 | `packages/sdk` | `@roost/sdk` | Roost public contracts: module manifest, message model, service contracts | `./dist/index.js` |

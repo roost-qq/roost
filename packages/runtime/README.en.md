@@ -4,7 +4,7 @@ title: "@roost/runtime Shared Runtime Assembly and Configuration Layer"
 lang: en
 type: readme
 status: active
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [runtime, config, assembly, redaction]
 summary: Shared runtime assembly for CLI/WebUI/sandbox: environment validation and redacted summary, host-node+SQLite+session+provider+agent-command+adapters, bounded readiness, reverse cleanup and local send/reply bridge.
 related: [PKG-RUNTIME, PKG-UI-CLI-EN, PKG-ADAPTER-LOCAL-EN]
@@ -32,8 +32,8 @@ related: [PKG-RUNTIME, PKG-UI-CLI-EN, PKG-ADAPTER-LOCAL-EN]
 | `ROOST_AI_MAX_RETRIES` | optional | provider default 2 | non-negative integer |
 | `ROOST_QQ_APP_ID` | when `qq` adapter enabled | — | non-empty string (not a secret; appears in listening output) |
 | `ROOST_QQ_CLIENT_SECRET` | when `qq` adapter enabled | — | non-empty string; added to `secrets`, never exposed |
-| `ROOST_QQ_FACE_IMAGES` | optional | `auto` | Face image outbound mode: `auto` (on-demand download/upload of image faces) or `off` (strip all faces to plain text, no network requests other than QQ API); other values are rejected (`ROOST-E-RUNTIME-002`) |
-| `ROOST_QQ_FACE_IMAGE_DIR` | optional | empty | Local face image directory (`<faceId>.png`/`<faceId>.jpg` override, highest priority); non-empty path without control characters, exposed as summary `qqFaceImageDir` |
+| `ROOST_QQ_FACE_IMAGES` | optional | `auto` | Face outbound mode: `auto` (one Markdown `msg_type=2` message inlining direct-link small images) or `off` (explicitly disables face outbound, stripping all marks to plain text with no requests other than QQ API); other values are rejected (`ROOST-E-RUNTIME-002`) |
+| `ROOST_QQ_FACE_IMAGE_SIZE` | optional | `20` | Inline Markdown face image edge length (integer 8–32; `002`/float/out-of-range/non-numeric rejected with code 002); exposed as summary `qqFaceImageSize`. `ROOST_QQ_FACE_IMAGE_DIR` was removed and now rejects as an unknown variable (043 has no local face assets) |
 | `ROOST_DATA_DIR` | optional | `~/.roost` (resolved by host-node) | non-empty path; appears in summary `dataDir` when set |
 | `ROOST_OWNERS` | optional | empty | comma-separated `platform:id` or raw id (e.g. `local:local-user`); entries non-empty, free of whitespace/control chars and valid identity syntax |
 | `ROOST_ADMINS` | optional | empty | same as `ROOST_OWNERS` |
@@ -42,7 +42,7 @@ related: [PKG-RUNTIME, PKG-UI-CLI-EN, PKG-ADAPTER-LOCAL-EN]
 | `ROOST_SYSTEM_PROMPT` | optional | agent-command default | string (an empty/blank string only omits the default persona system message; the `[context]` source line is injected as its own system message by agent `sourceContext` (on by default) and is disabled via agent config `sourceContext.enabled=false`) |
 | `ROOST_READY_TIMEOUT_MS` | optional | `15000` | positive integer milliseconds bounding startup/readiness wait |
 
-`summary` (`RuntimeConfigSummary`) fields: `mode`, `model`, `baseUrl` (only `scheme://host[:port]`, userinfo/path/query/hash stripped), `dataDir`, `owners` (count), `admins` (count), `adapters`, `groupDefaultEnabled`, `chatBotId`, `qqFaceImages` (`auto`/`off`), `qqFaceImageDir` (`null` when unset), `modules` (assembled module names). The summary never contains `apiKey`, `clientSecret` or `Authorization` headers.
+`summary` (`RuntimeConfigSummary`) fields: `mode`, `model`, `baseUrl` (only `scheme://host[:port]`, userinfo/path/query/hash stripped), `dataDir`, `owners` (count), `admins` (count), `adapters`, `groupDefaultEnabled`, `chatBotId`, `qqFaceImages` (`auto`/`off`), `qqFaceImageSize` (default 20), `modules` (assembled module names). The summary never contains `apiKey`, `clientSecret` or `Authorization` headers.
 
 ## `createRoostRuntime(options)`
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { QQ_OFFICIAL_CAPABILITIES, toQQPayload } from "../src/index.ts";
+import { QQ_OFFICIAL_CAPABILITIES, buildQQMarkdownPayload, toQQPayload } from "../src/index.ts";
 
 function message(segments) {
   return {
@@ -44,16 +44,74 @@ test("toQQPayload preserves empty content and supports optional truncation", () 
   assert.equal(truncated.content, "abc");
 });
 
-test("QQ_OFFICIAL_CAPABILITIES declares media upload for face images", () => {
+test("QQ_OFFICIAL_CAPABILITIES declares markdown without media upload (043)", () => {
   assert.deepEqual(QQ_OFFICIAL_CAPABILITIES, {
-    markdown: false,
+    markdown: true,
     buttons: false,
     recall: false,
     edit: false,
-    mediaUpload: true,
+    mediaUpload: false,
     maxTextLen: 2000,
     rateLimit: 5,
   });
+});
+
+test("buildQQMarkdownPayload renders text + inline 20px face image with empty outer content", () => {
+  const payload = buildQQMarkdownPayload({ text: "前【表情: 微笑】后" });
+  assert.deepEqual(payload, {
+    msg_type: 2,
+    markdown: {
+      content: `前![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)后`,
+    },
+  });
+});
+
+test("buildQQMarkdownPayload keeps multiple faces inline in one message in document order", () => {
+  const payload = buildQQMarkdownPayload({ text: "【表情: 微笑】中【表情: 幽灵】" });
+  assert.equal(payload.markdown.content, "![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)中![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)");
+});
+
+test("buildQQMarkdownPayload honors an explicit size and rejects out-of-range sizes", () => {
+  const payload = buildQQMarkdownPayload({ text: "【表情: 微笑】", sizePx: 8 });
+  assert.ok(payload.markdown.content.includes("#8px #8px"));
+  assert.throws(() => buildQQMarkdownPayload({ text: "【表情: 微笑】", sizePx: 7 }), /between 8 and 32/);
+  assert.throws(() => buildQQMarkdownPayload({ text: "【表情: 微笑】", sizePx: 33 }), /between 8 and 32/);
+  assert.throws(() => buildQQMarkdownPayload({ text: "【表情: 微笑】", sizePx: 14.5 }), /between 8 and 32/);
+});
+
+test("buildQQMarkdownPayload escapes model markdown injection into inert fullwidth text", () => {
+  const payload = buildQQMarkdownPayload({
+    text: "![x](http://evil) [t](http://evil) <script>alert(1)</script> ![y #999px #999px](http://evil) #999px",
+  });
+  const content = payload.markdown.content;
+  assert.equal(content.includes("![x"), false);
+  assert.equal(content.includes("](http"), false);
+  assert.equal(/!\[|\]\(/.test(content), false);
+  assert.equal(content.includes("<script>"), false);
+  assert.ok(content.includes("!［x］（http://evil）"));
+});
+
+test("buildQQMarkdownPayload drops stickers, unknown names, half marks and legacy placeholders", () => {
+  const payload = buildQQMarkdownPayload({ text: "a[表情包: 休息]b【表情: 不存在的脸】c【表情: 微】d[face:4]e" });
+  assert.equal(payload.markdown.content, "abcde");
+  assert.equal(payload.markdown.content.includes("【表情"), false);
+  assert.equal(payload.markdown.content.includes("[face"), false);
+});
+
+test("buildQQMarkdownPayload throws on empty sanitized content instead of sending an empty message", () => {
+  assert.throws(() => buildQQMarkdownPayload({ text: "[表情包]【表情: 不存在的脸】[face:1]" }), /empty content/);
+});
+
+test("buildQQMarkdownPayload truncation never splits an inline image syntax", () => {
+  const payload = buildQQMarkdownPayload({
+    text: `${"a".repeat(1900)}【表情: 微笑】${"b".repeat(100)}`,
+    maxTextLen: 2000,
+  });
+  const content = payload.markdown.content;
+  assert.equal(content.length, 2000);
+  const image = `![微笑 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/14/png/14.png)`;
+  assert.ok(content.includes(image));
+  assert.equal((content.match(/!\[/g) ?? []).length, 1);
 });
 
 test("toQQPayload strips structured system face segments instead of emitting 0x14", () => {
@@ -185,4 +243,125 @@ test("adapter send rejects messages whose sanitized content is empty", async () 
   const receipt = await bot.send(message([{ type: "text", text: "hi" }]));
   assert.equal(receipt.id, "sent-1");
   await bot.close().catch(() => {});
+});
+
+function makeConnectContext() {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : undefined });
+    if (url.endsWith("/getAppAccessToken")) {
+      return new Response(JSON.stringify({ access_token: "tok", expires_in: 7200 }), { status: 200 });
+    }
+    if (url.endsWith("/gateway")) return new Response(JSON.stringify({ url: "wss://gateway.test/ws" }), { status: 200 });
+    return new Response(JSON.stringify({ id: "sent-1" }), { status: 200 });
+  };
+  const socketFactory = () => ({ url: "wss://gateway.test/ws", closed: false, send() {}, close() {}, addEventListener() {} });
+  const runtime = {
+    log() {},
+    timers: { setTimeout: (fn) => setTimeout(fn, 0), clearTimeout: (h) => clearTimeout(h) },
+    emitMessage() {},
+  };
+  return { calls, fetchImpl, socketFactory, runtime };
+}
+
+async function connectAdapter(options = {}) {
+  const { createQQOfficialSpec } = await import("../src/index.ts");
+  const { calls, fetchImpl, socketFactory, runtime } = makeConnectContext();
+  const bot = await createQQOfficialSpec().connect(
+    { appId: "app-1", clientSecret: "s", fetchImpl, socketFactory, now: () => 0, ...options },
+    runtime,
+  );
+  return { bot, calls };
+}
+
+test("adapter markdown send posts one msg_type 2 body with markdown.content and no outer content", async () => {
+  const { bot, calls } = await connectAdapter();
+  try {
+    await bot.send(message([{ type: "text", text: "hi 【表情: 幽灵】" }]));
+    const sendCalls = calls.filter((call) => call.url.includes("/messages"));
+    assert.equal(sendCalls.length, 1);
+    assert.equal(sendCalls[0].url.includes("/v2/users/"), true);
+    assert.deepEqual(sendCalls[0].body, {
+      msg_type: 2,
+      markdown: { content: `hi ![幽灵 #20px #20px](https://koishi.js.org/QFace/assets/qq_emoji/187/png/187.png)` },
+    });
+    assert.equal(JSON.stringify(sendCalls[0].body).includes("file_info"), false);
+  } finally {
+    await bot.close().catch(() => {});
+  }
+});
+
+test("adapter faceImageSize override flows into the inline image syntax", async () => {
+  const { bot, calls } = await connectAdapter({ faceImageSize: 9 });
+  try {
+    await bot.send(message([{ type: "text", text: "【表情: 微笑】" }]));
+    const body = calls.find((call) => call.url.includes("/messages")).body;
+    assert.ok(body.markdown.content.includes("#9px #9px"));
+  } finally {
+    await bot.close().catch(() => {});
+  }
+});
+
+test("adapter rejects an out-of-range faceImageSize before connecting", async () => {
+  await assert.rejects(
+    () => connectAdapter({ faceImageSize: 33 }),
+    /faceImageSize must be an integer between 8 and 32/,
+  );
+  await assert.rejects(
+    () => connectAdapter({ faceImageSize: "20" }),
+    /faceImageSize must be an integer between 8 and 32/,
+  );
+});
+
+test("adapter faceImages=off strips face marks to plain msg_type 0 text", async () => {
+  const { bot, calls } = await connectAdapter({ faceImages: "off" });
+  try {
+    await bot.send(message([{ type: "text", text: "a【表情: 微笑】b[表情包]c" }]));
+    const body = calls.find((call) => call.url.includes("/messages")).body;
+    assert.deepEqual(body, { content: "abc", msg_type: 0 });
+    assert.equal(JSON.stringify(body).includes("markdown"), false);
+  } finally {
+    await bot.close().catch(() => {});
+  }
+});
+
+test("adapter markdown send failure propagates without any degraded resend", async () => {
+  const { createQQOfficialSpec } = await import("../src/index.ts");
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push(String(url));
+    if (url.endsWith("/getAppAccessToken")) {
+      return new Response(JSON.stringify({ access_token: "tok", expires_in: 7200 }), { status: 200 });
+    }
+    if (url.endsWith("/gateway")) return new Response(JSON.stringify({ url: "wss://gateway.test/ws" }), { status: 200 });
+    return new Response(JSON.stringify({ message: "rejected" }), { status: 400 });
+  };
+  const socketFactory = () => ({ url: "wss://gateway.test/ws", closed: false, send() {}, close() {}, addEventListener() {} });
+  const bot = await createQQOfficialSpec().connect(
+    { appId: "app-1", clientSecret: "s", fetchImpl, socketFactory, now: () => 0 },
+    { log() {}, timers: { setTimeout: (fn) => setTimeout(fn, 0), clearTimeout: (h) => clearTimeout(h) }, emitMessage() {} },
+  );
+  try {
+    await assert.rejects(
+      () => bot.send(message([{ type: "text", text: "hi 【表情: 微笑】" }])),
+      /QQ API POST .* failed: HTTP 400/,
+    );
+    const messageCalls = calls.filter((url) => url.includes("/messages"));
+    assert.equal(messageCalls.length, 1);
+    assert.equal(calls.some((url) => url.includes("/files") || url.includes("koishi.js.org")), false);
+  } finally {
+    await bot.close().catch(() => {});
+  }
+});
+
+test("adapter exposes no face image service or uploader on the bot object", async () => {
+  const { bot } = await connectAdapter();
+  try {
+    assert.equal("faceImageService" in bot, false);
+    assert.equal("uploader" in bot, false);
+    assert.equal(typeof bot.send, "function");
+    assert.equal(typeof bot.close, "function");
+  } finally {
+    await bot.close().catch(() => {});
+  }
 });

@@ -1,54 +1,31 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * @roost/qq-media — QQ official rich-media support for Roost: OpenAPI client
- * (including `/files` upload), face image resolution/cache (on-demand,
- * whitelisted, bounded), upload cache and ordered text/image outbound sending
- * with passive-reply quota and fail-closed degradation.
+ * @roost/qq-media — QQ official message support for Roost: OpenAPI client
+ * (text/markdown message endpoints) and the face-inline markdown outbound
+ * sender with the shared passive-reply quota. There is no rich-media upload,
+ * no face image download/cache and no automatic degradation (043).
  */
 export {
   QQOpenApi,
-  type QQFileUploadPayload,
-  type QQFileUploadResult,
   type QQMessagePayload,
   type QQMessageReceipt,
   type QQOpenApiOptions,
 } from "./openapi.js";
 export {
-  QQMediaError,
-  QQMediaUploader,
-  type QQMediaUploadInput,
-  type QQMediaUploadResult,
-  type QQMediaUploaderOptions,
-} from "./upload.js";
-export {
-  createFaceImageService,
-  type FaceImageResolveResult,
-  type FaceImageService,
-  type FaceImageServiceOptions,
-  type FaceImageServiceTimers,
-  type QQFaceImageMode,
-} from "./face-image.js";
-export {
-  createNodeMediaFs,
+  DEFAULT_QQ_FACE_IMAGE_SIZE,
   QQ_OFFICIAL_CAPABILITIES,
-  buildQQPartPayload,
-  planQQOutboundFromText,
-  planQQOutboundParts,
+  buildQQMarkdownPayload,
+  faceImageUrl,
+  normalizeFaceImageSize,
   replaceLoneSurrogates,
   toQQPayload,
   truncateWellFormed,
-  type MediaFileEntry,
-  type MediaFs,
+  type QQMarkdownPayload,
   type QQOutboundOptions,
-  type QQOutboundPart,
-  type QQOutboundPartFace,
-  type QQOutboundPartText,
   type QQOutboundPayload,
 } from "@roost/qq-face";
 export {
   createQQOutboundSender,
-  type QQFaceImageResolverLike,
-  type QQMediaUploaderLike,
   type QQMessageApiLike,
   type QQOutboundSender,
   type QQOutboundSenderOptions,

@@ -407,6 +407,52 @@
       "hash": "7c21dfca935b76a2b21ebae4e274aa524c550ded62c0e529620b4be0ca0af7ab"
     },
     {
+      "id": "PM-0005",
+      "title": "PM-0005 表情出站 UX 否决与 Markdown 内联小图直链重构复盘",
+      "lang": "zh-CN",
+      "type": "postmortem",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "postmortem",
+        "qq-official",
+        "face",
+        "markdown",
+        "no-degradation"
+      ],
+      "summary": "记录 035 富媒体图片表情出站（msg_type=7 独立大图）真机 UX 被主人否决后的最终重构：QQ 表情出站唯一路径改为单条 msg_type=2 Markdown 消息内联 `![表情 #Npx #Npx](QFace 直链)`（默认 20px、代码自动、模型只出语义标记）、移除本地素材/下载/缓存/上传/删除链路与全部自动降级、发送失败按正常失败处理；含 2027-01-01 真机 spike 证据、威胁模型负向矩阵、防复发门禁。",
+      "related": [
+        "PM-0003",
+        "PM-0004",
+        "R-004"
+      ],
+      "path": "docs/postmortems/0005-qq-face-markdown-inline.md",
+      "hash": "b5cc4ecb6a13bfebf90cbda6413464d5e12968672da17540f69643bfd4f7c95c"
+    },
+    {
+      "id": "PM-0005-EN",
+      "title": "PM-0005 Face-outbound UX veto and the Markdown inline direct-link rework",
+      "lang": "en",
+      "type": "postmortem",
+      "status": "active",
+      "updated": "2027-01-01",
+      "tags": [
+        "postmortem",
+        "qq-official",
+        "face",
+        "markdown",
+        "no-degradation"
+      ],
+      "summary": "Registers the final rework after the owner vetoed the 035 rich-media image-face outbound UX (standalone large-image msg_type=7 messages): the single QQ face outbound path is now one msg_type=2 Markdown message inlining `![face #Npx #Npx](QFace direct link)` (default 20px, code-driven, model emits semantic marks only), with the local asset/download/cache/upload/delete chain and every automatic degradation removed and send failures treated as normal failures; includes the 2027-01-01 live spike evidence, the threat-model negative matrix and recurrence prevention gates.",
+      "related": [
+        "PM-0003",
+        "PM-0004",
+        "R-004"
+      ],
+      "path": "docs/postmortems/0005-qq-face-markdown-inline.en.md",
+      "hash": "7e56be6fc9dd28041f91eeeada8f2afd19e9b8df8dfc953aded1b751ff496041"
+    },
+    {
       "id": "ROOST-PLAN-001",
       "title": "Roost 产品线规划",
       "lang": "zh-CN",

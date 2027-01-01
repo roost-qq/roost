@@ -4,7 +4,7 @@ title: "@roost/runtime 共享运行时装配与配置层"
 lang: zh-CN
 type: readme
 status: active
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [runtime, config, assembly, redaction]
 summary: CLI/WebUI/沙箱共享的运行时装配层：环境配置校验与脱敏摘要、host-node+SQLite+session+provider+agent-command+适配器装配、有界就绪与失败逆序释放、本地收发桥。
 related: [PKG-RUNTIME-EN, PKG-UI-CLI, PKG-ADAPTER-LOCAL]
@@ -32,8 +32,8 @@ related: [PKG-RUNTIME-EN, PKG-UI-CLI, PKG-ADAPTER-LOCAL]
 | `ROOST_AI_MAX_RETRIES` | 可选 | provider 默认 2 | 非负整数 |
 | `ROOST_QQ_APP_ID` | `qq` 适配器启用时必需 | — | 非空字符串（非密钥，listening 中可见） |
 | `ROOST_QQ_CLIENT_SECRET` | `qq` 适配器启用时必需 | — | 非空字符串；进入 `secrets` 脱敏表，绝不外显 |
-| `ROOST_QQ_FACE_IMAGES` | 可选 | `auto` | 表情图片出站模式：`auto`（按需下载/上传图片表情）或 `off`（关闭图片出站，全部剥离为纯文本，除 QQ API 外不发网络请求）；其他值显式拒绝（`ROOST-E-RUNTIME-002`） |
-| `ROOST_QQ_FACE_IMAGE_DIR` | 可选 | 空 | 本地表情图目录（`<faceId>.png`/`<faceId>.jpg` 覆盖，优先级最高）；非空路径、不含控制字符，写入摘要 `qqFaceImageDir` |
+| `ROOST_QQ_FACE_IMAGES` | 可选 | `auto` | 表情出站模式：`auto`（单条 Markdown `msg_type=2` 内联直链小图）或 `off`（显式关闭表情出站，剥离全部标记为纯文本，除 QQ API 外不发网络请求）；其他值显式拒绝（`ROOST-E-RUNTIME-002`） |
+| `ROOST_QQ_FACE_IMAGE_SIZE` | 可选 | `20` | Markdown 内联表情图边长（整数 8–32；`002`/浮点/越界/非数字 002 拒绝）；写入摘要 `qqFaceImageSize`。`ROOST_QQ_FACE_IMAGE_DIR` 已删除，设为未知变量拒绝（043 无本地表情素材） |
 | `ROOST_DATA_DIR` | 可选 | `~/.roost`（host-node 解析） | 非空路径；设置后写入摘要 `dataDir` |
 | `ROOST_OWNERS` | 可选 | 空 | 逗号分隔 `platform:id` 或纯 id（如 `local:local-user`）；条目非空、无空白/控制字符且符合身份语法 |
 | `ROOST_ADMINS` | 可选 | 空 | 同 `ROOST_OWNERS` |
@@ -42,7 +42,7 @@ related: [PKG-RUNTIME-EN, PKG-UI-CLI, PKG-ADAPTER-LOCAL]
 | `ROOST_SYSTEM_PROMPT` | 可选 | agent-command 默认提示词 | 字符串（空/空白串表示不注入默认人格 system 消息；来源上下文 `[context]` 消息由 agent `sourceContext`（默认开启）作为独立 system 消息注入，需关闭时在 agent 配置设 `sourceContext.enabled=false`） |
 | `ROOST_READY_TIMEOUT_MS` | 可选 | `15000` | 正整数毫秒，约束启动/就绪等待 |
 
-`summary`（`RuntimeConfigSummary`）字段：`mode`、`model`、`baseUrl`（仅 `协议://主机[:端口]`，剥掉 userinfo/path/query/hash）、`dataDir`、`owners`（数量）、`admins`（数量）、`adapters`、`groupDefaultEnabled`、`chatBotId`、`qqFaceImages`（`auto`/`off`）、`qqFaceImageDir`（未设置时 `null`）、`modules`（装配的模块名列表）。摘要绝不包含 `apiKey`、`clientSecret` 或 `Authorization` 头。
+`summary`（`RuntimeConfigSummary`）字段：`mode`、`model`、`baseUrl`（仅 `协议://主机[:端口]`，剥掉 userinfo/path/query/hash）、`dataDir`、`owners`（数量）、`admins`（数量）、`adapters`、`groupDefaultEnabled`、`chatBotId`、`qqFaceImages`（`auto`/`off`）、`qqFaceImageSize`（默认 20）、`modules`（装配的模块名列表）。摘要绝不包含 `apiKey`、`clientSecret` 或 `Authorization` 头。
 
 ## `createRoostRuntime(options)`
 

@@ -4,6 +4,7 @@
  * Reads only the explicit `ROOST_*` allowlist; unknown `ROOST_*` keys are
  * rejected. Error messages never include raw configuration values.
  */
+import { DEFAULT_QQ_FACE_IMAGE_SIZE, normalizeFaceImageSize } from "@roost/qq-face";
 import { parseIdentity } from "@roost/sdk";
 import { RuntimeError } from "./errors.js";
 
@@ -24,7 +25,7 @@ export const RUNTIME_ENV_KEYS = [
   "ROOST_QQ_APP_ID",
   "ROOST_QQ_CLIENT_SECRET",
   "ROOST_QQ_FACE_IMAGES",
-  "ROOST_QQ_FACE_IMAGE_DIR",
+  "ROOST_QQ_FACE_IMAGE_SIZE",
   "ROOST_DATA_DIR",
   "ROOST_OWNERS",
   "ROOST_ADMINS",
@@ -52,7 +53,8 @@ export interface QqRuntimeConfig {
 
 export interface FaceImagesRuntimeConfig {
   mode: FaceImagesMode;
-  localDir?: string;
+  /** Inline face image size in px (integer 8–32; default 20). */
+  size: number;
 }
 
 export interface RuntimeConfigSummary {
@@ -66,7 +68,7 @@ export interface RuntimeConfigSummary {
   groupDefaultEnabled: boolean;
   chatBotId: string;
   qqFaceImages: FaceImagesMode;
-  qqFaceImageDir: string | null;
+  qqFaceImageSize: number;
   modules: string[];
 }
 
@@ -103,7 +105,7 @@ export interface RuntimeConfigOverrides {
   readyTimeoutMs: number;
   adapters: AdapterId[];
   faceImages: FaceImagesMode;
-  faceImageDir: string;
+  faceImageSize: number;
 }
 
 export interface LoadRuntimeConfigInput {
@@ -297,17 +299,11 @@ function buildFaceImagesMode(value: unknown): FaceImagesMode {
   invalid('ROOST_QQ_FACE_IMAGES must be "auto" or "off"');
 }
 
-function buildFaceImageDir(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || value.trim().length === 0) {
-    invalid("ROOST_QQ_FACE_IMAGE_DIR must be a non-empty path when set");
-  }
-  const trimmed = value.trim();
-  for (let index = 0; index < trimmed.length; index += 1) {
-    const code = trimmed.charCodeAt(index);
-    if (code <= 0x1f || code === 0x7f) invalid("ROOST_QQ_FACE_IMAGE_DIR must not contain control characters");
-  }
-  return trimmed;
+function buildFaceImageSize(value: unknown): number {
+  if (value === undefined) return DEFAULT_QQ_FACE_IMAGE_SIZE;
+  const size = normalizeFaceImageSize(value);
+  if (size === undefined) invalid(`ROOST_QQ_FACE_IMAGE_SIZE must be an integer between 8 and 32`);
+  return size;
 }
 
 export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig, "summary">; dataDir?: string }): RuntimeConfigSummary {
@@ -324,7 +320,7 @@ export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig,
     groupDefaultEnabled: config.groupDefaultEnabled,
     chatBotId: config.chatBotId,
     qqFaceImages: config.faceImages.mode,
-    qqFaceImageDir: config.faceImages.localDir ?? null,
+    qqFaceImageSize: config.faceImages.size,
     modules: [
       "host-node",
       "storage-sqlite",
@@ -361,8 +357,8 @@ function resolveCommon(env: Record<string, string | undefined>, overrides: Parti
 
 function buildFaceImages(input: { env: Record<string, string | undefined>; overrides: Partial<RuntimeConfigOverrides> }): FaceImagesRuntimeConfig {
   const mode = buildFaceImagesMode(pick({ env: input.env, overrides: input.overrides, key: "ROOST_QQ_FACE_IMAGES", field: "faceImages" }));
-  const localDir = buildFaceImageDir(pick({ env: input.env, overrides: input.overrides, key: "ROOST_QQ_FACE_IMAGE_DIR", field: "faceImageDir" }));
-  return localDir === undefined ? { mode } : { mode, localDir };
+  const size = buildFaceImageSize(pick({ env: input.env, overrides: input.overrides, key: "ROOST_QQ_FACE_IMAGE_SIZE", field: "faceImageSize" }));
+  return { mode, size };
 }
 
 export function loadRuntimeConfig(input: LoadRuntimeConfigInput): ResolvedRuntimeConfig {

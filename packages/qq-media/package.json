@@ -1,7 +1,7 @@
 {
   "name": "@roost/qq-media",
   "version": "0.1.0",
-  "description": "Roost QQ official rich-media support: OpenAPI client, face image download/cache, media upload cache and ordered outbound planning/sending with degradation",
+  "description": "Roost QQ official message support: OpenAPI client (text/markdown) and the face-inline markdown outbound sender with the shared passive-reply quota (043: no upload, no local assets, no degradation)",
   "license": "MPL-2.0",
   "type": "module",
   "main": "./dist/index.js",

@@ -1,21 +1,35 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * QQ official outbound payload helpers: pure-text payload construction (no
- * `0x14` control characters — canonical marks are stripped), ordered
- * text/image part planning under `maxTextLen`/`maxParts`, and payload builders
- * for `msg_type:0` text and `msg_type:7` media messages.
+ * QQ official outbound payload helpers.
+ *
+ * The unique face outbound path (043) is a single `msg_type:2` markdown
+ * message whose `markdown.content` inlines every face as
+ * `![<name> #<N>px #<N>px](<fixed QFace URL>)`; the model never produces
+ * markdown/URLs/sizes itself. Plain `msg_type:0` text payloads remain for the
+ * explicit `off` mode (face marks stripped, never encoded as `0x14`). There
+ * is no media upload, no local face assets and no automatic degradation.
  */
 import type { AdapterCapabilities, FaceCodec, Message } from "@roost/sdk";
 import { renderFaceSegmentText, stripLegacyFacePlaceholders } from "@roost/face-markup";
+import { DEFAULT_QQ_FACE_IMAGE_SIZE, normalizeFaceImageSize } from "./image.js";
+import { renderQQMarkdownContent } from "./markdown.js";
 import { qqFaceCodec } from "./codec.js";
 import { truncateWellFormed } from "./media-text.js";
-import { planFaceOutbound, type FaceOutboundSegment, type FaceOutboundSegmentText } from "./planner.js";
+import { planFaceOutbound } from "./planner.js";
 import { replaceFaceMarkers } from "./tags.js";
 import { sanitizeOutboundText } from "./text.js";
 
 export interface QQOutboundPayload {
   content: string;
   msg_type: 0;
+  msg_id?: string;
+  msg_seq?: number;
+}
+
+/** Wire payload for the single markdown face-inline message (`msg_type:2`). */
+export interface QQMarkdownPayload {
+  msg_type: 2;
+  markdown: { content: string };
   msg_id?: string;
   msg_seq?: number;
 }
@@ -28,13 +42,12 @@ export interface QQOutboundOptions {
   faceCodec?: FaceCodec;
 }
 
-/** First-stage capability declaration; media upload is enabled for face images. */
 export const QQ_OFFICIAL_CAPABILITIES: AdapterCapabilities = {
-  markdown: false,
+  markdown: true,
   buttons: false,
   recall: false,
   edit: false,
-  mediaUpload: true,
+  mediaUpload: false,
   maxTextLen: 2000,
   rateLimit: 5,
 };
@@ -88,135 +101,41 @@ export function toQQPayload(message: Message, options: QQOutboundOptions = {}): 
   return payload;
 }
 
-export interface QQOutboundPartText {
-  kind: "text";
-  content: string;
+function resolveMarkdownSize(sizePx: number | undefined): number {
+  const size = normalizeFaceImageSize(sizePx ?? DEFAULT_QQ_FACE_IMAGE_SIZE);
+  if (size === undefined) throw new Error("qq-face: face image size must be an integer between 8 and 32");
+  return size;
 }
 
-export interface QQOutboundPartFace {
-  kind: "face";
-  name: string;
-  faceId: number;
-}
-
-/** Ordered outbound part before face images are resolved/uploaded. */
-export type QQOutboundPart = QQOutboundPartText | QQOutboundPartFace;
-
-function normalizeLimit(input: { value: unknown; fallback: number }): number {
-  if (typeof input.value !== "number") return input.fallback;
-  if (!Number.isFinite(input.value)) return input.fallback;
-  return Math.max(0, Math.floor(input.value));
-}
-
-function appendPartText(input: { parts: QQOutboundPart[]; text: string }): void {
-  if (input.text.trim().length === 0) return;
-  const last = input.parts[input.parts.length - 1];
-  if (last !== undefined && last.kind === "text") {
-    last.content += input.text;
-    return;
-  }
-  input.parts.push({ kind: "text", content: input.text });
-}
-
-function takeText(input: { segment: FaceOutboundSegmentText; remaining: number }): { text: string; remaining: number } {
-  if (input.remaining <= 0) return { text: "", remaining: input.remaining };
-  const text = truncateWellFormed(input.segment.text, input.remaining);
-  return { text, remaining: input.remaining - text.length };
-}
-
-function isFaceSegment(segment: FaceOutboundSegment): segment is { kind: "face"; name: string; faceId: number } {
-  if (segment.kind !== "face") return false;
-  return typeof segment.faceId === "number";
-}
-
-function mergeSegments(input: { segments: FaceOutboundSegment[]; maxTextLen: number }): QQOutboundPart[] {
-  let remaining = input.maxTextLen;
-  const parts: QQOutboundPart[] = [];
-  for (const segment of input.segments ?? []) {
-    if (segment.kind === "text") {
-      const taken = takeText({ segment, remaining });
-      remaining = taken.remaining;
-      appendPartText({ parts, text: taken.text });
-      continue;
-    }
-    if (isFaceSegment(segment)) parts.push({ kind: "face", name: segment.name, faceId: segment.faceId });
-  }
-  return parts;
-}
-
-function capParts(input: { parts: QQOutboundPart[]; maxParts: number }): QQOutboundPart[] {
-  if (input.parts.length <= input.maxParts) return input.parts;
-  const textParts = input.parts.filter((part) => part.kind === "text");
-  if (textParts.length >= input.maxParts) return textParts;
-  let faceBudget = input.maxParts - textParts.length;
-  const kept: QQOutboundPart[] = [];
-  for (const part of input.parts) {
-    if (part.kind === "text") {
-      kept.push(part);
-      continue;
-    }
-    if (faceBudget > 0) {
-      kept.push(part);
-      faceBudget -= 1;
-    }
-  }
-  return kept;
+function resolveMarkdownBudget(maxTextLen: number | undefined): number {
+  if (typeof maxTextLen === "number" && maxTextLen > 0) return Math.floor(maxTextLen);
+  return QQ_OFFICIAL_CAPABILITIES.maxTextLen ?? 2000;
 }
 
 /**
- * Turn ordered face plan segments into QQ message parts under a text budget
- * and a part cap. Adjacent text merges; whitespace-only text is dropped; when
- * the cap is exceeded, face parts are trimmed from the end while text parts
- * are always preserved (degrade by stripping, never lose body text).
+ * Build the single `msg_type:2` markdown payload for untrusted model text:
+ * canonical face marks become inline QFace images at the configured size,
+ * all other text is markdown-escaped and sanitized, and the content is
+ * truncated safely without splitting inline images. Throws when nothing
+ * survives sanitization (callers must not send an empty message).
  */
-export function planQQOutboundParts(input: {
-  segments: FaceOutboundSegment[];
-  maxParts?: number;
+export function buildQQMarkdownPayload(input: {
+  text: string;
+  sizePx?: number;
   maxTextLen?: number;
-}): QQOutboundPart[] {
-  const maxParts = normalizeLimit({ value: input.maxParts, fallback: 5 });
-  if (maxParts <= 0) return [];
-  const maxTextLen = normalizeLimit({ value: input.maxTextLen, fallback: 2000 });
-  const parts = mergeSegments({ segments: input.segments, maxTextLen });
-  return capParts({ parts, maxParts });
-}
-
-/** Build a wire payload for one planned part (text `msg_type:0` / image `msg_type:7`). */
-export function buildQQPartPayload(input: {
-  part: QQOutboundPart;
-  fileInfo?: string;
   msgId?: string;
   msgSeq?: number;
-}): {
-  content: string;
-  msg_type: number;
-  media?: { file_info: string };
-  msg_id?: string;
-  msg_seq?: number;
-} {
-  let payload: { content: string; msg_type: number; media?: { file_info: string }; msg_id?: string; msg_seq?: number };
-  if (input.part.kind === "text") {
-    payload = { content: input.part.content, msg_type: 0 };
-  } else {
-    if (typeof input.fileInfo !== "string" || input.fileInfo.length === 0) {
-      throw new Error("QQ media payload requires a non-empty file_info");
-    }
-    payload = { content: " ", msg_type: 7, media: { file_info: input.fileInfo } };
+}): QQMarkdownPayload {
+  const content = renderQQMarkdownContent({
+    segments: planFaceOutbound({ text: input.text }),
+    sizePx: resolveMarkdownSize(input.sizePx),
+    maxLen: resolveMarkdownBudget(input.maxTextLen),
+  });
+  if (content.trim().length === 0) {
+    throw new Error("qq-face: empty content after face sanitization; message not sent");
   }
+  const payload: QQMarkdownPayload = { msg_type: 2, markdown: { content } };
   if (input.msgId !== undefined) payload.msg_id = input.msgId;
   if (input.msgSeq !== undefined) payload.msg_seq = input.msgSeq;
   return payload;
-}
-
-/** Convenience: plan text + face segments directly from untrusted text. */
-export function planQQOutboundFromText(input: {
-  text: string;
-  maxParts?: number;
-  maxTextLen?: number;
-}): QQOutboundPart[] {
-  return planQQOutboundParts({
-    segments: planFaceOutbound({ text: input.text }),
-    ...(input.maxParts === undefined ? {} : { maxParts: input.maxParts }),
-    ...(input.maxTextLen === undefined ? {} : { maxTextLen: input.maxTextLen }),
-  });
 }

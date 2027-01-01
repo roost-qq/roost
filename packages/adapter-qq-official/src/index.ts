@@ -20,7 +20,9 @@ export {
 } from "./openapi.js";
 export {
   QQ_OFFICIAL_CAPABILITIES,
+  buildQQMarkdownPayload,
   toQQPayload,
+  type QQMarkdownPayload,
   type QQOutboundOptions,
   type QQOutboundPayload,
 } from "./outbound.js";
