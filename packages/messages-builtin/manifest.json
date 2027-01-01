@@ -1,0 +1,15 @@
+{
+  "name": "messages-builtin",
+  "version": "0.1.0",
+  "kind": "feature",
+  "description": "Built-in SQLite message archive implementing messages@1 with FTS5 full-text search and media references",
+  "license": "MPL-2.0",
+  "api": 1,
+  "engines": { "kernel": "^0.1.0" },
+  "platforms": ["node", "dsh", "android"],
+  "permissions": ["storage"],
+  "isolation": "in-process",
+  "provides": ["messages@1"],
+  "maintainers": ["tdcq9594"],
+  "budget": { "maxSrcLines": 2000, "maxFiles": 12, "maxExports": 30 }
+}

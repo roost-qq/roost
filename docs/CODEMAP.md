@@ -17,6 +17,7 @@
 | `packages/host-dsh` | `@roost/host-dsh` | Roost Host API shell plugin for the DeepSeek Harness (DSH) host (host-dsh) | `./dist/index.js` |
 | `packages/host-node` | `@roost/host-node` | Roost Host API implementation for the Node shell (host-node) | `./dist/index.js` |
 | `packages/kernel` | `@roost/kernel` | Roost headless kernel: reversible effects, service injection, fiber lifecycle | `./dist/index.js` |
+| `packages/messages-builtin` | `@roost/messages-builtin` | Roost built-in SQLite message archive implementing messages@1 (full history, FTS5 search, media references) | `./dist/index.js` |
 | `packages/pack` | `@roost/pack` | Roost feature pack manifest validation and module reference checks | `./dist/index.js` |
 | `packages/qq-face` | `@roost/qq-face` | Roost QQ official face semantics: system face code table, ext decoding, inbound tag normalization, outbound face planning and face image URL mapping (no 0x14 outbound encoding) | `./dist/index.js` |
 | `packages/qq-media` | `@roost/qq-media` | Roost QQ official message support: OpenAPI client (text/markdown) and the face-inline markdown outbound sender with the shared passive-reply quota (043: no upload, no local assets, no degradation) | `./dist/index.js` |
