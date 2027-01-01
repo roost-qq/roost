@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -189,7 +190,7 @@ test("check-module-size rejects 31 exports on one line and multi-line with actua
     writeBaseline(root, {});
     const oneLine = Array.from({ length: 31 }, (_, index) => `export const a${index} = ${index};`).join(" ");
     writePackage(root, "kernel", { "index.ts": oneLine });
-    const result = runModuleSize({ root });
+    const result = runModuleSize({ root, baseBaseline: {} });
     assert.equal(result.ok, false);
     assert.deepEqual(result.violations, ["packages/kernel: exports 31 > budget 30"]);
   });
@@ -197,7 +198,7 @@ test("check-module-size rejects 31 exports on one line and multi-line with actua
     writeBaseline(root, {});
     const multiLine = Array.from({ length: 31 }, (_, index) => `export const a${index} = ${index};`).join("\n");
     writePackage(root, "kernel", { "index.ts": multiLine });
-    const result = runModuleSize({ root });
+    const result = runModuleSize({ root, baseBaseline: {} });
     assert.equal(result.ok, false);
     assert.deepEqual(result.violations, ["packages/kernel: exports 31 > budget 30"]);
   });
@@ -205,7 +206,7 @@ test("check-module-size rejects 31 exports on one line and multi-line with actua
     writeBaseline(root, {});
     const thirty = Array.from({ length: 30 }, (_, index) => `export const a${index} = ${index};`).join(" ");
     writePackage(root, "kernel", { "index.ts": thirty });
-    assert.deepEqual(runModuleSize({ root }), { name: "module-size", ok: true, violations: [] });
+    assert.deepEqual(runModuleSize({ root, baseBaseline: {} }), { name: "module-size", ok: true, violations: [] });
   });
 });
 
@@ -219,7 +220,7 @@ test("check-module-size applies manifest budget overrides and keeps the default 
       JSON.stringify({ budget: { maxExports: 2 } }),
       "utf8",
     );
-    const lowered = runModuleSize({ root });
+    const lowered = runModuleSize({ root, baseBaseline: {} });
     assert.equal(lowered.ok, false);
     assert.deepEqual(lowered.violations, ["packages/kernel: exports 3 > budget 2"]);
   });
@@ -231,7 +232,7 @@ test("check-module-size applies manifest budget overrides and keeps the default 
       JSON.stringify({ budget: { maxExports: 31 } }),
       "utf8",
     );
-    const raised = runModuleSize({ root });
+    const raised = runModuleSize({ root, baseBaseline: {} });
     assert.equal(raised.ok, false);
     assert.ok(raised.violations.some((line) => line.includes("manifest budget 超默认上限 maxExports 31 > 30")));
   });
@@ -246,7 +247,7 @@ test("check-module-size rejects manifest budgets raised above the frozen baselin
       JSON.stringify({ budget: { maxExports: 20 } }),
       "utf8",
     );
-    const result = runModuleSize({ root });
+    const result = runModuleSize({ root, baseBaseline: {} });
     assert.equal(result.ok, false);
     assert.deepEqual(result.violations, [
       "packages/kernel: manifest budget maxExports 20 > 冻结基线 10（manifest budget 只可收紧）",
@@ -265,14 +266,14 @@ test("check-module-size rejects manifest budgets raised above the frozen baselin
       JSON.stringify({ budget: { maxExports: 10, maxFiles: 5 } }),
       "utf8",
     );
-    assert.deepEqual(runModuleSize({ root }), { name: "module-size", ok: true, violations: [] });
+    assert.deepEqual(runModuleSize({ root, baseBaseline: {} }), { name: "module-size", ok: true, violations: [] });
   });
 });
 
 test("check-module-size requires a valid frozen baseline file without loosening defaults", () => {
   withTempRoot((root) => {
     writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
-    const missing = runModuleSize({ root });
+    const missing = runModuleSize({ root, baseBaseline: {} });
     assert.equal(missing.ok, false);
     assert.deepEqual(missing.violations, [
       "scripts/budget-baseline.json:1 缺少预算冻结基线文件（manifest budget 只可收紧，禁止删除基线绕过）",
@@ -284,21 +285,220 @@ test("check-module-size requires a valid frozen baseline file without loosening 
       local: { unknownKey: 1, maxFiles: 0, maxSrcLines: "100", maxExports: 5 },
     });
     writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
-    const invalid = runModuleSize({ root });
+    const invalid = runModuleSize({ root, baseBaseline: {} });
     assert.equal(invalid.ok, false);
     assert.deepEqual(invalid.violations, [
       "scripts/budget-baseline.json:1 kernel.maxExports 31 > 默认上限 30",
       "scripts/budget-baseline.json:1 local 未知预算键 unknownKey",
       "scripts/budget-baseline.json:1 local.maxFiles 必须为正整数",
       "scripts/budget-baseline.json:1 local.maxSrcLines 必须为正整数",
+      "scripts/budget-baseline.json:1 冻结基线条目 local 对应包不存在（新增基线仅可登记既有包）",
     ]);
   });
   withTempRoot((root) => {
     mkdirSync(join(root, "scripts"), { recursive: true });
     writeFileSync(join(root, "scripts", "budget-baseline.json"), "{ not json", "utf8");
     writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
-    const broken = runModuleSize({ root });
+    const broken = runModuleSize({ root, baseBaseline: {} });
     assert.equal(broken.ok, false);
     assert.ok(broken.violations.some((line) => line.includes("scripts/budget-baseline.json:1 预算基线解析失败")));
+  });
+});
+
+function writePackageShell(root, packageDir) {
+  const pkgRoot = join(root, "packages", packageDir);
+  mkdirSync(pkgRoot, { recursive: true });
+  writeFileSync(join(pkgRoot, "package.json"), JSON.stringify({ dependencies: {} }), "utf8");
+}
+
+function gitRun(root, args) {
+  return execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+test("check-module-size rejects emptying the frozen baseline against a non-empty protected base", () => {
+  withTempRoot((root) => {
+    writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
+    writePackage(root, "depot", { "index.ts": "export const b = 2;\n" });
+    writeBaseline(root, {});
+    const result = runModuleSize({
+      root,
+      baseBaseline: { kernel: { maxSrcLines: 100, maxFiles: 4, maxExports: 10 }, depot: { maxSrcLines: 80 } },
+    });
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.violations, [
+      "scripts/budget-baseline.json:1 冻结基线缺少既有包条目 kernel（禁止删除基线条目）",
+      "scripts/budget-baseline.json:1 冻结基线缺少既有包条目 depot（禁止删除基线条目）",
+    ]);
+  });
+});
+
+test("check-module-size rejects deleting an existing baseline dimension", () => {
+  withTempRoot((root) => {
+    writePackageShell(root, "kernel");
+    writeBaseline(root, { kernel: { maxSrcLines: 100, maxExports: 10 } });
+    const result = runModuleSize({
+      root,
+      baseBaseline: { kernel: { maxSrcLines: 100, maxFiles: 4, maxExports: 10 } },
+    });
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.violations, [
+      "scripts/budget-baseline.json:1 冻结基线 kernel 缺少既有维度 maxFiles（禁止删除既有预算维度）",
+    ]);
+  });
+});
+
+test("check-module-size rejects loosening any existing baseline dimension within default caps", () => {
+  const base = { kernel: { maxSrcLines: 100, maxFiles: 4, maxExports: 10 } };
+  const variants = [
+    { current: { kernel: { maxSrcLines: 101, maxFiles: 4, maxExports: 10 } }, message: "kernel.maxSrcLines 由 100 放宽为 101" },
+    { current: { kernel: { maxSrcLines: 100, maxFiles: 5, maxExports: 10 } }, message: "kernel.maxFiles 由 4 放宽为 5" },
+    { current: { kernel: { maxSrcLines: 100, maxFiles: 4, maxExports: 11 } }, message: "kernel.maxExports 由 10 放宽为 11" },
+  ];
+  for (const variant of variants) {
+    withTempRoot((root) => {
+      writePackageShell(root, "kernel");
+      writeBaseline(root, variant.current);
+      const result = runModuleSize({ root, baseBaseline: base });
+      assert.equal(result.ok, false);
+      assert.ok(result.violations.some((line) => line.includes(variant.message)), result.violations.join("\n"));
+    });
+  }
+});
+
+test("check-module-size rejects synchronized manifest and baseline raise against protected base", () => {
+  withTempRoot((root) => {
+    writePackage(root, "adapter-qq-official", { "index.ts": "export const a = 1;\n" });
+    writeBaseline(root, { "adapter-qq-official": { maxSrcLines: 1500, maxFiles: 12, maxExports: 30 } });
+    writeFileSync(
+      join(root, "packages", "adapter-qq-official", "manifest.json"),
+      JSON.stringify({ budget: { maxSrcLines: 1500 } }),
+      "utf8",
+    );
+    const result = runModuleSize({
+      root,
+      baseBaseline: { "adapter-qq-official": { maxSrcLines: 1200, maxFiles: 12, maxExports: 30 } },
+    });
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.violations, [
+      "scripts/budget-baseline.json:1 冻结基线 adapter-qq-official.maxSrcLines 由 1200 放宽为 1500（预算基线只可收紧）",
+    ]);
+  });
+});
+
+test("check-module-size accepts legitimate tightening and new entries within defaults", () => {
+  withTempRoot((root) => {
+    writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
+    writePackage(root, "ui-cli", { "index.ts": "export const b = 2;\n" });
+    writeFileSync(join(root, "packages", "kernel", "manifest.json"), JSON.stringify({ budget: { maxSrcLines: 80, maxFiles: 4, maxExports: 10 } }), "utf8");
+    writeFileSync(join(root, "packages", "ui-cli", "manifest.json"), JSON.stringify({ budget: { maxSrcLines: 1500 } }), "utf8");
+    writeBaseline(root, {
+      kernel: { maxSrcLines: 80, maxFiles: 4, maxExports: 10 },
+      "ui-cli": { maxSrcLines: 1500 },
+    });
+    const result = runModuleSize({
+      root,
+      baseBaseline: { kernel: { maxSrcLines: 100, maxFiles: 4, maxExports: 10 } },
+    });
+    assert.deepEqual(result, { name: "module-size", ok: true, violations: [] });
+  });
+});
+
+test("check-module-size rejects new baseline entries for missing packages or above defaults", () => {
+  withTempRoot((root) => {
+    writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
+    writeBaseline(root, { ghost: { maxSrcLines: 10 } });
+    const missing = runModuleSize({ root, baseBaseline: {} });
+    assert.equal(missing.ok, false);
+    assert.deepEqual(missing.violations, [
+      "scripts/budget-baseline.json:1 冻结基线条目 ghost 对应包不存在（新增基线仅可登记既有包）",
+    ]);
+  });
+  withTempRoot((root) => {
+    writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
+    writeBaseline(root, { kernel: { maxSrcLines: 1201 } });
+    const raised = runModuleSize({ root, baseBaseline: {} });
+    assert.equal(raised.ok, false);
+    assert.deepEqual(raised.violations, [
+      "scripts/budget-baseline.json:1 kernel.maxSrcLines 1201 > 默认上限 1200",
+    ]);
+  });
+});
+
+test("check-module-size fails closed when the protected base cannot be read", () => {
+  withTempRoot((root) => {
+    writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
+    writeBaseline(root, {});
+    const notGit = runModuleSize({ root });
+    assert.equal(notGit.ok, false);
+    assert.ok(
+      notGit.violations.some((line) => line.includes("无法读取受保护基线（不是 git 仓库或 git 不可用）")),
+      notGit.violations.join("\n"),
+    );
+  });
+  withTempRoot((root) => {
+    writePackage(root, "kernel", { "index.ts": "export const a = 1;\n" });
+    writeBaseline(root, {});
+    const thrown = runModuleSize({
+      root,
+      loadBaseBaseline: () => {
+        throw new Error("boom");
+      },
+    });
+    assert.equal(thrown.ok, false);
+    assert.ok(thrown.violations.some((line) => line.includes("受保护基线（注入）读取失败: boom")), thrown.violations.join("\n"));
+    const malformed = runModuleSize({ root, loadBaseBaseline: () => "{ not json" });
+    assert.ok(malformed.violations.some((line) => line.includes("受保护基线（注入）解析失败")), malformed.violations.join("\n"));
+    const nonObject = runModuleSize({ root, loadBaseBaseline: () => "[]" });
+    assert.ok(nonObject.violations.some((line) => line.includes("受保护基线（注入）必须为对象")), nonObject.violations.join("\n"));
+    const nonText = runModuleSize({ root, loadBaseBaseline: () => null });
+    assert.ok(nonText.violations.some((line) => line.includes("加载器未返回文本")), nonText.violations.join("\n"));
+  });
+});
+
+test("check-module-size validates protected base entries before comparing", () => {
+  withTempRoot((root) => {
+    writePackageShell(root, "kernel");
+    writePackageShell(root, "local");
+    writeBaseline(root, { kernel: { maxExports: 10 }, local: { maxFiles: 5 } });
+    const result = runModuleSize({
+      root,
+      baseBaseline: {
+        kernel: { maxExports: 31 },
+        local: { unknownKey: 1, maxFiles: 0 },
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.includes("scripts/budget-baseline.json:1 受保护基线（注入）kernel.maxExports 31 > 默认上限 30"));
+    assert.ok(result.violations.includes("scripts/budget-baseline.json:1 受保护基线（注入）local 未知预算键 unknownKey"));
+    assert.ok(result.violations.includes("scripts/budget-baseline.json:1 受保护基线（注入）local.maxFiles 必须为正整数"));
+  });
+});
+
+test("check-module-size reads protected base baseline from git default branch and explicit refs", () => {
+  withTempRoot((root) => {
+    gitRun(root, ["init", "-q", "-b", "main"]);
+    writePackageShell(root, "kernel");
+    writeBaseline(root, { kernel: { maxSrcLines: 100 } });
+    gitRun(root, ["add", "-A"]);
+    gitRun(root, ["-c", "user.name=Roost", "-c", "user.email=roost@example.com", "commit", "-q", "-m", "init"]);
+    gitRun(root, ["checkout", "-q", "-b", "feat"]);
+    writeBaseline(root, { kernel: { maxSrcLines: 150 } });
+    const loosened = runModuleSize({ root, env: {} });
+    assert.equal(loosened.ok, false);
+    assert.deepEqual(loosened.violations, [
+      "scripts/budget-baseline.json:1 冻结基线 kernel.maxSrcLines 由 100 放宽为 150（预算基线只可收紧）",
+    ]);
+    const missingRef = runModuleSize({ root, env: {}, baseRef: "does-not-exist" });
+    assert.equal(missingRef.ok, false);
+    assert.ok(missingRef.violations.some((line) => line.includes("受保护基线引用 does-not-exist 不存在")), missingRef.violations.join("\n"));
+    writeBaseline(root, { kernel: { maxSrcLines: 80 } });
+    const tightened = runModuleSize({ root, env: {} });
+    assert.deepEqual(tightened, { name: "module-size", ok: true, violations: [] });
+    const explicitMain = runModuleSize({ root, env: {}, baseRef: "main" });
+    assert.deepEqual(explicitMain, { name: "module-size", ok: true, violations: [] });
   });
 });

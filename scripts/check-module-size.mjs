@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MPL-2.0
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,9 @@ const BASE_PACKAGES = new Set(["kernel", "sdk", "depot", "host-node"]);
 const BASE_BUDGET = { maxSrcLines: 1200, maxFiles: 12, maxExports: 30 };
 const OTHER_BUDGET = { maxSrcLines: 2000, maxFiles: 12, maxExports: 30 };
 const BUDGET_KEYS = ["maxSrcLines", "maxFiles", "maxExports"];
+const BASELINE_PATH = "scripts/budget-baseline.json";
+const GIT_TIMEOUT_MS = 15000;
+const GIT_MAX_BUFFER = 1024 * 1024;
 
 function walk(dir, predicate, out = []) {
   if (!existsSync(dir)) return out;
@@ -164,29 +168,35 @@ function listPackageDirs(root) {
     .sort();
 }
 
-function validateBaselineKey(packageDir, key, value, violations) {
+function isPlainObject(value) {
+  return Object.prototype.toString.call(value) === "[object Object]";
+}
+
+function validateBaselineKey(packageDir, key, value, context) {
+  const { violations, prefix } = context;
   if (!BUDGET_KEYS.includes(key)) {
-    violations.push(`scripts/budget-baseline.json:1 ${packageDir} 未知预算键 ${key}`);
+    violations.push(`scripts/budget-baseline.json:1 ${prefix}${packageDir} 未知预算键 ${key}`);
     return false;
   }
   if (!Number.isInteger(value) || value < 1) {
-    violations.push(`scripts/budget-baseline.json:1 ${packageDir}.${key} 必须为正整数`);
+    violations.push(`scripts/budget-baseline.json:1 ${prefix}${packageDir}.${key} 必须为正整数`);
     return false;
   }
   return true;
 }
 
-function parseBaselineEntry(packageDir, entry, violations) {
-  if (Object.prototype.toString.call(entry) !== "[object Object]") {
-    violations.push(`scripts/budget-baseline.json:1 ${packageDir} 预算基线必须为对象`);
+function parseBaselineEntry(packageDir, entry, violations, prefix = "") {
+  if (!isPlainObject(entry)) {
+    violations.push(`scripts/budget-baseline.json:1 ${prefix}${packageDir} 预算基线必须为对象`);
     return {};
   }
   const defaults = defaultBudget(packageDir);
+  const context = { violations, prefix };
   const clean = {};
   for (const [key, value] of Object.entries(entry)) {
-    if (!validateBaselineKey(packageDir, key, value, violations)) continue;
+    if (!validateBaselineKey(packageDir, key, value, context)) continue;
     if (value > defaults[key]) {
-      violations.push(`scripts/budget-baseline.json:1 ${packageDir}.${key} ${value} > 默认上限 ${defaults[key]}`);
+      violations.push(`scripts/budget-baseline.json:1 ${prefix}${packageDir}.${key} ${value} > 默认上限 ${defaults[key]}`);
       continue;
     }
     clean[key] = value;
@@ -194,28 +204,249 @@ function parseBaselineEntry(packageDir, entry, violations) {
   return clean;
 }
 
+function parseBaselineValue(parsed, prefix, violations) {
+  if (!isPlainObject(parsed)) {
+    violations.push(`scripts/budget-baseline.json:1 ${prefix}必须为对象`);
+    return {};
+  }
+  const baseline = {};
+  for (const [packageDir, entry] of Object.entries(parsed)) {
+    baseline[packageDir] = parseBaselineEntry(packageDir, entry, violations, prefix);
+  }
+  return baseline;
+}
+
 function readBudgetBaseline(root, violations) {
   const file = join(root, "scripts", "budget-baseline.json");
   if (!existsSync(file)) {
     violations.push("scripts/budget-baseline.json:1 缺少预算冻结基线文件（manifest budget 只可收紧，禁止删除基线绕过）");
-    return {};
+    return { baseline: {}, raw: {}, ok: false };
   }
   let parsed;
   try {
     parsed = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
     violations.push(`scripts/budget-baseline.json:1 预算基线解析失败: ${error.message}`);
-    return {};
+    return { baseline: {}, raw: {}, ok: false };
   }
-  if (Object.prototype.toString.call(parsed) !== "[object Object]") {
+  if (!isPlainObject(parsed)) {
     violations.push("scripts/budget-baseline.json:1 预算基线必须为对象");
-    return {};
+    return { baseline: {}, raw: {}, ok: false };
   }
-  const baseline = {};
-  for (const [packageDir, entry] of Object.entries(parsed)) {
-    baseline[packageDir] = parseBaselineEntry(packageDir, entry, violations);
+  return { baseline: parseBaselineValue(parsed, "", violations), raw: parsed, ok: true };
+}
+
+function runGit(root, args) {
+  return execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    timeout: GIT_TIMEOUT_MS,
+    maxBuffer: GIT_MAX_BUFFER,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+}
+
+function tryGit(root, args) {
+  try {
+    return runGit(root, args).trim();
+  } catch {
+    return null;
   }
-  return baseline;
+}
+
+function firstLine(text) {
+  return String(text ?? "").split(/\r?\n/)[0].trim();
+}
+
+function gitErrorMessage(error) {
+  if (error && error.stderr) return firstLine(error.stderr);
+  if (error && error.code === "ETIMEDOUT") return "git 超时";
+  if (error && error.message) return firstLine(error.message);
+  return "未知错误";
+}
+
+function resolveGitRef(root, candidate, allowFetch) {
+  if (tryGit(root, ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`])) return candidate;
+  if (!allowFetch) return null;
+  const remoteRef = candidate.startsWith("origin/") ? candidate.slice("origin/".length) : candidate;
+  try {
+    runGit(root, ["fetch", "--no-tags", "--depth=1", "origin", remoteRef]);
+  } catch {
+    return null;
+  }
+  if (tryGit(root, ["rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}"])) return "FETCH_HEAD";
+  return null;
+}
+
+function failBase(violations, message) {
+  violations.push(`scripts/budget-baseline.json:1 预算基线校验失败：${message}`);
+  return null;
+}
+
+function trimmedString(source, key) {
+  return typeof source[key] === "string" ? source[key].trim() : "";
+}
+
+function resolveExplicitRef(root, explicit, violations) {
+  const ref = resolveGitRef(root, explicit, false);
+  return ref ? { ref, label: explicit } : failBase(violations, `受保护基线引用 ${explicit} 不存在`);
+}
+
+function resolveShaRef(root, sha, violations) {
+  const ref = resolveGitRef(root, sha, true);
+  return ref ? { ref, label: sha } : failBase(violations, `受保护基线提交 ${sha} 不可用（已尝试本地与远端获取）`);
+}
+
+function resolveBranchRef(root, branch, violations) {
+  for (const candidate of [`origin/${branch}`, branch]) {
+    const ref = resolveGitRef(root, candidate, false);
+    if (ref) return { ref, label: branch };
+  }
+  const fetched = resolveGitRef(root, branch, true);
+  if (fetched) return { ref: fetched, label: branch };
+  return failBase(violations, `受保护基线分支 ${branch} 不可用（已尝试本地与远端获取）`);
+}
+
+function isCiEnvironment(env) {
+  return env.CI === "true" || env.CI === "1" || env.GITHUB_ACTIONS === "true";
+}
+
+function fetchCiDefaultRef(root, env) {
+  if (!isCiEnvironment(env)) return null;
+  const fetched = resolveGitRef(root, "main", true);
+  return fetched ? { ref: fetched, label: "origin/main" } : null;
+}
+
+function resolveDefaultBaseRef(root, env, violations) {
+  for (const candidate of ["origin/main", "main"]) {
+    const ref = resolveGitRef(root, candidate, false);
+    if (ref) return { ref, label: candidate };
+  }
+  const fetched = fetchCiDefaultRef(root, env);
+  if (fetched) return fetched;
+  return failBase(violations, "无法解析受保护基线引用（已尝试 origin/main、main）");
+}
+
+function resolveBaseRef(root, options, env, violations) {
+  if (!tryGit(root, ["rev-parse", "--is-inside-work-tree"])) {
+    return failBase(violations, "无法读取受保护基线（不是 git 仓库或 git 不可用）");
+  }
+  const explicit = trimmedString(options, "baseRef");
+  if (explicit) return resolveExplicitRef(root, explicit, violations);
+  const baseSha = trimmedString(env, "GITHUB_BASE_SHA");
+  if (baseSha) return resolveShaRef(root, baseSha, violations);
+  const baseBranch = trimmedString(env, "GITHUB_BASE_REF");
+  if (baseBranch) return resolveBranchRef(root, baseBranch, violations);
+  return resolveDefaultBaseRef(root, env, violations);
+}
+
+function parseBaseText(text, label, violations) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    violations.push(`scripts/budget-baseline.json:1 受保护基线（${label}）解析失败: ${error.message}`);
+    return null;
+  }
+  if (!isPlainObject(parsed)) {
+    violations.push(`scripts/budget-baseline.json:1 受保护基线（${label}）必须为对象`);
+    return null;
+  }
+  return parseBaselineValue(parsed, `受保护基线（${label}）`, violations);
+}
+
+function readBaseBaselineFromGit(root, options, violations) {
+  const env = options.env ?? process.env;
+  const resolved = resolveBaseRef(root, options, env, violations);
+  if (!resolved) return null;
+  let text;
+  try {
+    text = runGit(root, ["show", `${resolved.ref}:${BASELINE_PATH}`]);
+  } catch (error) {
+    violations.push(`scripts/budget-baseline.json:1 受保护基线（${resolved.label}）读取失败: ${gitErrorMessage(error)}`);
+    return null;
+  }
+  return parseBaseText(text, resolved.label, violations);
+}
+
+function loadInjectedBaseline(value, violations) {
+  const label = "注入";
+  if (!isPlainObject(value)) {
+    violations.push(`scripts/budget-baseline.json:1 受保护基线（${label}）必须为对象`);
+    return null;
+  }
+  return parseBaselineValue(value, `受保护基线（${label}）`, violations);
+}
+
+function readLoaderText(options, root, violations) {
+  const label = options.baseRef || "注入";
+  let text;
+  try {
+    text = options.loadBaseBaseline({ root, baseRef: options.baseRef });
+  } catch (error) {
+    const message = error && error.message ? firstLine(error.message) : "未知错误";
+    violations.push(`scripts/budget-baseline.json:1 受保护基线（${label}）读取失败: ${message}`);
+    return null;
+  }
+  if (typeof text !== "string") {
+    violations.push(`scripts/budget-baseline.json:1 受保护基线（${label}）读取失败: 加载器未返回文本`);
+    return null;
+  }
+  return { text, label };
+}
+
+function loadLoaderBaseline(root, options, violations) {
+  const loaded = readLoaderText(options, root, violations);
+  if (!loaded) return null;
+  return parseBaseText(loaded.text, loaded.label, violations);
+}
+
+function loadBaseBaseline(root, options, violations) {
+  if (options.baseBaseline !== undefined) return loadInjectedBaseline(options.baseBaseline, violations);
+  if (typeof options.loadBaseBaseline === "function") return loadLoaderBaseline(root, options, violations);
+  return readBaseBaselineFromGit(root, options, violations);
+}
+
+function compareBaseDimension(packageDir, key, currentEntry, context) {
+  const { baseLimit, violations } = context;
+  if (!Object.prototype.hasOwnProperty.call(currentEntry, key)) {
+    violations.push(`scripts/budget-baseline.json:1 冻结基线 ${packageDir} 缺少既有维度 ${key}（禁止删除既有预算维度）`);
+    return;
+  }
+  const value = currentEntry[key];
+  if (Number.isInteger(value) && value > baseLimit) {
+    violations.push(`scripts/budget-baseline.json:1 冻结基线 ${packageDir}.${key} 由 ${baseLimit} 放宽为 ${value}（预算基线只可收紧）`);
+  }
+}
+
+function compareBaseEntry(packageDir, baseEntry, currentEntry, violations) {
+  if (currentEntry === undefined) {
+    violations.push(`scripts/budget-baseline.json:1 冻结基线缺少既有包条目 ${packageDir}（禁止删除基线条目）`);
+    return;
+  }
+  if (!isPlainObject(currentEntry)) return;
+  for (const key of BUDGET_KEYS) {
+    if (baseEntry[key] === undefined) continue;
+    compareBaseDimension(packageDir, key, currentEntry, { baseLimit: baseEntry[key], violations });
+  }
+}
+
+function checkNewBaselineEntries(currentRaw, baseBaseline, packageDirs, violations) {
+  const existing = new Set(packageDirs);
+  for (const packageDir of Object.keys(currentRaw)) {
+    if (Object.prototype.hasOwnProperty.call(baseBaseline, packageDir)) continue;
+    if (!existing.has(packageDir)) {
+      violations.push(`scripts/budget-baseline.json:1 冻结基线条目 ${packageDir} 对应包不存在（新增基线仅可登记既有包）`);
+    }
+  }
+}
+
+function compareBaselines(currentRaw, baseBaseline, packageDirs, violations) {
+  for (const [packageDir, baseEntry] of Object.entries(baseBaseline)) {
+    compareBaseEntry(packageDir, baseEntry, currentRaw[packageDir], violations);
+  }
+  checkNewBaselineEntries(currentRaw, baseBaseline, packageDirs, violations);
 }
 
 function enforceBudgetBaseline(input) {
@@ -256,9 +487,14 @@ export function run(options = {}) {
   const violations = [];
   const api = new API();
   try {
-    const baseline = readBudgetBaseline(root, violations);
-    for (const packageDir of listPackageDirs(root)) {
-      checkPackage({ root, packageDir, violations, api, baseline });
+    const packageDirs = listPackageDirs(root);
+    const baseBaseline = loadBaseBaseline(root, options, violations);
+    const current = readBudgetBaseline(root, violations);
+    if (baseBaseline !== null && current.ok) {
+      compareBaselines(current.raw, baseBaseline, packageDirs, violations);
+    }
+    for (const packageDir of packageDirs) {
+      checkPackage({ root, packageDir, violations, api, baseline: current.baseline });
     }
   } finally {
     api.close();
