@@ -17,7 +17,7 @@ import type { Message } from "@roost/sdk";
 import { renderFaceSegmentText } from "@roost/face-markup";
 import {
   DEFAULT_QQ_FACE_IMAGE_SIZE,
-  buildQQMarkdownPayload,
+  buildQQMarkdownPayloadDetailed,
   normalizeFaceImageSize,
   planFaceOutbound,
   sanitizeSummary,
@@ -56,7 +56,13 @@ export interface QQOutboundSenderOptions {
 }
 
 export interface QQOutboundSender {
-  send(message: Message): Promise<{ id: string }>;
+  /**
+   * Send one message. The result carries the semantic text that was actually
+   * delivered (`content`, 063) when the adapter rendered it — callers should
+   * record it so receipt/history never claim unsent tails; adapters without a
+   * rendered form return `{ id }` only.
+   */
+  send(message: Message): Promise<{ id: string; content?: string }>;
   dispose(): void;
 }
 
@@ -194,7 +200,9 @@ async function sendSingleMessage(input: {
   payload: QQMessagePayload;
   explicitMsgId: string | undefined;
   config: SenderConfig;
-}): Promise<{ id: string }> {
+  /** Semantic text actually delivered; reported to the caller when defined. */
+  deliveredText?: string;
+}): Promise<{ id: string; content?: string }> {
   const slot = reserveReplySlot({
     channel: input.message.channel,
     explicitMsgId: input.explicitMsgId,
@@ -208,7 +216,7 @@ async function sendSingleMessage(input: {
     throw outcome.error;
   }
   const id = typeof outcome.receipt.id === "string" ? outcome.receipt.id : "";
-  return { id };
+  return input.deliveredText === undefined ? { id } : { id, content: input.deliveredText };
 }
 
 async function sendTextMessage(input: {
@@ -232,14 +240,17 @@ async function sendMarkdownMessage(input: {
   content: string;
   explicitMsgId: string | undefined;
   config: SenderConfig;
-}): Promise<{ id: string }> {
+}): Promise<{ id: string; content?: string }> {
   let payload: QQMarkdownPayload;
+  let deliveredText: string;
   try {
-    payload = buildQQMarkdownPayload({
+    const built = buildQQMarkdownPayloadDetailed({
       text: input.content,
       sizePx: input.config.faceImageSize,
       maxTextLen: input.config.maxTextLen,
     });
+    payload = built.payload;
+    deliveredText = built.deliveredText;
   } catch (error) {
     if (error instanceof Error && error.message.includes("empty content")) throw emptyContentError();
     throw error;
@@ -249,6 +260,7 @@ async function sendMarkdownMessage(input: {
     payload,
     explicitMsgId: input.explicitMsgId,
     config: input.config,
+    deliveredText,
   });
 }
 
@@ -270,7 +282,7 @@ function buildConfig(options: QQOutboundSenderOptions): SenderConfig {
 export function createQQOutboundSender(options: QQOutboundSenderOptions): QQOutboundSender {
   const config = buildConfig(options);
   return {
-    async send(message: Message): Promise<{ id: string }> {
+    async send(message: Message): Promise<{ id: string; content?: string }> {
       const channel = message.channel;
       if (channel.type !== "group" && channel.type !== "private") {
         throw new Error(`adapter-qq-official: unsupported channel type "${channel.type}"`);

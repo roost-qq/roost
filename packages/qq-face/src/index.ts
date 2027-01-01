@@ -52,6 +52,9 @@ export {
   escapeQQMarkdownText,
   renderFaceInlineImage,
   renderQQMarkdownContent,
+  renderQQMarkdownContentDetailed,
+  type QQMarkdownRenderInput,
+  type QQMarkdownRenderResult,
 } from "./markdown.js";
 export {
   QQ_FACE_ENCODE_PREFIX,
@@ -68,8 +71,11 @@ export {
 export {
   QQ_OFFICIAL_CAPABILITIES,
   buildQQMarkdownPayload,
+  buildQQMarkdownPayloadDetailed,
   toQQPayload,
   type QQMarkdownPayload,
+  type QQMarkdownPayloadDetailed,
+  type QQMarkdownPayloadInput,
   type QQOutboundOptions,
   type QQOutboundPayload,
 } from "./outbound.js";

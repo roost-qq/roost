@@ -15,6 +15,7 @@ const START = 1_000_000;
 const GROUP_A = "group-a";
 const GROUP_B = "group-b";
 const GROUP_C = "group-c";
+const GROUP_D = "group-d";
 const USER_1 = "u-1";
 
 function jsonResponse(body, status = 200) {
@@ -598,4 +599,91 @@ test("re-recorded msg_ids inside the reply window regain no passive quota after 
   assert.equal(tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" }), undefined);
   // Other groups keep their own tracked state and full quota.
   assert.equal(tracker.availableAutoReplies({ groupId: GROUP_C }), MAX_PASSIVE_REPLIES);
+});
+
+// --- 063: fail-closed passive replies when the burn cache itself overflows (#53 legacy) ---
+
+test("063: replaying a msg_id after 3,072 pressure records never re-allocates msg_seq 1", async () => {
+  let clock = START;
+  const tracker = createGroupReplyTracker(() => clock);
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a1" });
+  const first = tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" });
+  assert.equal(first.msgSeq, 1);
+  first.commit();
+  // 3,072 distinct msg_ids evict the tracked state, the dedup entry AND the
+  // burned watermark of in-a1 while its reply window is still live.
+  for (let i = 0; i < 3072; i += 1) tracker.recordInbound({ groupId: GROUP_B, msgId: `in-b${i}` });
+  // Replay without re-record: the evicted state must fail safe, not re-reserve.
+  assert.equal(tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" }), undefined);
+  // Replay with re-record: the group is uncertain (the lost watermark may
+  // still be inside the window), so the re-acquired state gains no passive
+  // quota and msg_seq 1 is never handed out again.
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a1" });
+  assert.equal(tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" }), undefined);
+  assert.equal(tracker.reserveAutoReply({ groupId: GROUP_A }), undefined);
+  assert.equal(tracker.availableAutoReplies({ groupId: GROUP_A }), 0);
+  assert.equal(tracker.availableReplies({ groupId: GROUP_A, msgId: "in-a1" }), 0);
+  // Concurrent reservations during uncertainty all fail safe too.
+  const outcomes = await Promise.all([
+    tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" }),
+    tracker.reserveExplicitReply({ groupId: GROUP_A, msgId: "in-a1" }),
+    tracker.reserveAutoReply({ groupId: GROUP_A }),
+  ]);
+  assert.ok(outcomes.every((outcome) => outcome === undefined));
+});
+
+test("063: uncertainty is scoped to pressure-affected groups and expires with the window", () => {
+  let clock = START;
+  const tracker = createGroupReplyTracker(() => clock);
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a1" });
+  tracker.reserveAutoReply({ groupId: GROUP_A })?.commit();
+  for (let i = 0; i < 3072; i += 1) tracker.recordInbound({ groupId: GROUP_B, msgId: `in-b${i}` });
+  // A group with no prior tracked state keeps normal passive semantics.
+  tracker.recordInbound({ groupId: GROUP_D, msgId: "in-d1" });
+  const fresh = tracker.reserveAutoReply({ groupId: GROUP_D });
+  assert.ok(fresh);
+  assert.equal(fresh.msgSeq, 1);
+  fresh.commit();
+  // Inside the uncertainty the affected group stays fail-closed, even as the
+  // re-acquired state ages.
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a1" });
+  clock += 100_000;
+  assert.equal(tracker.reserveAutoReply({ groupId: GROUP_A }), undefined);
+  // Once the lost watermark's window must have expired, new msg_ids in the
+  // affected group allocate msg_seq 1 normally again.
+  clock = START + PASSIVE_REPLY_WINDOW_MS + 1;
+  tracker.recordInbound({ groupId: GROUP_A, msgId: "in-a2" });
+  const recovered = tracker.reserveAutoReply({ groupId: GROUP_A });
+  assert.ok(recovered);
+  assert.equal(recovered.msgSeq, 1);
+  recovered.commit();
+});
+
+test("063: adapter-level 3,072-message pressure degrades the explicit reply to a proactive send", async () => {
+  const harness = createHarness();
+  const bot = await harness.connect();
+  emitGroupInbound(harness, "in-a1");
+  await bot.send(groupMessage([{ type: "text", text: "first" }]));
+  assert.equal(harness.messageCalls().at(-1).body.msg_seq, 1);
+  for (let i = 0; i < 3072; i += 1) emitGroupInbound(harness, `in-b${i}`, GROUP_B);
+  // The tracked state, dedup entry and burned watermark were all evicted while
+  // the reply window was live: the explicit reply must not repeat msg_seq 1.
+  await bot.send(
+    groupMessage([
+      { type: "reply", messageId: "in-a1" },
+      { type: "text", text: "second" },
+    ]),
+  );
+  assert.deepEqual(harness.messageCalls().at(-1).body, { content: "second", msg_type: 0 });
+  // After the window expires the group recovers and allocates msg_seq 1 again.
+  harness.advance(PASSIVE_REPLY_WINDOW_MS + 1);
+  emitGroupInbound(harness, "in-a2");
+  await bot.send(groupMessage([{ type: "text", text: "recovered" }]));
+  assert.deepEqual(harness.messageCalls().at(-1).body, {
+    content: "recovered",
+    msg_type: 0,
+    msg_id: "in-a2",
+    msg_seq: 1,
+  });
+  await bot.close();
 });

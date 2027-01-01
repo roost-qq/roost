@@ -12,7 +12,7 @@
 import type { AdapterCapabilities, FaceCodec, Message } from "@roost/sdk";
 import { renderFaceSegmentText, stripLegacyFacePlaceholders } from "@roost/face-markup";
 import { DEFAULT_QQ_FACE_IMAGE_SIZE, normalizeFaceImageSize } from "./image.js";
-import { renderQQMarkdownContent } from "./markdown.js";
+import { renderQQMarkdownContentDetailed } from "./markdown.js";
 import { qqFaceCodec } from "./codec.js";
 import { truncateWellFormed } from "./media-text.js";
 import { planFaceOutbound } from "./planner.js";
@@ -112,30 +112,50 @@ function resolveMarkdownBudget(maxTextLen: number | undefined): number {
   return QQ_OFFICIAL_CAPABILITIES.maxTextLen ?? 2000;
 }
 
-/**
- * Build the single `msg_type:2` markdown payload for untrusted model text:
- * canonical face marks become inline QFace images at the configured size,
- * all other text is markdown-escaped and sanitized, and the content is
- * truncated safely without splitting inline images. Throws when nothing
- * survives sanitization (callers must not send an empty message).
- */
-export function buildQQMarkdownPayload(input: {
+export interface QQMarkdownPayloadInput {
   text: string;
   sizePx?: number;
   maxTextLen?: number;
   msgId?: string;
   msgSeq?: number;
-}): QQMarkdownPayload {
-  const content = renderQQMarkdownContent({
+}
+
+/** Built `msg_type:2` payload plus the semantic text actually delivered (063). */
+export interface QQMarkdownPayloadDetailed {
+  payload: QQMarkdownPayload;
+  deliveredText: string;
+}
+
+/**
+ * Build the single `msg_type:2` markdown payload and the semantic text that
+ * was actually delivered: canonical face marks become inline QFace images at
+ * the configured size, all other text is markdown-escaped and sanitized, and
+ * the content is cut safely without splitting inline images. Images that no
+ * longer fit are skipped and later fitting text keeps rendering; the
+ * delivered text mirrors exactly what the wire content renders (no record of
+ * unsent tails or skipped faces). Throws when nothing survives sanitization
+ * (callers must not send an empty message).
+ */
+export function buildQQMarkdownPayloadDetailed(input: QQMarkdownPayloadInput): QQMarkdownPayloadDetailed {
+  const rendered = renderQQMarkdownContentDetailed({
     segments: planFaceOutbound({ text: input.text }),
     sizePx: resolveMarkdownSize(input.sizePx),
     maxLen: resolveMarkdownBudget(input.maxTextLen),
   });
-  if (content.trim().length === 0) {
+  if (rendered.content.trim().length === 0) {
     throw new Error("qq-face: empty content after face sanitization; message not sent");
   }
-  const payload: QQMarkdownPayload = { msg_type: 2, markdown: { content } };
+  const payload: QQMarkdownPayload = { msg_type: 2, markdown: { content: rendered.content } };
   if (input.msgId !== undefined) payload.msg_id = input.msgId;
   if (input.msgSeq !== undefined) payload.msg_seq = input.msgSeq;
-  return payload;
+  return { payload, deliveredText: rendered.deliveredText };
+}
+
+/**
+ * Build the single `msg_type:2` markdown payload for untrusted model text.
+ * Throws when nothing survives sanitization (callers must not send an empty
+ * message); see `buildQQMarkdownPayloadDetailed` for the delivered text.
+ */
+export function buildQQMarkdownPayload(input: QQMarkdownPayloadInput): QQMarkdownPayload {
+  return buildQQMarkdownPayloadDetailed(input).payload;
 }

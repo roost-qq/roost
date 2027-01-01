@@ -8,10 +8,15 @@
  * no model text can form image/link/HTML syntax), face segments become
  * `![<canonical name> #<N>px #<N>px](<fixed QFace URL>)` built only from the
  * validated faceId and the configured size. Truncation never splits an inline
- * image or an escape: the text budget is consumed segment by segment and the
- * tail (including any image that no longer fits) is dropped.
+ * image or an escape: text slices are cut on the escaped form at the budget
+ * boundary. An image that no longer fits is skipped whole and rendering
+ * continues with the remaining segments, so text that still fits is never
+ * lost behind a skipped image (063); `renderQQMarkdownContentDetailed` also
+ * reports the semantic text that was actually delivered so receipt/history
+ * records can match the real sent content.
  */
-import type { FaceOutboundSegment, FaceOutboundSegmentFace } from "./planner.js";
+import { renderSystemFaceMark } from "@roost/face-markup";
+import type { FaceOutboundSegment } from "./planner.js";
 import { faceImageUrl, normalizeFaceImageSize } from "./image.js";
 import { truncateWellFormed } from "./media-text.js";
 
@@ -63,47 +68,75 @@ export interface QQMarkdownRenderInput {
   maxLen: number;
 }
 
-interface BudgetInput {
+/** Rendered wire content plus the semantic text that was actually delivered. */
+export interface QQMarkdownRenderResult {
+  /** Wire markdown (`markdown.content`): escaped text and inline images. */
   content: string;
-  maxLen: number;
+  /**
+   * Semantic text actually delivered: exactly the text slices that fit the
+   * budget (pre-escape, same cut) plus the canonical mark of every inlined
+   * face. Skipped images and text cut by the budget are absent, so
+   * receipt/session/archive records can match the real sent content (063).
+   */
+  deliveredText: string;
 }
 
-/** Append budgeted text; undefined signals an exhausted budget (stop). */
-function appendBudgetedText(input: BudgetInput & { text: string }): string | undefined {
+/** Budgeted text: the escaped wire slice and the matching raw delivered slice. */
+interface BudgetedText {
+  wire: string;
+  delivered: string;
+}
+
+/**
+ * Budget one text segment: escape, cut at the remaining budget without
+ * splitting a surrogate pair, and keep the matching raw slice. Escaping and
+ * surrogate repair are 1:1 per code unit, so the wire cut index maps back to
+ * the same slice of the unescaped text. Undefined when nothing fits.
+ */
+function budgetText(input: { text: string; remaining: number }): BudgetedText | undefined {
   const escaped = escapeQQMarkdownText(input.text);
-  if (escaped.length === 0) return input.content;
-  const remaining = input.maxLen - input.content.length;
-  if (remaining <= 0) return undefined;
-  return input.content + truncateWellFormed(escaped, remaining);
-}
-
-/** Append a whole inline image; undefined signals the image no longer fits. */
-function appendBudgetedImage(
-  input: BudgetInput & { segment: FaceOutboundSegmentFace; sizePx: number },
-): string | undefined {
-  const image = renderFaceInlineImage({ faceId: input.segment.faceId, name: input.segment.name, sizePx: input.sizePx });
-  if (image === undefined) return input.content;
-  if (input.content.length + image.length > input.maxLen) return undefined;
-  return input.content + image;
+  if (escaped.length === 0 || input.remaining <= 0) return undefined;
+  const included = truncateWellFormed(escaped, input.remaining);
+  return { wire: included, delivered: truncateWellFormed(input.text, included.length) };
 }
 
 /**
  * Render ordered plan segments into one QQ markdown content string under a
- * total length budget. Text is escaped; images are emitted whole; when the
- * budget cannot fit the next piece, the remainder is dropped (never split
- * mid-syntax, never lose already-rendered text).
+ * total length budget, reporting what was actually delivered. Text is
+ * escaped; images are emitted whole; an image that no longer fits is skipped
+ * (never split, never a stop) and later text that still fits keeps rendering;
+ * text beyond the budget is cut on the escaped form without splitting a
+ * surrogate pair.
  */
-export function renderQQMarkdownContent(input: QQMarkdownRenderInput): string {
+export function renderQQMarkdownContentDetailed(input: QQMarkdownRenderInput): QQMarkdownRenderResult {
   const sizePx = normalizeFaceImageSize(input.sizePx);
   if (sizePx === undefined) throw new Error("qq-face: invalid face image size");
   const maxLen = Math.max(0, Math.floor(input.maxLen));
   let content = "";
+  let delivered = "";
   for (const segment of input.segments) {
-    const appended = segment.kind === "text"
-      ? appendBudgetedText({ content, maxLen, text: segment.text })
-      : appendBudgetedImage({ content, maxLen, segment, sizePx });
-    if (appended === undefined) break;
-    content = appended;
+    const remaining = maxLen - content.length;
+    if (segment.kind === "text") {
+      const budgeted = budgetText({ text: segment.text, remaining });
+      if (budgeted === undefined) continue;
+      content += budgeted.wire;
+      delivered += budgeted.delivered;
+      continue;
+    }
+    const image = renderFaceInlineImage({ faceId: segment.faceId, name: segment.name, sizePx });
+    if (image === undefined || image.length > remaining) continue;
+    content += image;
+    delivered += renderSystemFaceMark({ name: segment.name });
   }
-  return content;
+  return { content, deliveredText: delivered };
+}
+
+/**
+ * Render ordered plan segments into one QQ markdown content string under a
+ * total length budget. Text is escaped; images are emitted whole; an image
+ * that no longer fits is skipped and later fitting text keeps rendering
+ * (never split mid-syntax, never lose already-rendered or still-fitting text).
+ */
+export function renderQQMarkdownContent(input: QQMarkdownRenderInput): string {
+  return renderQQMarkdownContentDetailed(input).content;
 }
