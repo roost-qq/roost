@@ -270,3 +270,21 @@ test("a size-only override keeps the auto mode", () => {
   const config = loadRuntimeConfig({ env: { ...AI_ENV }, mode: "local", overrides: { faceImageSize: 28 } });
   assert.deepEqual(config.faceImages, { mode: "auto", size: 28 });
 });
+
+test("ROOST_AI_VISION defaults to auto and parses auto/off (task 044)", () => {
+  assert.equal(loadRuntimeConfig({ env: { ...AI_ENV }, mode: "local" }).ai.vision, "auto");
+  assert.equal(loadRuntimeConfig({ env: { ...AI_ENV, ROOST_AI_VISION: "off" }, mode: "local" }).ai.vision, "off");
+  assert.equal(loadRuntimeConfig({ env: { ...AI_ENV, ROOST_AI_VISION: " AUTO " }, mode: "local" }).ai.vision, "auto");
+  assert.equal(loadRuntimeConfig({ env: { ...AI_ENV }, mode: "local", overrides: { vision: "off" } }).ai.vision, "off");
+  assert.throws(
+    () => loadRuntimeConfig({ env: { ...AI_ENV, ROOST_AI_VISION: "on" }, mode: "local" }),
+    (error) => error.code === "ROOST-E-RUNTIME-002" && error.message.includes("ROOST_AI_VISION"),
+  );
+});
+
+test("the redacted summary exposes aiVision but never the api key", () => {
+  const summary = loadRuntimeConfig({ env: { ...AI_ENV, ROOST_AI_VISION: "off" }, mode: "local" }).summary;
+  assert.equal(summary.aiVision, "off");
+  const json = JSON.stringify(summary);
+  assert.equal(json.includes("sk-fake-ai-secret-111111"), false);
+});

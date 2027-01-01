@@ -31,6 +31,22 @@ export interface SourceContextConfig {
   enabled?: boolean;
   template?: string;
 }
+
+/**
+ * Inbound attachment handling (task 044): resolution is delegated to the
+ * platform `attachments.resolve@1` service; the agent only bounds how many
+ * attachments may reach the model per turn. Counts/budgets are documented
+ * constants with safe defaults (see README).
+ */
+export interface AttachmentsConfig {
+  enabled?: boolean;
+  maxImages?: number;
+  maxFileTexts?: number;
+  /** Prompt budget per extracted file text, in code points. */
+  maxFileTextChars?: number;
+  /** Accumulated declared-size budget for resolved attachments, in bytes. */
+  maxTotalBytes?: number;
+}
 export interface AgentCommandConfig {
   aiService?: string;
   sessionService?: string;
@@ -50,6 +66,7 @@ export interface AgentCommandConfig {
   access?: AccessConfig;
   output?: OutputConfig;
   sourceContext?: SourceContextConfig;
+  attachments?: AttachmentsConfig;
   logger?: (line: string) => void;
   secrets?: string[];
   scopePolicy?: ScopePolicy;
@@ -75,6 +92,19 @@ export interface ResolvedSourceContextConfig {
   enabled: boolean;
   template: string;
 }
+
+export interface ResolvedAttachmentsConfig {
+  enabled: boolean;
+  maxImages: number;
+  maxFileTexts: number;
+  maxFileTextChars: number;
+  maxTotalBytes: number;
+}
+
+export const DEFAULT_ATTACHMENT_MAX_IMAGES = 4;
+export const DEFAULT_ATTACHMENT_MAX_FILE_TEXTS = 2;
+export const DEFAULT_ATTACHMENT_MAX_FILE_TEXT_CHARS = 16_000;
+export const DEFAULT_ATTACHMENT_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 export interface ResolvedOutputConfig {
   format: OutputFormat;
   maxTextLen?: number;
@@ -101,6 +131,7 @@ export interface ResolvedConfig {
   access: ResolvedAccessConfig;
   output: ResolvedOutputConfig;
   sourceContext: ResolvedSourceContextConfig;
+  attachments: ResolvedAttachmentsConfig;
   logger?: (line: string) => void;
   secrets: string[];
   scopePolicy: ScopePolicy;
@@ -240,6 +271,17 @@ function resolveSourceContext(value: unknown): ResolvedSourceContextConfig {
     template,
   };
 }
+function resolveAttachments(value: unknown): ResolvedAttachmentsConfig {
+  const raw = objectValue({ value, field: "attachments" });
+  return {
+    enabled: boolValue({ value: raw.enabled, field: "attachments.enabled", fallback: true }),
+    maxImages: intValue({ value: raw.maxImages, field: "attachments.maxImages", fallback: DEFAULT_ATTACHMENT_MAX_IMAGES, min: 0 }),
+    maxFileTexts: intValue({ value: raw.maxFileTexts, field: "attachments.maxFileTexts", fallback: DEFAULT_ATTACHMENT_MAX_FILE_TEXTS, min: 0 }),
+    maxFileTextChars: intValue({ value: raw.maxFileTextChars, field: "attachments.maxFileTextChars", fallback: DEFAULT_ATTACHMENT_MAX_FILE_TEXT_CHARS, min: 1 }),
+    maxTotalBytes: intValue({ value: raw.maxTotalBytes, field: "attachments.maxTotalBytes", fallback: DEFAULT_ATTACHMENT_MAX_TOTAL_BYTES, min: 1 }),
+  };
+}
+
 function resolveOutput(value: unknown): ResolvedOutputConfig {
   const raw = objectValue({ value, field: "output" });
   const format = raw.format ?? "plain";
@@ -299,6 +341,7 @@ function resolveBehavior(config: AgentCommandConfig): Pick<
   | "access"
   | "output"
   | "sourceContext"
+  | "attachments"
 > {
   return {
     systemPrompt: stringValue({ value: config.systemPrompt, field: "systemPrompt", fallback: DEFAULT_SYSTEM_PROMPT }),
@@ -318,6 +361,7 @@ function resolveBehavior(config: AgentCommandConfig): Pick<
     access: resolveAccess(config.access),
     output: resolveOutput(config.output),
     sourceContext: resolveSourceContext(config.sourceContext),
+    attachments: resolveAttachments(config.attachments),
   };
 }
 function resolveHooks(config: AgentCommandConfig): Pick<

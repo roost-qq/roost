@@ -9,6 +9,9 @@ export const DEFAULT_MAX_RETRIES = 2;
 export const DEFAULT_RETRY_BASE_DELAY_MS = 500;
 export const DEFAULT_RETRY_MAX_DELAY_MS = 8000;
 
+/** Vision capability negotiation for multimodal message parts (task 044). */
+export type VisionMode = "auto" | "off";
+
 export interface OpenAiCompatibleConfig {
   baseUrl: string;
   apiKey: string;
@@ -19,6 +22,8 @@ export interface OpenAiCompatibleConfig {
   retryMaxDelayMs?: number;
   temperature?: number;
   maxTokens?: number;
+  /** "auto" (default) sends image parts; "off" replaces every image part with its alt text. */
+  vision?: VisionMode;
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
   sleepImpl?: (ms: number) => Promise<void>;
@@ -35,6 +40,7 @@ export interface ResolvedOpenAiCompatibleConfig {
   retryMaxDelayMs: number;
   temperature?: number;
   maxTokens?: number;
+  vision: VisionMode;
   headers: Record<string, string>;
   fetchImpl: typeof fetch;
   sleepImpl: (ms: number) => Promise<void>;
@@ -68,6 +74,16 @@ const MAX_DELAY_RULE: NumberRule = {
 };
 const TEMPERATURE_RULE: NumberRule = { name: "temperature", hint: "must be a finite number" };
 const MAX_TOKENS_RULE: NumberRule = { name: "maxTokens", hint: "must be a positive integer", min: 1, integer: true };
+
+const VISION_VALUES: readonly string[] = ["auto", "off"];
+
+function resolveVision(value: unknown): VisionMode {
+  if (value === undefined) return "auto";
+  if (typeof value === "string" && VISION_VALUES.includes(value.trim().toLowerCase())) {
+    return value.trim().toLowerCase() as VisionMode;
+  }
+  throw configError('vision must be "auto" or "off"');
+}
 
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 
@@ -224,6 +240,7 @@ export function normalizeConfig(config: OpenAiCompatibleConfig): ResolvedOpenAiC
   const retryMaxDelayMs = numberOrDefault(config.retryMaxDelayMs, MAX_DELAY_RULE, DEFAULT_RETRY_MAX_DELAY_MS);
   const temperature = checkNumber(config.temperature, TEMPERATURE_RULE);
   const maxTokens = checkNumber(config.maxTokens, MAX_TOKENS_RULE);
+  const vision = resolveVision(config.vision);
   const headers = readHeaders(config.headers);
   const fetchImpl = readFunction(config.fetchImpl, globalThis.fetch, "fetchImpl");
   const sleepImpl = readFunction(config.sleepImpl, defaultSleep, "sleepImpl");
@@ -237,6 +254,7 @@ export function normalizeConfig(config: OpenAiCompatibleConfig): ResolvedOpenAiC
     maxRetries,
     retryBaseDelayMs,
     retryMaxDelayMs,
+    vision,
     headers,
     fetchImpl,
     sleepImpl,

@@ -4,6 +4,22 @@
  */
 export { AccessTokenProvider, type AccessTokenOptions } from "./access-token.js";
 export {
+  DEFAULT_ATTACHMENT_TIMEOUT_MS,
+  MAX_FILE_TEXT_CHARS,
+  bytesToBase64,
+  createAttachmentResolver,
+  downloadAttachment,
+  inboundAttachmentAllowlist,
+  looksLikeMarkup,
+  resolveAttachmentOptions,
+  sanitizeFileText,
+  sniffImageMime,
+  truncateFileText,
+  type AttachmentResolver,
+  type AttachmentResolverOptions,
+  type ResolvedAttachmentOptions,
+} from "@roost/qq-media";
+export {
   DEFAULT_HEARTBEAT_TIMEOUT_MS,
   QQGateway,
   QQ_OP,
@@ -11,7 +27,16 @@ export {
   type QQGatewaySocket,
   type QQGatewayTimers,
 } from "./gateway.js";
-export { normalizeDispatch, type InboundContext } from "./inbound.js";
+export {
+  ATTACHMENT_MAX_COUNT,
+  DEFAULT_ATTACHMENT_HOSTS,
+  attachmentPlaceholder,
+  normalizeDispatch,
+  parseAttachments,
+  sanitizeAttachmentFilename,
+  validateAttachmentUrl,
+  type InboundContext,
+} from "./inbound.js";
 export {
   QQOpenApi,
   type QQMessagePayload,

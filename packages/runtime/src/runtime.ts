@@ -186,6 +186,7 @@ function providerConfig(state: AssemblyState): OpenAiCompatibleConfig {
     baseUrl: ai.baseUrl,
     apiKey: ai.apiKey,
     model: ai.model,
+    vision: ai.vision,
     ...(ai.timeoutMs === undefined ? {} : { timeoutMs: ai.timeoutMs }),
     ...(ai.maxRetries === undefined ? {} : { maxRetries: ai.maxRetries }),
     fetchImpl: state.hooks.fetchImpl,

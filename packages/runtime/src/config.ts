@@ -11,6 +11,8 @@ import { RuntimeError } from "./errors.js";
 export type RuntimeMode = "qq" | "local";
 export type AdapterId = "local" | "qq";
 export type FaceImagesMode = "auto" | "off";
+/** Vision negotiation for multimodal chat input (task 044). */
+export type AiVisionMode = "auto" | "off";
 
 export const DEFAULT_CHAT_BOT_ID = "local-bot";
 export const DEFAULT_READY_TIMEOUT_MS = 15_000;
@@ -22,6 +24,7 @@ export const RUNTIME_ENV_KEYS = [
   "ROOST_AI_MODEL",
   "ROOST_AI_TIMEOUT_MS",
   "ROOST_AI_MAX_RETRIES",
+  "ROOST_AI_VISION",
   "ROOST_QQ_APP_ID",
   "ROOST_QQ_CLIENT_SECRET",
   "ROOST_QQ_FACE_IMAGES",
@@ -44,6 +47,8 @@ export interface AiRuntimeConfig {
   model: string;
   timeoutMs?: number;
   maxRetries?: number;
+  /** "auto" (default) sends image parts; "off" replaces them with alt placeholders. */
+  vision: AiVisionMode;
 }
 
 export interface QqRuntimeConfig {
@@ -67,6 +72,7 @@ export interface RuntimeConfigSummary {
   adapters: AdapterId[];
   groupDefaultEnabled: boolean;
   chatBotId: string;
+  aiVision: AiVisionMode;
   qqFaceImages: FaceImagesMode;
   qqFaceImageSize: number;
   modules: string[];
@@ -94,6 +100,7 @@ export interface RuntimeConfigOverrides {
   model: string;
   timeoutMs: number;
   maxRetries: number;
+  vision: AiVisionMode;
   appId: string;
   clientSecret: string;
   dataDir: string;
@@ -261,7 +268,15 @@ function buildAi(env: Record<string, string | undefined>, overrides: Partial<Run
   const model = requiredText({ value: pick({ env, overrides, key: "ROOST_AI_MODEL", field: "model" }), label: "ROOST_AI_MODEL" });
   const timeoutMs = parseInteger({ value: pick({ env, overrides, key: "ROOST_AI_TIMEOUT_MS", field: "timeoutMs" }), label: "ROOST_AI_TIMEOUT_MS", min: 1 });
   const maxRetries = parseInteger({ value: pick({ env, overrides, key: "ROOST_AI_MAX_RETRIES", field: "maxRetries" }), label: "ROOST_AI_MAX_RETRIES", min: 0 });
-  return { baseUrl, apiKey, model, ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(maxRetries === undefined ? {} : { maxRetries }) };
+  const vision = buildVisionMode(pick({ env, overrides, key: "ROOST_AI_VISION", field: "vision" }));
+  return {
+    baseUrl,
+    apiKey,
+    model,
+    vision,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(maxRetries === undefined ? {} : { maxRetries }),
+  };
 }
 
 function buildQq(input: { env: Record<string, string | undefined>; overrides: Partial<RuntimeConfigOverrides>; required: boolean }): QqRuntimeConfig | undefined {
@@ -299,6 +314,15 @@ function buildFaceImagesMode(value: unknown): FaceImagesMode {
   invalid('ROOST_QQ_FACE_IMAGES must be "auto" or "off"');
 }
 
+function buildVisionMode(value: unknown): AiVisionMode {
+  if (value === undefined) return "auto";
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === "auto" || trimmed === "off") return trimmed;
+  }
+  invalid('ROOST_AI_VISION must be "auto" or "off"');
+}
+
 function buildFaceImageSize(value: unknown): number {
   if (value === undefined) return DEFAULT_QQ_FACE_IMAGE_SIZE;
   const size = normalizeFaceImageSize(value);
@@ -319,6 +343,7 @@ export function buildRuntimeSummary(input: { config: Omit<ResolvedRuntimeConfig,
     adapters: [...config.adapters],
     groupDefaultEnabled: config.groupDefaultEnabled,
     chatBotId: config.chatBotId,
+    aiVision: config.ai.vision,
     qqFaceImages: config.faceImages.mode,
     qqFaceImageSize: config.faceImages.size,
     modules: [

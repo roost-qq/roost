@@ -103,6 +103,8 @@ Unknown top-level config keys or unknown policy keys are rejected with `002`.
 | `generated` | 2592000000 (30d) | 536870912 | 52428800 (50 MiB) | 5000 |
 | `temp` | 86400000 (24h) | 134217728 (128 MiB) | 10485760 (10 MiB) | 2000 |
 
+`inbound-attachment` is the dedicated kind for inbound attachments (044): the adapter's secure download layer `put`s QQ inbound attachments under this kind and pins them with a message reference (`retain` with `refKind:"message"`, `refId:msgId`); unreferenced assets expire via the 7-day TTL. URL validation, downloading, magic-byte and size limits belong to the adapter/secure-download layer — this base never touches the network or accepts URLs.
+
 ## Service methods and retention semantics
 
 All cross-module `FilesStoreService` methods return Promises:

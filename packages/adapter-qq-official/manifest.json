@@ -5,11 +5,27 @@
   "description": "Roost adapter for the official QQ bot platform (C2C and group @ text messages)",
   "license": "MPL-2.0",
   "api": 1,
-  "engines": { "kernel": "^0.1.0" },
-  "platforms": ["node", "dsh"],
-  "permissions": ["net"],
+  "engines": {
+    "kernel": "^0.1.0"
+  },
+  "platforms": [
+    "node",
+    "dsh"
+  ],
+  "permissions": [
+    "net"
+  ],
   "isolation": "in-process",
-  "provides": ["adapter@1", "platform:qq-official"],
-  "maintainers": ["tdcq9594"],
-  "budget": { "maxSrcLines": 1200, "maxFiles": 12, "maxExports": 30 }
+  "provides": [
+    "adapter@1",
+    "platform:qq-official"
+  ],
+  "maintainers": [
+    "tdcq9594"
+  ],
+  "budget": {
+    "maxSrcLines": 1200,
+    "maxFiles": 12,
+    "maxExports": 30
+  }
 }

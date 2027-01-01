@@ -30,6 +30,7 @@ related: [PKG-RUNTIME, PKG-UI-CLI-EN, PKG-ADAPTER-LOCAL-EN]
 | `ROOST_AI_MODEL` | always | — | non-empty string; passed to provider and agent |
 | `ROOST_AI_TIMEOUT_MS` | optional | provider default 60000 | positive integer |
 | `ROOST_AI_MAX_RETRIES` | optional | provider default 2 | non-negative integer |
+| `ROOST_AI_VISION` | optional | `auto` | Vision negotiation (044): `auto` (send multimodal content when the request carries images) or `off` (replace image parts with their alt-text placeholder noting the model lacks vision; images are never silently dropped); other values are rejected (`ROOST-E-RUNTIME-002`); exposed as summary `aiVision` |
 | `ROOST_QQ_APP_ID` | when `qq` adapter enabled | — | non-empty string (not a secret; appears in listening output) |
 | `ROOST_QQ_CLIENT_SECRET` | when `qq` adapter enabled | — | non-empty string; added to `secrets`, never exposed |
 | `ROOST_QQ_FACE_IMAGES` | optional | `auto` | Face outbound mode: `auto` (one Markdown `msg_type=2` message inlining direct-link small images) or `off` (explicitly disables face outbound, stripping all marks to plain text with no requests other than QQ API); other values are rejected (`ROOST-E-RUNTIME-002`) |
@@ -42,7 +43,7 @@ related: [PKG-RUNTIME, PKG-UI-CLI-EN, PKG-ADAPTER-LOCAL-EN]
 | `ROOST_SYSTEM_PROMPT` | optional | agent-command default | string (an empty/blank string only omits the default persona system message; the `[context]` source line is injected as its own system message by agent `sourceContext` (on by default) and is disabled via agent config `sourceContext.enabled=false`) |
 | `ROOST_READY_TIMEOUT_MS` | optional | `15000` | positive integer milliseconds bounding startup/readiness wait |
 
-`summary` (`RuntimeConfigSummary`) fields: `mode`, `model`, `baseUrl` (only `scheme://host[:port]`, userinfo/path/query/hash stripped), `dataDir`, `owners` (count), `admins` (count), `adapters`, `groupDefaultEnabled`, `chatBotId`, `qqFaceImages` (`auto`/`off`), `qqFaceImageSize` (default 20), `modules` (assembled module names). The summary never contains `apiKey`, `clientSecret` or `Authorization` headers.
+`summary` (`RuntimeConfigSummary`) fields: `mode`, `model`, `baseUrl` (only `scheme://host[:port]`, userinfo/path/query/hash stripped), `dataDir`, `owners` (count), `admins` (count), `adapters`, `groupDefaultEnabled`, `chatBotId`, `aiVision` (`auto`/`off`), `qqFaceImages` (`auto`/`off`), `qqFaceImageSize` (default 20), `modules` (assembled module names). The summary never contains `apiKey`, `clientSecret` or `Authorization` headers.
 
 ## `createRoostRuntime(options)`
 

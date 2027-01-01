@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-/**
- * @roost/sdk — public contracts for Roost modules.
- * Types are the source of truth; JSON Schemas live in ./schemas.
- */
+/** @roost/sdk — public contracts for Roost modules. Types are the source of truth. */
 export * from "./host.js";
 export * from "./storage.js";
 export * from "./session.js";
 export * from "./identity.js";
 export * from "./keys.js";
+import type { MessageAttachment } from "./attachment.js";
 
 export const MANIFEST_API_VERSION = 1 as const;
 
@@ -52,6 +50,7 @@ export interface Message {
   sender: { id: string; role?: "owner" | "admin" | "member" };
   segments: Segment[];
   timestamp: number;
+  attachments?: MessageAttachment[];
 }
 
 export interface AdapterCapabilities {
@@ -100,17 +99,8 @@ export interface ValidationResult {
   errors: string[];
 }
 
-const KINDS: ReadonlySet<string> = new Set([
-  "shell",
-  "ui",
-  "adapter",
-  "ai-provider",
-  "agent",
-  "feature",
-  "storage",
-  "panel",
-  "tool",
-]);
+const KIND_NAMES = ["shell", "ui", "adapter", "ai-provider", "agent", "feature", "storage", "panel", "tool"];
+const KINDS: ReadonlySet<string> = new Set(KIND_NAMES);
 
 const PLATFORMS: ReadonlySet<string> = new Set(["node", "android", "ios", "dsh"]);
 
@@ -139,7 +129,6 @@ export function validateManifest(value: unknown): ValidationResult {
   return { ok: errors.length === 0, errors };
 }
 
-/** Versioned service contract identifiers (major version in the name). */
 export const CONTRACTS = {
   host: "host@1",
   memory: "memory@1",
@@ -151,9 +140,11 @@ export const CONTRACTS = {
   storageKv: "storage.kv@1",
   filesStore: "files.store@1",
   session: "session@1",
+  attachmentResolve: "attachments.resolve@1",
 } as const;
 
 export * from "./ai.js";
+export * from "./attachment.js";
 export * from "./face.js";
 export * from "./modality.js";
 export * from "./files.js";

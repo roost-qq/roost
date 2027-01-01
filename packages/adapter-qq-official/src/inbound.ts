@@ -3,15 +3,32 @@
  * Normalizes QQ official gateway dispatch events into the unified Message model.
  * Raw `<faceType=...>` tag parsing and normalization live in `@roost/qq-face`
  * (shared with outbound sanitization) and are re-exported here for the
- * adapter boundary.
+ * adapter boundary. Task 044: official event `attachments[]` are normalized
+ * by `@roost/qq-media` (re-exported here for API compatibility) into
+ * `MessageAttachment` metadata with security-validated https URLs only;
+ * pure-attachment messages (empty content) gain text placeholder segments so
+ * they are never dropped as empty. Downloads happen later, lazily, through
+ * `attachments.resolve@1`.
  */
 import type { Message, NormalizedFaceSegment } from "@roost/sdk";
 import { parseContentSegments, replaceFaceMarkers } from "@roost/qq-face";
+import { attachmentPlaceholder, parseAttachments } from "@roost/qq-media";
 
 export { parseContentSegments, replaceFaceMarkers };
+export {
+  ATTACHMENT_MAX_COUNT,
+  DEFAULT_ATTACHMENT_HOSTS,
+  attachmentPlaceholder,
+  parseAttachments,
+  sanitizeAttachmentFilename,
+  validateAttachmentUrl,
+  type ParseAttachmentsInput,
+} from "@roost/qq-media";
 export interface InboundContext {
   appId: string;
   now?: () => number;
+  /** Extra allowed attachment URL hosts (defaults merged, lowercased). */
+  attachmentHostAllowlist?: readonly string[];
 }
 export type FaceSegment = NormalizedFaceSegment;
 
@@ -34,6 +51,7 @@ function numericTimestamp(value: unknown): number | undefined {
 function resolveTimestamp(value: unknown, fallback: () => number): number {
   return numericTimestamp(value) ?? fallback();
 }
+
 function buildMessage(input: {
   data: Record<string, unknown>;
   channelId: string;
@@ -45,14 +63,24 @@ function buildMessage(input: {
   const now = input.ctx.now ?? Date.now;
   const resolvedSender =
     input.senderId || asString(author.member_openid) || asString(author.user_openid);
+  const segments = parseContentSegments(asString(input.data.content));
+  const attachments = parseAttachments({ list: input.data.attachments, extraHosts: input.ctx.attachmentHostAllowlist });
+  // Pure-attachment messages (empty content) must still be a valid,
+  // triggerable Message: append one text placeholder segment per attachment
+  // so the agent's text extraction is never empty. Content-carrying messages
+  // keep their text first; placeholders follow as a separate segment.
+  if (attachments.length > 0) {
+    segments.push({ type: "text", text: attachments.map(attachmentPlaceholder).join(" ") });
+  }
   return {
     id: asString(input.data.id),
     platform: PLATFORM,
     botId: input.ctx.appId,
     channel: { id: input.channelId, type: input.channelType },
     sender: { id: resolvedSender },
-    segments: parseContentSegments(asString(input.data.content)),
+    segments,
     timestamp: resolveTimestamp(input.data.timestamp, now),
+    ...(attachments.length > 0 ? { attachments } : {}),
   };
 }
 export function normalizeDispatch(event: string, data: unknown, ctx: InboundContext): Message | null {

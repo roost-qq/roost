@@ -103,6 +103,8 @@ Schema 迁移记录在 `roost_schema_migrations` 的 `module = 'filestore'`（�
 | `generated` | 2592000000（30 天） | 536870912 | 52428800（50 MiB） | 5000 |
 | `temp` | 86400000（24 小时） | 134217728（128 MiB） | 10485760（10 MiB） | 2000 |
 
+`inbound-attachment` 为入站附件专用 kind（044）：适配器安全下载层把 QQ 入站附件以该 kind `put` 入库，并按消息引用 `retain`（`refKind:"message"`、`refId:msgId`）；无引用资产按 7 天 TTL 淘汰。URL 校验、下载、魔数与大小限制由适配器/安全下载层负责，本底座不触网、不接收 URL。
+
 ## 服务接口与保留语义
 
 `FilesStoreService` 全部跨模块方法返回 Promise（`forScope` 与 `dispose` 见下）：
