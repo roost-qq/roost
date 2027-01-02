@@ -10,6 +10,15 @@ export const MESSAGES_MODULE_NAME = "messages-builtin";
 export const MESSAGES_SCHEMA_VERSION = 1;
 export const MESSAGE_RECEIVED_EVENT = "message.received";
 export const MESSAGE_DELIVERED_EVENT = "message.delivered";
+/** Emitted by attachment resolvers once a FileRef is persisted for an inbound attachment (062). */
+export const ATTACHMENT_RESOLVED_EVENT = "attachment.resolved";
+export interface AttachmentUsageCoordinates { readonly refKind: string; readonly refId: string }
+/** Payload of `attachment.resolved`: identity + persisted ref coordinates only (no URL/bytes). */
+export interface AttachmentResolvedEvent {
+  readonly platform: string; readonly botId: string; readonly messageId: string;
+  readonly attachmentIndex: number; readonly ref: string; readonly kind?: string;
+  readonly usage?: AttachmentUsageCoordinates;
+}
 export const DEFAULT_MESSAGES_FILE = "roost.db";
 export const DEFAULT_MESSAGES_RETENTION_DAYS = 90;
 export const DEFAULT_MESSAGES_MAX_ENTRIES = 100_000;
@@ -159,5 +168,7 @@ export interface MessagesService {
   deleteScope(scopeId: string): Promise<MessagesDeleteScopeResult>;
   deleteMessage(id: string): Promise<boolean>;
   sweep(options?: MessagesSweepOptions): Promise<MessagesSweepResult>;
+  /** Stamp a resolved FileRef onto the archived attachment (062); false = nothing stamped. */
+  attachResolvedAttachment(event: AttachmentResolvedEvent): Promise<boolean>;
   dispose(): Promise<void>;
 }

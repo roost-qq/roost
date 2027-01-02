@@ -20,7 +20,7 @@ export type {
   GroupPassthrough,
   OutputFormat,
 } from "./config.js";
-export { wrapUntrustedFileText, selectAttachments, resolveTurnParts } from "./attachments.js";
+export { ATTACHMENT_RESOLVED_EVENT, wrapUntrustedFileText, selectAttachments, resolveTurnParts } from "./attachments.js";
 export type { SelectedAttachments, ResolvedTurnParts } from "./attachments.js";
 export { buildChatMessages, buildSourceContext, sanitizeSourceField, SOURCE_FIELD_MAX } from "./context.js";
 export { decideTrigger, extractMessageText, KNOWN_COMMANDS } from "./trigger.js";

@@ -1,114 +1,53 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * SQLite-backed `messages@1` archive service: full chat history with
- * deduplicated appends, scoped queries, FTS5/LIKE search, privacy deletion and
- * retention sweeps. All operations are serialized through one in-process queue;
- * transactions are atomic and busy failures retry a bounded number of times.
+ * SQLite-backed `messages@1` archive service: deduplicated appends, scoped
+ * queries, FTS5/LIKE search, privacy deletion and retention sweeps, one
+ * serialized queue. 062: stamps resolved inbound FileRefs and releases
+ * their usages on every deletion path.
  */
-import type { HostApi, HostDatabase } from "@roost/sdk";
+import type { FilesStoreService, HostApi, HostDatabase } from "@roost/sdk";
 import { isFileRef } from "@roost/sdk";
 import { fail, type ResolvedMessagesSettings } from "./config.js";
 import { describeError } from "./log.js";
-import { deleteRows, enforceIncremental, sweepArchive, chunked, placeholders, type PruneRow } from "./prune.js";
-import {
-  buildFtsQuery,
-  buildLikeTerms,
-  buildSnippet,
-  escapeLike,
-  extractSearchTerms,
-  normalizeForFts,
-} from "./query.js";
+import { deleteRows, enforceIncremental, sweepArchive, chunked, placeholders, type PruneRow, type ReleasedAttachmentRef } from "./prune.js";
+import { buildFtsQuery, buildLikeTerms, buildSnippet, escapeLike, extractSearchTerms, normalizeForFts } from "./query.js";
 import { MESSAGES_FTS_TABLE } from "./schema.js";
 import {
-  MESSAGE_ATTACHMENT_MAX_COUNT,
-  MESSAGE_LIST_DEFAULT_LIMIT,
-  MESSAGE_LIST_MAX_LIMIT,
-  MESSAGE_META_MAX_BYTES,
-  type ArchivedMessage,
-  type MessageAppendInput,
-  type MessageAppendResult,
-  type MessageAttachmentInput,
-  type MessageAttachmentRecord,
-  type MessageDirection,
-  type MessageListOptions,
-  type MessageScopeFilter,
-  type MessageSearchHit,
-  type MessageSearchOptions,
-  type MessagesDeleteScopeResult,
-  type MessagesService,
-  type MessagesStats,
-  type MessagesStatsOptions,
-  type MessagesSweepOptions,
-  type MessagesSweepResult,
+  MESSAGE_ATTACHMENT_MAX_COUNT, MESSAGE_LIST_DEFAULT_LIMIT, MESSAGE_LIST_MAX_LIMIT, MESSAGE_META_MAX_BYTES,
+  type ArchivedMessage, type AttachmentResolvedEvent, type MessageAppendInput, type MessageAppendResult,
+  type MessageAttachmentInput, type MessageAttachmentRecord, type MessageDirection, type MessageListOptions,
+  type MessageScopeFilter, type MessageSearchHit, type MessageSearchOptions, type MessagesDeleteScopeResult,
+  type MessagesService, type MessagesStats, type MessagesStatsOptions, type MessagesSweepOptions, type MessagesSweepResult,
 } from "./types.js";
 export interface MessagesServiceOptions {
   /** Force the LIKE search path (used to test the degraded mode). */
   ftsAvailable?: boolean;
+  /** The `files.store@1` handle the inbound usages were retained through (062). */
+  filesStore?: () => FilesStoreService | undefined;
+  /** Called after a usage coordinate is stamped so the archive claims it (062). */
+  onUsageStamped?: (usageKey: string) => void;
 }
 interface MessageRow {
-  seq: number;
-  id: string;
-  external_id: string | null;
-  platform: string;
-  bot_id: string;
-  scope_id: string;
-  channel_type: string;
-  sender_id: string;
-  sender_role: string | null;
-  direction: string;
-  content: string;
-  content_bytes: number;
-  created_at: number;
-  archived_at: number;
-  reply_to: string | null;
-  thread_id: string | null;
-  meta: string | null;
+  seq: number; id: string; external_id: string | null; platform: string; bot_id: string; scope_id: string;
+  channel_type: string; sender_id: string; sender_role: string | null; direction: string; content: string;
+  content_bytes: number; created_at: number; archived_at: number; reply_to: string | null; thread_id: string | null; meta: string | null;
 }
 interface AttachmentRow {
-  message_id: string;
-  file_ref: string | null;
-  kind: string;
-  filename: string | null;
-  content_type: string | null;
-  size: number | null;
-  width: number | null;
-  height: number | null;
-  meta: string | null;
+  message_id: string; file_ref: string | null; kind: string; filename: string | null; content_type: string | null;
+  size: number | null; width: number | null; height: number | null; meta: string | null;
 }
 interface NormalizedAttachment {
-  fileRef?: string;
-  kind: string;
-  filename?: string;
-  contentType?: string;
-  size?: number;
-  width?: number;
-  height?: number;
-  metaText: string | null;
+  fileRef?: string; kind: string; filename?: string; contentType?: string; size?: number; width?: number; height?: number; metaText: string | null;
 }
 interface NormalizedInput {
-  id?: string;
-  externalId?: string;
-  platform: string;
-  botId: string;
-  scopeId: string;
-  channelType: string;
-  senderId: string;
-  senderRole?: string;
-  direction: MessageDirection;
-  content: string;
-  createdAt?: number;
-  archivedAt?: number;
-  replyTo?: string;
-  threadId?: string;
-  metaText: string | null;
-  attachments: readonly NormalizedAttachment[];
+  id?: string; externalId?: string; platform: string; botId: string; scopeId: string; channelType: string;
+  senderId: string; senderRole?: string; direction: MessageDirection; content: string; createdAt?: number;
+  archivedAt?: number; replyTo?: string; threadId?: string; metaText: string | null; attachments: readonly NormalizedAttachment[];
 }
 interface WhereClause { sql: string; params: unknown[]; }
 interface WhereContext { filter: MessageScopeFilter; alias: string; clauses: string[]; params: unknown[]; }
 interface SearchQuery { db: HostDatabase; query: string; where: WhereClause; limit: number; offset: number; }
-interface SearchRow extends MessageRow {
-  rank?: number | null;
-}
+interface SearchRow extends MessageRow { rank?: number | null; }
 interface StatsRow { count?: number; bytes?: number; firstAt?: number | null; lastAt?: number | null; scopes?: number; }
 const MESSAGE_COLUMNS =
   "m.seq, m.id, m.external_id, m.platform, m.bot_id, m.scope_id, m.channel_type, m.sender_id, m.sender_role, m.direction, m.content, m.content_bytes, m.created_at, m.archived_at, m.reply_to, m.thread_id, m.meta";
@@ -116,18 +55,11 @@ const ATTACHMENT_COLUMNS =
   "message_id, file_ref, kind, filename, content_type, size, width, height, meta";
 const CHUNK = 400;
 const utf8Encoder = new TextEncoder();
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object") return false;
-  if (value === null) return false;
-  if (Array.isArray(value)) return false;
-  return true;
-}
-function utf8Bytes(text: string): number {
-  return utf8Encoder.encode(text).byteLength;
-}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const utf8Bytes = (text: string): number => utf8Encoder.encode(text).byteLength;
 function deepFreeze<T>(value: T): T {
-  if (typeof value !== "object") return value;
-  if (value === null) return value;
+  if (typeof value !== "object" || value === null) return value;
   if (Array.isArray(value)) {
     for (const item of value) deepFreeze(item);
     return Object.freeze(value) as T;
@@ -136,35 +68,21 @@ function deepFreeze<T>(value: T): T {
   return Object.freeze(value) as T;
 }
 function parseMeta(text: string | null): Record<string, unknown> | undefined {
-  if (text === null) return undefined;
-  if (text.length === 0) return undefined;
+  if (text === null || text.length === 0) return undefined;
   try {
     const parsed: unknown = JSON.parse(text);
-    if (!isRecord(parsed)) return undefined;
-    return deepFreeze(parsed);
-  } catch {
-    return undefined;
-  }
+    return isRecord(parsed) ? deepFreeze(parsed) : undefined;
+  } catch { return undefined; }
 }
-function isNonEmptyString(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  return value.length > 0;
-}
+const isNonEmptyString = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 function requireString(value: unknown, field: string): string {
   if (!isNonEmptyString(value)) fail(`${field} must be a non-empty string`);
   return value;
 }
-function isFiniteNumber(value: unknown): value is number {
-  if (typeof value !== "number") return false;
-  return Number.isFinite(value);
-}
-function isIntegerNumber(value: unknown): value is number {
-  if (typeof value !== "number") return false;
-  return Number.isSafeInteger(value);
-}
+const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const isIntegerNumber = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value);
 function optionalString(value: unknown, field: string, max = 512): string | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return undefined;
+  if (value === undefined || value === null) return undefined;
   if (typeof value !== "string") fail(`${field} must be a string`);
   if (value.length === 0) return undefined;
   if (value.length > max) fail(`${field} is too long`);
@@ -218,8 +136,7 @@ function attachmentFileRef(raw: Record<string, unknown>): string | undefined {
 function attachmentCount(raw: Record<string, unknown>, field: "size" | "width" | "height"): number | undefined {
   const value = raw[field];
   if (value === undefined) return undefined;
-  if (!isIntegerNumber(value)) fail(`attachment.${field} must be a non-negative integer`);
-  if (value < 0) fail(`attachment.${field} must be a non-negative integer`);
+  if (!isIntegerNumber(value) || value < 0) fail(`attachment.${field} must be a non-negative integer`);
   return value;
 }
 function normalizeAttachment(raw: unknown): NormalizedAttachment {
@@ -239,9 +156,7 @@ function normalizeAttachments(raw: unknown): readonly NormalizedAttachment[] {
   if (raw.length > MESSAGE_ATTACHMENT_MAX_COUNT) fail(`attachments must not exceed ${MESSAGE_ATTACHMENT_MAX_COUNT} entries`);
   return Object.freeze(raw.map(normalizeAttachment));
 }
-function isDirection(value: unknown): value is MessageDirection {
-  return value === "in" || value === "out";
-}
+const isDirection = (value: unknown): value is MessageDirection => value === "in" || value === "out";
 function normalizeAppendInput(raw: unknown): NormalizedInput {
   if (!isRecord(raw)) fail("append input must be an object");
   if (!isDirection(raw.direction)) fail('direction must be "in" or "out"');
@@ -279,17 +194,9 @@ function mapAttachmentRow(row: AttachmentRow): MessageAttachmentRecord {
 }
 function mapMessageRow(row: MessageRow, attachments: readonly AttachmentRow[]): ArchivedMessage {
   const entry: ArchivedMessage = {
-    id: row.id,
-    seq: row.seq,
-    platform: row.platform,
-    botId: row.bot_id,
-    scopeId: row.scope_id,
-    channelType: row.channel_type,
-    senderId: row.sender_id,
-    direction: row.direction as MessageDirection,
-    content: row.content,
-    createdAt: row.created_at,
-    archivedAt: row.archived_at,
+    id: row.id, seq: row.seq, platform: row.platform, botId: row.bot_id, scopeId: row.scope_id,
+    channelType: row.channel_type, senderId: row.sender_id, direction: row.direction as MessageDirection,
+    content: row.content, createdAt: row.created_at, archivedAt: row.archived_at,
     attachments: Object.freeze(attachments.map(mapAttachmentRow)),
   };
   assignNotNull(entry, "externalId", row.external_id);
@@ -329,14 +236,12 @@ function normalizeLimit(value: unknown): number {
 }
 function normalizeOffset(value: unknown): number {
   if (value === undefined) return 0;
-  if (!isIntegerNumber(value)) fail("offset must be a non-negative integer");
-  if (value < 0) fail("offset must be a non-negative integer");
+  if (!isIntegerNumber(value) || value < 0) fail("offset must be a non-negative integer");
   return value;
 }
 function normalizeBefore(value: unknown): number | undefined {
   if (value === undefined) return undefined;
-  if (!isIntegerNumber(value)) fail("before must be a positive integer cursor");
-  if (value < 1) fail("before must be a positive integer cursor");
+  if (!isIntegerNumber(value) || value < 1) fail("before must be a positive integer cursor");
   return value;
 }
 type TextFilterKey = "platform" | "botId" | "senderId";
@@ -389,21 +294,12 @@ function resolveStatsScope(options: MessagesStatsOptions): { scopeId: string | n
 }
 function statTime(value: unknown, count: number): number | null {
   if (count <= 0) return null;
-  if (typeof value !== "number") return null;
-  return value;
+  return typeof value === "number" ? value : null;
 }
 function mapStats(row: StatsRow | undefined, scopeId: string | null, ftsAvailable: boolean): MessagesStats {
   const count = Number(row?.count ?? 0);
   const scopes = count === 0 ? 0 : Number(row?.scopes ?? 0);
-  return Object.freeze({
-    scopeId,
-    count,
-    bytes: Number(row?.bytes ?? 0),
-    scopes,
-    firstAt: statTime(row?.firstAt, count),
-    lastAt: statTime(row?.lastAt, count),
-    searchMode: ftsAvailable ? "fts5" : "like",
-  });
+  return Object.freeze({ scopeId, count, bytes: Number(row?.bytes ?? 0), scopes, firstAt: statTime(row?.firstAt, count), lastAt: statTime(row?.lastAt, count), searchMode: ftsAvailable ? "fts5" : "like" });
 }
 function normalizeDryRun(options: unknown): boolean {
   if (!isRecord(options)) fail("sweep options must be an object");
@@ -442,11 +338,8 @@ function insertAttachmentRows(db: HostDatabase, messageId: string, attachments: 
     db.run(
       `INSERT INTO message_attachments(message_id, file_ref, kind, filename, content_type, size, width, height, meta)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        messageId, attachment.fileRef ?? null, attachment.kind, attachment.filename ?? null,
-        attachment.contentType ?? null, attachment.size ?? null, attachment.width ?? null,
-        attachment.height ?? null, attachment.metaText,
-      ],
+      [messageId, attachment.fileRef ?? null, attachment.kind, attachment.filename ?? null, attachment.contentType ?? null,
+        attachment.size ?? null, attachment.width ?? null, attachment.height ?? null, attachment.metaText],
     );
   }
 }
@@ -489,6 +382,56 @@ function mapSearchHits(db: HostDatabase, rows: readonly SearchRow[], snippetTerm
   });
   return Object.freeze(hits);
 }
+const USAGE_REF_KIND_RE = /^[a-z][a-z0-9._-]{0,63}$/;
+const USAGE_REF_ID_RE = /^(?:[^\u0000-\u001f\u007f-\u009f]){1,256}$/;
+interface StampInput { platform: string; botId: string; messageId: string; attachmentIndex: number; ref: string; usage?: { refKind: string; refId: string } }
+interface StampRow { id: number; file_ref: string | null; meta: string | null }
+const isBoundedString = (value: unknown, max: number): value is string => isNonEmptyString(value) && value.length <= max;
+const isStringMatch = (value: unknown, re: RegExp): value is string => isNonEmptyString(value) && re.test(value);
+function boundedIdentityOf(raw: Record<string, unknown>): { platform: string; botId: string; messageId: string } | undefined {
+  if (!isBoundedString(raw.platform, 64)) return undefined;
+  if (!isBoundedString(raw.botId, 64)) return undefined;
+  if (!isBoundedString(raw.messageId, 256)) return undefined;
+  return { platform: raw.platform, botId: raw.botId, messageId: raw.messageId };
+}
+function isBoundedAttachmentIndex(value: unknown): value is number {
+  if (!isIntegerNumber(value)) return false;
+  if (value < 0) return false;
+  return value < MESSAGE_ATTACHMENT_MAX_COUNT;
+}
+function normalizeUsageCoordinates(value: unknown): { refKind: string; refId: string } | undefined {
+  if (!isRecord(value)) return undefined;
+  if (!isStringMatch(value.refKind, USAGE_REF_KIND_RE)) return undefined;
+  if (!isStringMatch(value.refId, USAGE_REF_ID_RE)) return undefined;
+  return { refKind: value.refKind, refId: value.refId };
+}
+/** Fail-closed validation of an `attachment.resolved` payload (062); invalid = ignored. */
+function normalizeResolvedEvent(raw: unknown): StampInput | undefined {
+  if (!isRecord(raw)) return undefined;
+  const identity = boundedIdentityOf(raw);
+  if (identity === undefined) return undefined;
+  if (!isBoundedAttachmentIndex(raw.attachmentIndex)) return undefined;
+  if (!isFileRef(raw.ref)) return undefined;
+  const base = { ...identity, attachmentIndex: raw.attachmentIndex, ref: raw.ref };
+  if (raw.usage === undefined) return base;
+  const usage = normalizeUsageCoordinates(raw.usage);
+  if (usage === undefined) return undefined;
+  return { ...base, usage };
+}
+/** Merge usage coordinates into the existing attachment meta JSON (bounded). */
+function mergeUsageMeta(existing: string | null, input: StampInput): string | undefined {
+  let meta: Record<string, unknown> = {};
+  if (existing !== null && existing.length > 0) {
+    try {
+      const parsed: unknown = JSON.parse(existing);
+      if (!isRecord(parsed)) return undefined;
+      meta = { ...parsed };
+    } catch { return undefined; }
+  }
+  if (input.usage !== undefined) meta.usage = { refKind: input.usage.refKind, refId: input.usage.refId };
+  const text = JSON.stringify(meta);
+  return utf8Bytes(text) > MESSAGE_META_MAX_BYTES ? undefined : text;
+}
 export function createMessagesService(
   host: HostApi,
   db: HostDatabase,
@@ -500,18 +443,21 @@ export function createMessagesService(
   let closed = false;
   let tail: Promise<void> = Promise.resolve();
   let disposePromise: Promise<void> | undefined;
-  const ensureAccepting = (): void => {
-    if (!accepting) throw new Error("messages-builtin: service is closed");
-  };
-  const ensureOpen = (): void => {
-    if (closed) throw new Error("messages-builtin: service is closed");
+  const ensureAccepting = (): void => { if (!accepting) throw new Error("messages-builtin: service is closed"); };
+  const ensureOpen = (): void => { if (closed) throw new Error("messages-builtin: service is closed"); };
+  // 062 #57-07: best-effort release of inbound-attachment usages for deleted
+  // rows; failures never block the deletion and are left to sweep/retry.
+  const releaseAttachmentRefs = (refs: readonly ReleasedAttachmentRef[]): void => {
+    const store = options.filesStore?.();
+    if (store === undefined || refs.length === 0) return;
+    for (const entry of refs) {
+      if (!isFileRef(entry.ref)) continue;
+      void store.release({ ref: entry.ref, refKind: entry.refKind, refId: entry.refId }).catch(() => undefined);
+    }
   };
   const enqueue = <T>(task: () => T | Promise<T>): Promise<T> => {
     const run = tail.then(task, task);
-    tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
+    tail = run.then(() => undefined, () => undefined);
     return run;
   };
   const wrap = (operation: string, error: unknown): never => {
@@ -525,8 +471,7 @@ export function createMessagesService(
       try {
         return await task();
       } catch (error) {
-        if (attempt >= 2) throw error;
-        if (!isBusy(error)) throw error;
+        if (attempt >= 2 || !isBusy(error)) throw error;
         await host.sleep(10 * (attempt + 1));
       }
     }
@@ -538,11 +483,7 @@ export function createMessagesService(
       db.exec("COMMIT");
       return result;
     } catch (error) {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        /* keep the original failure */
-      }
+      try { db.exec("ROLLBACK"); } catch { /* keep the original failure */ }
       throw error;
     }
   };
@@ -550,11 +491,7 @@ export function createMessagesService(
     ensureAccepting();
     return enqueue(async () => {
       ensureOpen();
-      try {
-        return await task();
-      } catch (error) {
-        return wrap(operation, error);
-      }
+      try { return await task(); } catch (error) { return wrap(operation, error); }
     });
   };
   const loadEntryBySeq = (seq: number): ArchivedMessage => {
@@ -576,22 +513,16 @@ export function createMessagesService(
         insertAttachmentRows(db, id, input.attachments);
         if (ftsAvailable) indexFtsRow(db, seq, input.content, input.senderId);
         const entry = loadEntryBySeq(seq);
-        enforceIncremental(db, settings, now, ftsAvailable);
+        enforceIncremental({ db, settings, now, ftsAvailable, releaseRefs: releaseAttachmentRefs });
         return Object.freeze({ entry, deduped: false });
       }),
     );
   const listNow = (options: MessageListOptions): readonly ArchivedMessage[] => {
     const where = buildScopeWhere(options, "m");
     const before = normalizeBefore(options.before);
-    const params = [...where.params];
-    let beforeSql = "";
-    if (before !== undefined) {
-      beforeSql = " AND m.seq < ?";
-      params.push(before);
-    }
     const rows = db.all<MessageRow>(
-      `SELECT ${MESSAGE_COLUMNS} FROM messages m WHERE ${where.sql}${beforeSql} ORDER BY m.seq DESC LIMIT ?`,
-      [...params, normalizeLimit(options.limit)],
+      `SELECT ${MESSAGE_COLUMNS} FROM messages m WHERE ${where.sql}${before !== undefined ? " AND m.seq < ?" : ""} ORDER BY m.seq DESC LIMIT ?`,
+      [...(before !== undefined ? [...where.params, before] : where.params), normalizeLimit(options.limit)],
     );
     return mapRows(db, rows);
   };
@@ -619,7 +550,7 @@ export function createMessagesService(
     withBusyRetry(() =>
       transaction(() => {
         const rows = db.all<PruneRow>("SELECT seq, id, content_bytes, created_at FROM messages WHERE scope_id = ? ORDER BY seq ASC", [scopeId]);
-        const deleted = deleteRows(db, rows, ftsAvailable);
+        const deleted = deleteRows(db, rows, ftsAvailable, releaseAttachmentRefs);
         return Object.freeze({ scopeId, deletedMessages: deleted.deletedMessages, deletedAttachments: deleted.deletedAttachments });
       }),
     );
@@ -628,24 +559,37 @@ export function createMessagesService(
       transaction(() => {
         const row = db.get<PruneRow>("SELECT seq, id, content_bytes, created_at FROM messages WHERE id = ?", [id]);
         if (!row) return false;
-        return deleteRows(db, [row], ftsAvailable).deletedMessages > 0;
+        return deleteRows(db, [row], ftsAvailable, releaseAttachmentRefs).deletedMessages > 0;
       }),
     );
   const sweepNow = (dryRun: boolean): Promise<MessagesSweepResult> =>
     withBusyRetry(() => {
       const now = host.now();
       if (dryRun) return sweepArchive({ db, settings, now, ftsAvailable, dryRun: true });
-      return transaction(() => sweepArchive({ db, settings, now, ftsAvailable, dryRun: false }));
+      return transaction(() => sweepArchive({ db, settings, now, ftsAvailable, dryRun: false, releaseRefs: releaseAttachmentRefs }));
     });
+  const stampAttachmentRefNow = (input: StampInput): Promise<boolean> =>
+    withBusyRetry(() =>
+      transaction(() => {
+        const row = db.get<MessageRow>(
+          `SELECT ${MESSAGE_COLUMNS} FROM messages m WHERE m.platform = ? AND m.bot_id = ? AND m.external_id = ? AND m.direction = 'in'`,
+          [input.platform, input.botId, input.messageId],
+        );
+        if (row === undefined) return false;
+        const rows = db.all<StampRow>("SELECT id, file_ref, meta FROM message_attachments WHERE message_id = ? ORDER BY id ASC", [row.id]);
+        const target = rows[input.attachmentIndex];
+        if (target === undefined) return false;
+        if (target.file_ref !== null) return target.file_ref === input.ref;
+        const meta = mergeUsageMeta(target.meta, input);
+        if (meta === undefined) return false;
+        db.run("UPDATE message_attachments SET file_ref = ?, meta = ? WHERE id = ?", [input.ref, meta, target.id]);
+        return true;
+      }),
+    );
   const waitBounded = async (promise: Promise<void>, timeoutMs: number): Promise<void> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([
-        promise,
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, timeoutMs);
-        }),
-      ]);
+      await Promise.race([promise, new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
@@ -658,6 +602,13 @@ export function createMessagesService(
     async deleteScope(scopeId) { return run("deleteScope", () => deleteScopeNow(requireString(scopeId, "scopeId"))); },
     async deleteMessage(id) { return run("deleteMessage", () => deleteMessageNow(requireString(id, "id"))); },
     async sweep(options = {}) { return run("sweep", () => sweepNow(normalizeDryRun(options))); },
+    async attachResolvedAttachment(event: AttachmentResolvedEvent): Promise<boolean> {
+      const input = normalizeResolvedEvent(event);
+      if (input === undefined) return false;
+      const stamped = await run("attach", () => stampAttachmentRefNow(input));
+      if (stamped && input.usage !== undefined) options.onUsageStamped?.(input.usage.refId);
+      return stamped;
+    },
     async dispose() {
       if (disposePromise) return disposePromise;
       accepting = false;
