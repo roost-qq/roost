@@ -10,22 +10,11 @@ import {
 import { createFileStore, filesStoreModule } from "@roost/filestore";
 import { CONTRACTS, FileStoreError, isFileRef } from "@roost/sdk";
 import {
-  C, FIX, blobFilePath, collectStream, expectCode, expectSyncCode, makeTempDir,
-  reopenStore, sha256Hex, streamOf, tmpFiles, withHarness, withRawDb, wrapBackend,
+  C, FIX, WAIT_LIMITS, blobFilePath, collectStream, expectCode, expectSyncCode, makeTempDir,
+  pollUntil, reopenStore, sha256Hex, sleep, streamOf, tmpFiles, withHarness, withRawDb, wrapBackend,
 } from "./helpers.mjs";
 
 const timed = (name, fn) => test(name, { timeout: 20_000 }, fn);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function pollUntil(check, timeoutMs = 3000) {
-  const start = Date.now();
-  while (!check()) {
-    const expired = Date.now() - start > timeoutMs;
-    if (expired) return false;
-    await sleep(10);
-  }
-  return true;
-}
 
 async function drainUntilError(stream, maxReads = 200) {
   const reader = stream.getReader();
@@ -45,7 +34,7 @@ async function drainUntilError(stream, maxReads = 200) {
 const readAfterDisposeBounded = async (reader) => {
   const r = await Promise.race([
     reader.read().then((v) => ({ state: "resolved", v }), (e) => ({ state: "rejected", e })),
-    sleep(2000).then(() => ({ state: "timeout" })),
+    sleep(WAIT_LIMITS.streamReadTimeoutMs).then(() => ({ state: "timeout" })),
   ]);
   return r;
 };
@@ -346,7 +335,7 @@ timed("⑪ dispose during in-flight hanging backend-stage put aborts stream, ret
     });
     const putPromise = store.put({ kind: "image", stream: src }).then(() => "resolved", (e) => e);
     assert.equal(await pollUntil(() => tmpFiles(dir).length === 1), true, "staging .tmp file appeared");
-    const d = await Promise.race([store.dispose().then(() => "disposed"), sleep(4000).then(() => "timeout")]);
+    const d = await Promise.race([store.dispose().then(() => "disposed"), sleep(WAIT_LIMITS.disposeTimeoutMs).then(() => "timeout")]);
     assert.equal(d, "disposed", "dispose bounded despite source stream hanging");
     const err = await putPromise;
     assert.ok(err instanceof FileStoreError);
@@ -374,7 +363,7 @@ timed("⑪ dispose during in-flight hanging peekPrefix (<64B prefix then stall) 
     const putP = store.put({ kind: "image", stream: src }).then(() => "resolved", (e) => e);
     assert.equal(await pollUntil(() => secondPull), true);
     await store.dispose();
-    const err = await Promise.race([putP, sleep(3000).then(() => "timeout")]);
+    const err = await Promise.race([putP, sleep(WAIT_LIMITS.disposeTimeoutMs).then(() => "timeout")]);
     assert.notEqual(err, "timeout");
     assert.ok(err instanceof FileStoreError);
     assert.equal(err.code, C.STORE_CLOSED);
