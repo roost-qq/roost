@@ -78,7 +78,7 @@ ROOST_AI_BASE_URL=<url> ROOST_AI_API_KEY=<key> ROOST_AI_MODEL=<model> \
 
 - 产品规划：[docs/plan/product-plan-v1.6.md](docs/plan/product-plan-v1.6.md) · [English summary](docs/plan/product-plan-v1.6.en.md)
 - 术语表：[docs/GLOSSARY.md](docs/GLOSSARY.md) · [English](docs/GLOSSARY.en.md)
-- 架构决策：[docs/adr/](docs/adr/) · 真机/平台约束台账：[docs/constraints/](docs/constraints/) · 质量与边界约定：[docs/conventions/](docs/conventions/) · 规则库：[rules/](rules/)
+- 架构决策：[docs/adr/](docs/adr/) · 真机/平台约束台账：[docs/constraints/](docs/constraints/) · 质量与边界约定：[docs/conventions/](docs/conventions/)（[运行时与生命周期](docs/conventions/runtime-lifecycle.md)、[错误与可观测性](docs/conventions/observability-errors.md)、[边界与安全默认](docs/conventions/boundaries.md)） · 规则库：[rules/](rules/)
 - 面向 AI 的入口：[AGENTS.md](AGENTS.md) · [llms.txt](llms.txt)
 
 ## 质量门禁
