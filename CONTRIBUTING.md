@@ -17,6 +17,7 @@
 - [ ] 生成物已通过脚本重生成，无手改
 - [ ] 中英文档同步（如涉及文档）
 - [ ] 新文件带 SPDX 头；依赖与许可符合许可合规约定（见规划 §2.17 与 `docs/conventions/`）
+- [ ] 遵循[运行时与生命周期约定](docs/conventions/runtime-lifecycle.md)与[错误与可观测性约定](docs/conventions/observability-errors.md)：超预算时拆分/抽取公共 L1 库或契约叶子包，不放宽冻结预算；外部副作用未知不得报为未执行，错误/日志保持脱敏
 
 ## 许可
 

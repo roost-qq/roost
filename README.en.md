@@ -78,7 +78,7 @@ ROOST_AI_BASE_URL=<url> ROOST_AI_API_KEY=<key> ROOST_AI_MODEL=<model> \
 
 - Product plan: [docs/plan/product-plan-v1.6.md](docs/plan/product-plan-v1.6.md) · [English summary](docs/plan/product-plan-v1.6.en.md)
 - Glossary: [docs/GLOSSARY.md](docs/GLOSSARY.md) · [English](docs/GLOSSARY.en.md)
-- ADRs: [docs/adr/](docs/adr/) · Real-device/platform constraint registry: [docs/constraints/](docs/constraints/) · Quality/boundary conventions: [docs/conventions/](docs/conventions/) · Rule library: [rules/](rules/)
+- ADRs: [docs/adr/](docs/adr/) · Real-device/platform constraint registry: [docs/constraints/](docs/constraints/) · Quality/boundary conventions: [docs/conventions/](docs/conventions/) ([runtime & lifecycle](docs/conventions/runtime-lifecycle.md), [errors & observability](docs/conventions/observability-errors.md), [boundaries & security](docs/conventions/boundaries.md)) · Rule library: [rules/](rules/)
 - AI entry points: [AGENTS.md](AGENTS.md) · [llms.txt](llms.txt)
 
 ## Quality gates

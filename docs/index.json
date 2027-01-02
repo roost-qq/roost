@@ -347,6 +347,106 @@
       "hash": "855c082aeff6d69f773693e2f634c978c739688e2c6f0efa4d85f8fe0aaf5898"
     },
     {
+      "id": "CONV-OBSERVABILITY",
+      "title": "错误模型、可观测性与故障溯源约定",
+      "lang": "zh-CN",
+      "type": "convention",
+      "status": "active",
+      "updated": "2027-01-02",
+      "tags": [
+        "convention",
+        "errors",
+        "observability",
+        "tracing",
+        "diagnostics"
+      ],
+      "summary": "Roost 的错误分级与脱敏、关联标识、操作日志与事件可靠投递、结构化日志/指标、故障定位与诊断输出约定，以及当前已具备与待补齐的能力边界。",
+      "related": [
+        "CONV-OBSERVABILITY-EN",
+        "CONV-RUNTIME",
+        "CONV-BOUNDARIES",
+        "R-009"
+      ],
+      "path": "docs/conventions/observability-errors.md",
+      "hash": "2054809c866fb5000e207a0735b95d238ee1b4b3a1809b367c1a4ca2dc80d5fb"
+    },
+    {
+      "id": "CONV-OBSERVABILITY-EN",
+      "title": "Error model, observability and fault-tracing conventions",
+      "lang": "en",
+      "type": "convention",
+      "status": "active",
+      "updated": "2027-01-02",
+      "tags": [
+        "convention",
+        "errors",
+        "observability",
+        "tracing",
+        "diagnostics"
+      ],
+      "summary": "Roost error classification and redaction, correlation identifiers, operation logs and reliable event delivery, structured logging/metrics, fault diagnosis and the boundary between current and pending capabilities.",
+      "related": [
+        "CONV-OBSERVABILITY",
+        "CONV-RUNTIME-EN",
+        "CONV-BOUNDARIES-EN",
+        "R-009"
+      ],
+      "path": "docs/conventions/observability-errors.en.md",
+      "hash": "73e8294f06ee0151394c295e7ab70dd40b341ceca4949cf9d16bd51b589bd96c"
+    },
+    {
+      "id": "CONV-RUNTIME",
+      "title": "运行时生命周期与稳定运行约定",
+      "lang": "zh-CN",
+      "type": "convention",
+      "status": "active",
+      "updated": "2027-01-02",
+      "tags": [
+        "convention",
+        "runtime",
+        "kernel",
+        "lifecycle",
+        "modules",
+        "contracts"
+      ],
+      "summary": "Roost 的运行装配、模块生命周期、消息与智能体执行链路、数据所有权、预算拆分、基础库抽取及稳定运行不变量；供新贡献者与自动化工具快速理解系统如何有序运行。",
+      "related": [
+        "CONV-RUNTIME-EN",
+        "CONV-BOUNDARIES",
+        "CONV-OBSERVABILITY",
+        "ADR-0001",
+        "ADR-0007"
+      ],
+      "path": "docs/conventions/runtime-lifecycle.md",
+      "hash": "93f0b6f876c6693da7b69f4580d4feb5dcf3631ef1ce831cc2645fc1c6f57bf8"
+    },
+    {
+      "id": "CONV-RUNTIME-EN",
+      "title": "Runtime lifecycle and stable-operation conventions",
+      "lang": "en",
+      "type": "convention",
+      "status": "active",
+      "updated": "2027-01-02",
+      "tags": [
+        "convention",
+        "runtime",
+        "kernel",
+        "lifecycle",
+        "modules",
+        "contracts"
+      ],
+      "summary": "Roost startup assembly, module lifecycle, message and agent execution pipeline, data ownership, budget splitting, shared-library extraction and stable-operation invariants; a quick guide for contributors and automated tools.",
+      "related": [
+        "CONV-RUNTIME",
+        "CONV-BOUNDARIES-EN",
+        "CONV-OBSERVABILITY-EN",
+        "ADR-0001",
+        "ADR-0007"
+      ],
+      "path": "docs/conventions/runtime-lifecycle.en.md",
+      "hash": "d960a30d6a11a71edffcc0ab4faf4ac4731e8bb3394f495c601d2ccaed6bc072"
+    },
+    {
       "id": "GLOSSARY",
       "title": "Roost 术语表",
       "lang": "zh-CN",
