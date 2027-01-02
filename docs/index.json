@@ -227,6 +227,58 @@
       "hash": "2295d44129a49966ae1f31f264140b7dccfebab612f79aa7b2a5135257e4bb4a"
     },
     {
+      "id": "ADR-0009",
+      "title": "ADR-0009 原生多平台核心（Rust）迁移方向与 TS 阶段收尾",
+      "lang": "zh-CN",
+      "type": "adr",
+      "status": "active",
+      "updated": "2027-01-02",
+      "tags": [
+        "adr",
+        "architecture",
+        "rust",
+        "native",
+        "migration",
+        "runtime"
+      ],
+      "summary": "决定 Roost 以 Rust 原生单二进制核心作为长期实现，TS 仅保留 WebUI 前端、dshroost 桥接插件与过渡/参考资产；冻结 050–058 的 TS 功能线，先以限时 spike 与 Go/No-Go 门禁验证再分阶段迁移，现有测试/场景/约定作为语言无关验收规范。",
+      "related": [
+        "ADR-0009-EN",
+        "ADR-0008",
+        "ADR-0007",
+        "CONV-RUNTIME",
+        "CONV-OBSERVABILITY"
+      ],
+      "path": "docs/adr/0009-rust-native-core-direction.md",
+      "hash": "b70c0deab38031898ec5344b8504b6519bd20cc2df7071b89b07ce0b1e202d65"
+    },
+    {
+      "id": "ADR-0009-EN",
+      "title": "ADR-0009 Native multi-platform core (Rust) migration direction and TS phase wrap-up",
+      "lang": "en",
+      "type": "adr",
+      "status": "active",
+      "updated": "2027-01-02",
+      "tags": [
+        "adr",
+        "architecture",
+        "rust",
+        "native",
+        "migration",
+        "runtime"
+      ],
+      "summary": "Decides that Roost adopts a Rust native single-binary core as its long-term implementation while TypeScript is kept only for the WebUI front end, the dshroost bridge plugin and transitional/reference assets; freezes the 050–058 TS feature line and gates migration behind a time-boxed spike and staged parity checks, using existing tests, scenarios and conventions as language-neutral acceptance specs.",
+      "related": [
+        "ADR-0009",
+        "ADR-0008-EN",
+        "ADR-0007-EN",
+        "CONV-RUNTIME-EN",
+        "CONV-OBSERVABILITY-EN"
+      ],
+      "path": "docs/adr/0009-rust-native-core-direction.en.md",
+      "hash": "b884113f44bdb1533a314a8d75034f003cd2991646ed008075cd117a6d28195b"
+    },
+    {
       "id": "CONSTRAINT-QQ-OFFICIAL-FACE-PC",
       "title": "约束台账：QQ 官方机器人原生小黄脸（0x14）客户端兼容性",
       "lang": "zh-CN",
