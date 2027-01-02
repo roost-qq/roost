@@ -173,6 +173,60 @@
       "hash": "a21905dfb3a5d531f8fea1b5a8f73daf4225e1c5e878927cea09814afd150277"
     },
     {
+      "id": "ADR-0008",
+      "title": "ADR-0008 内核服务生命周期与可见性（两阶段发布与提交代际）",
+      "lang": "zh-CN",
+      "type": "adr",
+      "status": "active",
+      "updated": "2027-01-02",
+      "tags": [
+        "adr",
+        "kernel",
+        "lifecycle",
+        "services",
+        "visibility",
+        "generation"
+      ],
+      "summary": "定义内核服务的准备-提交两阶段发布、安装事务暂存可见性、提交代际（generation）、批次失败传播边界、未就绪事件显式丢弃策略与声明式依赖循环拒绝；修复 K1（提供者 LOADING 期间消费者提前激活），兼容既有批次回滚语义。",
+      "related": [
+        "ADR-0008-EN",
+        "ADR-0001",
+        "CONV-RUNTIME",
+        "R-006",
+        "R-007",
+        "R-009"
+      ],
+      "path": "docs/adr/0008-kernel-service-lifecycle.md",
+      "hash": "d61486dd738a74d597faaeecde30ff8d3964d12e4b6bad922a4b3413604919c1"
+    },
+    {
+      "id": "ADR-0008-EN",
+      "title": "ADR-0008 Kernel service lifecycle and visibility (two-phase publication and commit generations)",
+      "lang": "en",
+      "type": "adr",
+      "status": "active",
+      "updated": "2027-01-02",
+      "tags": [
+        "adr",
+        "kernel",
+        "lifecycle",
+        "services",
+        "visibility",
+        "generation"
+      ],
+      "summary": "Defines two-phase (staging-commit) publication of kernel services, install-transaction staging visibility, commit generations, batch failure-propagation boundaries, an explicit drop policy for pre-commit events, and declarative dependency-cycle rejection; fixes K1 (consumers activating while the provider is still LOADING) while preserving existing batch-rollback semantics.",
+      "related": [
+        "ADR-0008",
+        "ADR-0001-EN",
+        "CONV-RUNTIME-EN",
+        "R-006-EN",
+        "R-007-EN",
+        "R-009-EN"
+      ],
+      "path": "docs/adr/0008-kernel-service-lifecycle.en.md",
+      "hash": "2295d44129a49966ae1f31f264140b7dccfebab612f79aa7b2a5135257e4bb4a"
+    },
+    {
       "id": "CONSTRAINT-QQ-OFFICIAL-FACE-PC",
       "title": "约束台账：QQ 官方机器人原生小黄脸（0x14）客户端兼容性",
       "lang": "zh-CN",
