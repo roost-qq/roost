@@ -19,6 +19,36 @@ export const DEFAULT_ATTACHMENT_MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_FILE_TEXT_CHARS = 20_000;
 const MAX_REDIRECT_HOPS = 2;
 const BASE64_CHUNK = 0x8000;
+/** Hard stop for body reads/cancels past the fetch timeout (062 #57-08). */
+const READ_SAFETY_MS = 2_000;
+/** `reader.cancel()` races a bounded timer (R-009 §4 / R-010 §10 ≤200ms). */
+const DEFAULT_CANCEL_TIMEOUT_MS = 200;
+const DEFAULT_SHARE_TTL_MS = 60_000;
+const DEFAULT_SHARE_MAX_ENTRIES = 64;
+const DEFAULT_USAGE_TTL_MS = 600_000;
+const USAGE_LEDGER_MAX_ENTRIES = 1024;
+const CLAIMED_KEYS_MAX = 512;
+const USAGE_REF_ID_MAX = 256;
+
+/** Structured ownership identity for one inbound attachment usage (062 #57-07). */
+export interface AttachmentUsageIdentity { platform: string; botId: string; messageId: string; attachmentIndex: number }
+
+/**
+ * Collision-free usage refId: length-prefixed fields (R-006 — never bare
+ * concatenation), capped at the filestore refId limit; `undefined` means the
+ * identity is unusable and the caller must fall back to legacy behavior.
+ */
+export function attachmentUsageKey(input: AttachmentUsageIdentity): string | undefined {
+  for (const field of [input.platform, input.botId, input.messageId]) {
+    if (typeof field !== "string") return undefined;
+    if (field.length === 0) return undefined;
+  }
+  if (!Number.isSafeInteger(input.attachmentIndex)) return undefined;
+  if (input.attachmentIndex < 0) return undefined;
+  const { platform, botId, messageId, attachmentIndex } = input;
+  const key = `${platform.length}:${platform}:${botId.length}:${botId}:${messageId.length}:${messageId}:${attachmentIndex}`;
+  return key.length <= USAGE_REF_ID_MAX ? key : undefined;
+}
 
 export interface ResolvedAttachmentOptions { mode: AttachmentMode; hostAllowlist: readonly string[]; timeoutMs: number; maxImageBytes: number; maxFileBytes: number }
 
@@ -120,6 +150,20 @@ function discardBody(response: Response): void {
   try { response.body?.cancel().catch(() => undefined); } catch { /* body already gone */ }
 }
 
+/** Bounded `reader.cancel()`: never waits longer than `timeoutMs` (R-009 §4). */
+async function cancelBounded(reader: ReadableStreamDefaultReader<Uint8Array>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      reader.cancel().catch(() => undefined),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+    ]);
+  } catch { /* best-effort cleanup, errors swallowed */ }
+  finally { if (timer !== undefined) clearTimeout(timer); }
+}
+
+const READ_DEADLINE = new Error("read deadline");
+
 type RedirectPhase = { ok: true; response: Response } | { ok: false; reason: string };
 
 /** Manual redirect following; every hop is re-validated against the allowlist. */
@@ -150,32 +194,62 @@ function responseContentType(response: Response): string {
 
 type BodyResult = { ok: true; bytes: Uint8Array } | { ok: false; reason: string };
 
-/** Incremental body read that aborts as soon as the byte cap is exceeded. */
-async function readBodyCapped(input: { response: Response; maxBytes: number }): Promise<BodyResult> {
-  const body = input.response.body;
-  if (body === null) return { ok: false, reason: "empty body" };
-  const reader = body.getReader();
+/**
+ * Incremental body read that aborts as soon as the byte cap is exceeded and
+ * always ends bounded: reads race a deadline (even when the underlying stream
+ * ignores abort), and every exit path cancels the reader bounded (062 #57-08).
+ */
+/** Deadline promise with guaranteed timer cleanup; rejections are pre-caught. */
+function readDeadline(deadlineMs: number): { promise: Promise<never>; clear: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(READ_DEADLINE), Math.max(0, deadlineMs - Date.now()));
+  });
+  promise.catch(() => undefined);
+  return { promise, clear: () => { if (timer !== undefined) clearTimeout(timer); } };
+}
+
+async function readChunks(reader: ReadableStreamDefaultReader<Uint8Array>, maxBytes: number, deadline: Promise<never>): Promise<BodyResult> {
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
-    const read = await reader.read();
+    const read = await Promise.race([reader.read(), deadline]);
     if (read.done) return { ok: true, bytes: joinBytes({ chunks, total }) };
     total += read.value.byteLength;
-    if (total > input.maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      return { ok: false, reason: "content too large" };
-    }
+    if (total > maxBytes) return { ok: false, reason: "content too large" };
     chunks.push(read.value);
   }
 }
 
-/** Final-response gate: status, declared length, capped body read. */
-async function fetchValidated(input: { url: string; allowlist: readonly string[]; fetchImpl: typeof fetch; maxBytes: number; signal: AbortSignal }): Promise<DownloadResult> {
+async function readBodyCapped(input: { response: Response; maxBytes: number; deadlineMs: number; cancelTimeoutMs: number }): Promise<BodyResult> {
+  const body = input.response.body;
+  if (body === null) return { ok: false, reason: "empty body" };
+  const reader = body.getReader();
+  const deadline = readDeadline(input.deadlineMs);
+  try {
+    return await readChunks(reader, input.maxBytes, deadline.promise);
+  } catch (error) {
+    if (error === READ_DEADLINE) return { ok: false, reason: "timeout" };
+    throw error;
+  } finally {
+    deadline.clear();
+    await cancelBounded(reader, input.cancelTimeoutMs);
+  }
+}
+
+/** Final-response gate: status, declared length, capped body read. Every early exit cancels the body. */
+async function fetchValidated(input: { url: string; allowlist: readonly string[]; fetchImpl: typeof fetch; maxBytes: number; signal: AbortSignal; deadlineMs: number; cancelTimeoutMs: number }): Promise<DownloadResult> {
   const phase = await followRedirects({ url: input.url, allowlist: input.allowlist, fetchImpl: input.fetchImpl, signal: input.signal });
   if (!phase.ok) return phase;
-  if (!phase.response.ok) return { ok: false, reason: `http status ${phase.response.status}` };
-  if (contentLengthExceeds({ response: phase.response, maxBytes: input.maxBytes })) return { ok: false, reason: "content too large" };
-  const body = await readBodyCapped({ response: phase.response, maxBytes: input.maxBytes });
+  if (!phase.response.ok) {
+    discardBody(phase.response);
+    return { ok: false, reason: `http status ${phase.response.status}` };
+  }
+  if (contentLengthExceeds({ response: phase.response, maxBytes: input.maxBytes })) {
+    discardBody(phase.response);
+    return { ok: false, reason: "content too large" };
+  }
+  const body = await readBodyCapped({ response: phase.response, maxBytes: input.maxBytes, deadlineMs: input.deadlineMs, cancelTimeoutMs: input.cancelTimeoutMs });
   if (!body.ok) return body;
   return { ok: true, bytes: body.bytes, contentType: responseContentType(phase.response) };
 }
@@ -184,19 +258,31 @@ function isAbort(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
-/** Bounded in-memory download: manual redirect validation, content-length pre-check, incremental size cap; failures are URL-free reasons. */
-export async function downloadAttachment(input: { url: string; allowlist: readonly string[]; fetchImpl: typeof fetch; timeoutMs: number; maxBytes: number; signal?: AbortSignal }): Promise<DownloadResult> {
+/**
+ * Bounded in-memory download: manual redirect validation, content-length
+ * pre-check, incremental size cap; failures are URL-free reasons. The whole
+ * attempt races a hard deadline (`timeoutMs` + safety) so even fetches or
+ * streams that ignore abort signals cannot hang the caller (062 #57-08).
+ */
+export async function downloadAttachment(input: { url: string; allowlist: readonly string[]; fetchImpl: typeof fetch; timeoutMs: number; maxBytes: number; signal?: AbortSignal; cancelTimeoutMs?: number; safetyMs?: number }): Promise<DownloadResult> {
   if (input.signal?.aborted) return { ok: false, reason: "cancelled" };
+  const cancelTimeoutMs = input.cancelTimeoutMs ?? DEFAULT_CANCEL_TIMEOUT_MS;
+  const deadlineMs = Date.now() + input.timeoutMs + (input.safetyMs ?? READ_SAFETY_MS);
   const controller = new AbortController();
   const onOuterAbort = (): void => controller.abort();
   input.signal?.addEventListener("abort", onOuterAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), input.timeoutMs);
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<DownloadResult>((resolve) => {
+    deadlineTimer = setTimeout(() => resolve({ ok: false, reason: "timeout" }), Math.max(0, deadlineMs - Date.now()));
+  });
   try {
-    return await fetchValidated({ url: input.url, allowlist: input.allowlist, fetchImpl: input.fetchImpl, maxBytes: input.maxBytes, signal: controller.signal });
-  } catch (error) {
-    return { ok: false, reason: isAbort(error) ? "timeout or cancelled" : "download failed" };
+    const attempt = fetchValidated({ url: input.url, allowlist: input.allowlist, fetchImpl: input.fetchImpl, maxBytes: input.maxBytes, signal: controller.signal, deadlineMs, cancelTimeoutMs })
+      .catch((error) => ({ ok: false as const, reason: isAbort(error) ? "timeout or cancelled" : "download failed" }));
+    return await Promise.race([attempt, deadline]);
   } finally {
     clearTimeout(timer);
+    if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
     input.signal?.removeEventListener("abort", onOuterAbort);
   }
 }
@@ -259,21 +345,87 @@ function fileTextMime(input: { contentType: string }): string {
   return "text/plain";
 }
 
-export interface AttachmentResolverOptions { options: ResolvedAttachmentOptions; fetchImpl?: typeof fetch; filesStore?: () => FilesStoreService | undefined; log?: (...args: unknown[]) => void }
+export interface AttachmentResolverOptions { options: ResolvedAttachmentOptions; fetchImpl?: typeof fetch; filesStore?: () => FilesStoreService | undefined; log?: (...args: unknown[]) => void; now?: () => number; usageTtlMs?: number; shareTtlMs?: number; shareMaxEntries?: number; cancelTimeoutMs?: number }
 
-export interface AttachmentResolver extends AttachmentResolveService { dispose(): void }
+export interface AttachmentSharedResolveRequest { attachment: MessageAttachment; messageId: string; platform: string; botId: string; attachmentIndex: number; signal?: AbortSignal }
+
+export interface AttachmentResolver extends AttachmentResolveService {
+  dispose(): void;
+  /** Deduplicated resolution shared across consumers (062 #58-12). */
+  resolveShared(request: AttachmentSharedResolveRequest): Promise<AttachmentContent | undefined>;
+  /** Deterministic usage refId for a shared request (`undefined` = legacy). */
+  usageKeyOf(request: Omit<AttachmentSharedResolveRequest, "attachment" | "signal">): string | undefined;
+  /** Best-effort release of unclaimed usages of one message (062 #57-07). */
+  releaseMessageUsages(identity: { platform: string; botId: string; messageId: string }): Promise<number>;
+  /** Archive claims a usage after stamping so turn-end release skips it. */
+  claimUsage(usageKey: string): boolean;
+  /** Release TTL-expired unclaimed usages; returns the released count. */
+  sweepExpired(now?: number): Promise<number>;
+}
 
 const UNSUPPORTED_REASONS: Partial<Record<MessageAttachment["kind"], string>> = { voice: "voice input is not supported yet", video: "video input is not supported yet", other: "attachment type is not supported for model input" };
 
-interface ResolveRequest { attachment: MessageAttachment; messageId: string; signal?: AbortSignal }
+interface ResolveRequest { attachment: MessageAttachment; messageId: string; signal?: AbortSignal; usage?: AttachmentUsageIdentity }
+
+interface UsageLedgerEntry extends AttachmentUsageIdentity { key: string; ref: string; at: number }
 
 export function createAttachmentResolver(input: AttachmentResolverOptions): AttachmentResolver {
   const options = input.options;
   const fetchImpl = input.fetchImpl ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
   let disposed = false;
   const log = input.log ?? (() => {});
-  async function storePayload(payload: { bytes: Uint8Array; filename: string; contentType: string; messageId: string }): Promise<string | undefined> {
-    if (options.mode === "off" || payload.messageId.length === 0) return undefined;
+  const now = input.now ?? (() => Date.now());
+  const cancelTimeoutMs = input.cancelTimeoutMs ?? DEFAULT_CANCEL_TIMEOUT_MS;
+  const usageTtlMs = input.usageTtlMs ?? DEFAULT_USAGE_TTL_MS;
+  const shareTtlMs = input.shareTtlMs ?? DEFAULT_SHARE_TTL_MS;
+  const shareMaxEntries = input.shareMaxEntries ?? DEFAULT_SHARE_MAX_ENTRIES;
+  const usageLedger = new Map<string, UsageLedgerEntry>();
+  const claimedKeys = new Map<string, true>();
+  const shareInflight = new Map<string, Promise<AttachmentContent | undefined>>();
+  const shareCache = new Map<string, { content: AttachmentContent; at: number }>();
+  async function releaseUsageQuietly(entry: UsageLedgerEntry): Promise<boolean> {
+    const store = input.filesStore?.();
+    if (store === undefined) return false;
+    try {
+      await store.release({ ref: entry.ref, refKind: "message", refId: entry.key });
+      return true;
+    } catch (error) {
+      log("attachment usage release failed (kept for retry)", String(error instanceof Error ? error.message : error).slice(0, 120));
+      return false;
+    }
+  }
+  function rememberClaimed(key: string): void {
+    claimedKeys.set(key, true);
+    if (claimedKeys.size <= CLAIMED_KEYS_MAX) return;
+    const oldest = claimedKeys.keys().next().value;
+    if (oldest !== undefined) claimedKeys.delete(oldest);
+  }
+  async function enforceUsageLedgerCap(): Promise<void> {
+    while (usageLedger.size > USAGE_LEDGER_MAX_ENTRIES) {
+      const ordered = [...usageLedger.values()].sort((a, b) => a.at - b.at);
+      const victim = ordered[0];
+      if (victim === undefined) return;
+      await releaseUsageQuietly(victim);
+      usageLedger.delete(victim.key);
+    }
+  }
+  function rememberUsage(ref: string, usage: AttachmentUsageIdentity): void {
+    const key = attachmentUsageKey(usage);
+    if (key === undefined) return;
+    if (claimedKeys.has(key)) return;
+    usageLedger.set(key, { key, ref, at: now(), ...usage });
+    void enforceUsageLedgerCap();
+  }
+  async function retainForPayload(store: FilesStoreService, ref: string, payload: { messageId: string; usage?: AttachmentUsageIdentity }): Promise<void> {
+    const usageKey = payload.usage !== undefined ? attachmentUsageKey(payload.usage) : undefined;
+    const refId = usageKey ?? payload.messageId;
+    await store.retain({ ref, refKind: "message", refId });
+    if (usageKey !== undefined && payload.usage !== undefined) rememberUsage(ref, payload.usage);
+  }
+  const describeStoreError = (error: unknown): string => String(error instanceof Error ? error.message : error).slice(0, 120);
+  async function storePayload(payload: { bytes: Uint8Array; filename: string; contentType: string; messageId: string; usage?: AttachmentUsageIdentity }): Promise<string | undefined> {
+    if (options.mode === "off") return undefined;
+    if (payload.messageId.length === 0) return undefined;
     const store = input.filesStore?.();
     if (store === undefined) return undefined;
     try {
@@ -284,17 +436,17 @@ export function createAttachmentResolver(input: AttachmentResolverOptions): Atta
         contentType: payload.contentType,
         meta: { _v: 1, source: "qq-inbound", messageId: payload.messageId },
       });
-      await store.retain({ ref: put.ref, refKind: "message", refId: payload.messageId });
+      await retainForPayload(store, put.ref, payload);
       return put.ref;
     } catch (error) {
-      log("attachment store failed (continuing without ref)", String(error instanceof Error ? error.message : error).slice(0, 120));
+      log("attachment store failed (continuing without ref)", describeStoreError(error));
       return undefined;
     }
   }
   async function downloadFor(input: { payload: ResolveRequest; maxBytes: number }): Promise<DownloadResult> {
     const url = input.payload.attachment.url;
     if (url === undefined) return { ok: false, reason: "no validated url" };
-    return downloadAttachment({ url, allowlist: options.hostAllowlist, fetchImpl, timeoutMs: options.timeoutMs, maxBytes: input.maxBytes, signal: input.payload.signal });
+    return downloadAttachment({ url, allowlist: options.hostAllowlist, fetchImpl, timeoutMs: options.timeoutMs, maxBytes: input.maxBytes, signal: input.payload.signal, cancelTimeoutMs });
   }
   async function resolveImage(payload: ResolveRequest): Promise<AttachmentContent> {
     const download = await downloadFor({ payload, maxBytes: options.maxImageBytes });
@@ -306,7 +458,7 @@ export function createAttachmentResolver(input: AttachmentResolverOptions): Atta
     if (mime === undefined || looksLikeMarkup(download.bytes)) {
       return { status: "unsupported", kind: "image", reason: "content is not a supported image format" };
     }
-    const ref = await storePayload({ bytes: download.bytes, filename: payload.attachment.filename, contentType: mime, messageId: payload.messageId });
+    const ref = await storePayload({ bytes: download.bytes, filename: payload.attachment.filename, contentType: mime, messageId: payload.messageId, usage: payload.usage });
     return { status: "ok", kind: "image", mimeType: mime, dataUrl: `data:${mime};base64,${bytesToBase64(download.bytes)}`, bytes: download.bytes.byteLength, ...(ref !== undefined ? { ref } : {}) };
   }
   async function resolveFileText(payload: ResolveRequest): Promise<AttachmentContent> {
@@ -325,7 +477,7 @@ export function createAttachmentResolver(input: AttachmentResolverOptions): Atta
     if (extracted.status === "empty") return { status: "unsupported", kind: "file", reason: "no readable text content" };
     const bounded = truncateFileText({ text: extracted.text, maxChars: MAX_FILE_TEXT_CHARS });
     const mime = fileTextMime({ contentType: download.contentType });
-    const ref = await storePayload({ bytes: download.bytes, filename: payload.attachment.filename, contentType: mime, messageId: payload.messageId });
+    const ref = await storePayload({ bytes: download.bytes, filename: payload.attachment.filename, contentType: mime, messageId: payload.messageId, usage: payload.usage });
     return {
       status: "ok",
       kind: "file-text",
@@ -335,22 +487,99 @@ export function createAttachmentResolver(input: AttachmentResolverOptions): Atta
       ...(ref !== undefined ? { ref } : {}),
     };
   }
+  async function sweepExpiredUsages(at: number): Promise<number> {
+    const due = [...usageLedger.values()].filter((entry) => at - entry.at >= usageTtlMs);
+    let released = 0;
+    for (const entry of due) {
+      if (await releaseUsageQuietly(entry)) { usageLedger.delete(entry.key); released += 1; }
+    }
+    return released;
+  }
   function isResolvable(attachment: MessageAttachment | undefined | null): boolean {
     if (attachment === undefined || attachment === null) return false;
     if (typeof attachment !== "object") return false;
     return attachment.url !== undefined;
   }
+  async function resolveInternal(request: ResolveRequest): Promise<AttachmentContent | undefined> {
+    if (disposed || options.mode === "off") return undefined;
+    const attachment = request.attachment;
+    if (!isResolvable(attachment)) return undefined;
+    if (attachment.kind === "image") return resolveImage({ attachment, messageId: request.messageId, signal: request.signal, usage: request.usage });
+    if (attachment.kind === "file") return resolveFileText({ attachment, messageId: request.messageId, signal: request.signal, usage: request.usage });
+    return { status: "unsupported", kind: attachment.kind, reason: UNSUPPORTED_REASONS[attachment.kind] ?? "attachment type is not supported for model input" };
+  }
+  /** Fresh TTL-valid cache hit for a shared key, or `undefined` after eviction. */
+  function cachedShared(key: string): AttachmentContent | undefined {
+    const cached = shareCache.get(key);
+    if (cached === undefined) return undefined;
+    if (now() - cached.at < shareTtlMs) return cached.content;
+    shareCache.delete(key);
+    return undefined;
+  }
+  function trimShareCache(): void {
+    if (shareCache.size <= shareMaxEntries) return;
+    const oldest = shareCache.keys().next().value;
+    if (oldest !== undefined) shareCache.delete(oldest);
+  }
+  function startSharedResolve(key: string, identity: AttachmentUsageIdentity, request: AttachmentSharedResolveRequest): Promise<AttachmentContent | undefined> {
+    const pending = resolveInternal({ attachment: request.attachment, messageId: request.messageId, signal: request.signal, usage: identity }).then((content) => {
+      shareInflight.delete(key);
+      if (content === undefined) return undefined;
+      if (content.status !== "ok") return content;
+      shareCache.set(key, { content, at: now() });
+      trimShareCache();
+      return content;
+    }, () => {
+      shareInflight.delete(key);
+      return undefined;
+    });
+    shareInflight.set(key, pending);
+    return pending;
+  }
   return {
-    async resolve(request: ResolveRequest): Promise<AttachmentContent | undefined> {
-      if (disposed || options.mode === "off") return undefined;
-      const attachment = request.attachment;
-      if (!isResolvable(attachment)) return undefined;
-      if (attachment.kind === "image") return resolveImage({ attachment, messageId: request.messageId, signal: request.signal });
-      if (attachment.kind === "file") return resolveFileText({ attachment, messageId: request.messageId, signal: request.signal });
-      return { status: "unsupported", kind: attachment.kind, reason: UNSUPPORTED_REASONS[attachment.kind] ?? "attachment type is not supported for model input" };
+    resolve(request: ResolveRequest): Promise<AttachmentContent | undefined> {
+      return resolveInternal(request);
+    },
+    resolveShared(request: AttachmentSharedResolveRequest): Promise<AttachmentContent | undefined> {
+      if (disposed || options.mode === "off") return Promise.resolve(undefined);
+      const identity = { platform: request.platform, botId: request.botId, messageId: request.messageId, attachmentIndex: request.attachmentIndex };
+      const key = attachmentUsageKey(identity);
+      if (key === undefined) return resolveInternal({ attachment: request.attachment, messageId: request.messageId, signal: request.signal });
+      void sweepExpiredUsages(now());
+      const cached = cachedShared(key);
+      if (cached !== undefined) return Promise.resolve(cached);
+      const inflight = shareInflight.get(key);
+      if (inflight !== undefined) return inflight;
+      return startSharedResolve(key, identity, request);
+    },
+    usageKeyOf(request): string | undefined {
+      return attachmentUsageKey({ platform: request.platform, botId: request.botId, messageId: request.messageId, attachmentIndex: request.attachmentIndex });
+    },
+    async releaseMessageUsages(identity: { platform: string; botId: string; messageId: string }): Promise<number> {
+      await sweepExpiredUsages(now());
+      const due = [...usageLedger.values()].filter((entry) => entry.platform === identity.platform && entry.botId === identity.botId && entry.messageId === identity.messageId);
+      let released = 0;
+      for (const entry of due) {
+        if (await releaseUsageQuietly(entry)) { usageLedger.delete(entry.key); released += 1; }
+      }
+      return released;
+    },
+    claimUsage(usageKey: string): boolean {
+      rememberClaimed(usageKey);
+      const entry = usageLedger.get(usageKey);
+      if (entry === undefined) return false;
+      usageLedger.delete(usageKey);
+      return true;
+    },
+    async sweepExpired(at = now()): Promise<number> {
+      return sweepExpiredUsages(at);
     },
     dispose(): void {
       disposed = true;
+      usageLedger.clear();
+      claimedKeys.clear();
+      shareInflight.clear();
+      shareCache.clear();
     },
   };
 }

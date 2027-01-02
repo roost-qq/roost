@@ -11,6 +11,12 @@ import { markFtsDirty, MESSAGES_FTS_TABLE } from "./schema.js";
 import type { MessagesSweepResult } from "./types.js";
 const DAY_MS = 86_400_000;
 const DELETE_CHUNK = 400;
+const USAGE_REF_KIND_RE = /^[a-z][a-z0-9._-]{0,63}$/;
+const USAGE_REF_ID_RE = /^(?:[^\u0000-\u001f\u007f-\u009f]){1,256}$/;
+/** One releaseable usage coordinate harvested from deleted attachment rows (062). */
+export interface ReleasedAttachmentRef { ref: string; refKind: string; refId: string }
+export type ReleaseUsageRefs = (refs: readonly ReleasedAttachmentRef[]) => void;
+interface UsageSourceRow { file_ref: string | null; meta: string | null; external_id: string | null }
 export function chunked<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
   for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
@@ -19,32 +25,12 @@ export function chunked<T>(items: readonly T[], size: number): T[][] {
 export function placeholders(count: number): string {
   return Array.from({ length: count }, () => "?").join(", ");
 }
-export interface PruneRow {
-  seq: number;
-  id: string;
-  content_bytes: number;
-  created_at: number;
-}
-export interface PrunePlan {
-  removed: PruneRow[];
-  expiredByAge: number;
-  trimmedByEntries: number;
-  trimmedByBytes: number;
-  freedBytes: number;
-}
-interface PlanState {
-  removed: PruneRow[];
-  removedSeqs: Set<number>;
-  expiredByAge: number;
-  trimmedByEntries: number;
-  trimmedByBytes: number;
-}
+export interface PruneRow { seq: number; id: string; content_bytes: number; created_at: number }
+export interface PrunePlan { removed: PruneRow[]; expiredByAge: number; trimmedByEntries: number; trimmedByBytes: number; freedBytes: number }
+interface PlanState { removed: PruneRow[]; removedSeqs: Set<number>; expiredByAge: number; trimmedByEntries: number; trimmedByBytes: number }
 export interface SweepInput {
-  db: HostDatabase;
-  settings: ResolvedMessagesSettings;
-  now: number;
-  ftsAvailable: boolean;
-  dryRun: boolean;
+  db: HostDatabase; settings: ResolvedMessagesSettings; now: number;
+  ftsAvailable: boolean; dryRun: boolean; releaseRefs?: ReleaseUsageRefs;
 }
 function markRemoved(state: PlanState, row: PruneRow): void {
   if (state.removedSeqs.has(row.seq)) return;
@@ -105,6 +91,46 @@ function countAttachments(db: HostDatabase, rows: readonly PruneRow[]): number {
   }
   return total;
 }
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isStringMatch = (value: unknown, re: RegExp): value is string => typeof value === "string" && re.test(value);
+function usageFromMetaRecord(meta: string): { refKind: string; refId: string } | undefined {
+  try {
+    const parsed: unknown = JSON.parse(meta);
+    if (!isPlainRecord(parsed)) return undefined;
+    const usage = parsed.usage;
+    if (!isPlainRecord(usage)) return undefined;
+    if (!isStringMatch(usage.refKind, USAGE_REF_KIND_RE)) return undefined;
+    if (!isStringMatch(usage.refId, USAGE_REF_ID_RE)) return undefined;
+    return { refKind: usage.refKind, refId: usage.refId };
+  } catch { return undefined; }
+}
+function usageFromMeta(meta: string | null, externalId: string | null): { refKind: string; refId: string } | undefined {
+  if (meta !== null && meta.length > 0) {
+    const fromMeta = usageFromMetaRecord(meta);
+    if (fromMeta !== undefined) return fromMeta;
+  }
+  if (isStringMatch(externalId, USAGE_REF_ID_RE)) return { refKind: "message", refId: externalId };
+  return undefined;
+}
+/** Harvest releaseable FileRef coordinates from the attachment rows about to be deleted. */
+export function collectUsageRefs(db: HostDatabase, rows: readonly PruneRow[]): ReleasedAttachmentRef[] {
+  const out: ReleasedAttachmentRef[] = [];
+  for (const part of chunked(rows, DELETE_CHUNK)) {
+    const ids = part.map((row) => row.id);
+    const found = db.all<UsageSourceRow>(
+      `SELECT a.file_ref, a.meta, m.external_id FROM message_attachments a JOIN messages m ON m.id = a.message_id
+       WHERE a.message_id IN (${placeholders(ids.length)})`,
+      ids,
+    );
+    for (const row of found) {
+      if (row.file_ref === null) continue;
+      const usage = usageFromMeta(row.meta, row.external_id);
+      if (usage !== undefined) out.push({ ref: row.file_ref, ...usage });
+    }
+  }
+  return out;
+}
 function deleteChunk(db: HostDatabase, part: readonly PruneRow[], ftsAvailable: boolean): number {
   const seqs = part.map((row) => row.seq);
   const ids = part.map((row) => row.id);
@@ -112,16 +138,14 @@ function deleteChunk(db: HostDatabase, part: readonly PruneRow[], ftsAvailable: 
   db.run(`DELETE FROM message_attachments WHERE message_id IN (${placeholders(ids.length)})`, ids);
   return db.run(`DELETE FROM messages WHERE seq IN (${placeholders(seqs.length)})`, seqs).changes;
 }
-export function deleteRows(
-  db: HostDatabase,
-  rows: readonly PruneRow[],
-  ftsAvailable: boolean,
-): { deletedMessages: number; deletedAttachments: number } {
+export function deleteRows(db: HostDatabase, rows: readonly PruneRow[], ftsAvailable: boolean, releaseRefs?: ReleaseUsageRefs): { deletedMessages: number; deletedAttachments: number } {
   if (rows.length === 0) return { deletedMessages: 0, deletedAttachments: 0 };
   if (!ftsAvailable) markFtsDirty(db);
+  const usageRefs = releaseRefs !== undefined ? collectUsageRefs(db, rows) : [];
   const deletedAttachments = countAttachments(db, rows);
   let deletedMessages = 0;
   for (const part of chunked(rows, DELETE_CHUNK)) deletedMessages += deleteChunk(db, part, ftsAvailable);
+  if (releaseRefs !== undefined && usageRefs.length > 0) releaseRefs(usageRefs);
   return { deletedMessages, deletedAttachments };
 }
 function selectAllRows(db: HostDatabase): PruneRow[] {
@@ -132,7 +156,7 @@ export function sweepArchive(input: SweepInput): MessagesSweepResult {
   const plan = planSweep(rows, input.settings, input.now);
   const removedAttachments = input.dryRun
     ? countAttachments(input.db, plan.removed)
-    : deleteRows(input.db, plan.removed, input.ftsAvailable).deletedAttachments;
+    : deleteRows(input.db, plan.removed, input.ftsAvailable, input.releaseRefs).deletedAttachments;
   return Object.freeze({
     dryRun: input.dryRun,
     removedMessages: plan.removed.length,
@@ -147,10 +171,10 @@ interface RemoveCounts {
   removedMessages: number;
   removedAttachments: number;
 }
-interface IncrementalContext { db: HostDatabase; settings: ResolvedMessagesSettings; now: number; ftsAvailable: boolean; counts: RemoveCounts; }
+interface IncrementalContext { db: HostDatabase; settings: ResolvedMessagesSettings; now: number; ftsAvailable: boolean; counts: RemoveCounts; releaseRefs?: ReleaseUsageRefs }
 function removeRows(ctx: IncrementalContext, rows: readonly PruneRow[]): void {
   if (rows.length === 0) return;
-  const result = deleteRows(ctx.db, rows, ctx.ftsAvailable);
+  const result = deleteRows(ctx.db, rows, ctx.ftsAvailable, ctx.releaseRefs);
   ctx.counts.removedMessages += result.deletedMessages;
   ctx.counts.removedAttachments += result.deletedAttachments;
 }
@@ -186,13 +210,15 @@ function enforceBytesIncremental(ctx: IncrementalContext): void {
   removeRows(ctx, toRemove);
 }
 /** Incremental age/entry/byte enforcement called inside the append transaction. */
-export function enforceIncremental(
-  db: HostDatabase,
-  settings: ResolvedMessagesSettings,
-  now: number,
-  ftsAvailable: boolean,
-): { removedMessages: number; removedAttachments: number } {
-  const ctx: IncrementalContext = { db, settings, now, ftsAvailable, counts: { removedMessages: 0, removedAttachments: 0 } };
+export interface IncrementalInput {
+  db: HostDatabase;
+  settings: ResolvedMessagesSettings;
+  now: number;
+  ftsAvailable: boolean;
+  releaseRefs?: ReleaseUsageRefs;
+}
+export function enforceIncremental(input: IncrementalInput): { removedMessages: number; removedAttachments: number } {
+  const ctx: IncrementalContext = { ...input, counts: { removedMessages: 0, removedAttachments: 0 } };
   enforceAgeIncremental(ctx);
   enforceEntriesIncremental(ctx);
   enforceBytesIncremental(ctx);

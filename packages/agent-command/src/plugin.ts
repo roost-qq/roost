@@ -12,6 +12,7 @@ import {
   type AdapterBot,
   type AdapterCapabilities,
   type AiChatService,
+  type AttachmentResolveService,
   type ChatMessage,
   type ChatRequest,
   type ChatResponse,
@@ -24,7 +25,7 @@ import {
 } from "@roost/sdk";
 import { buildReplyMessage, splitReply, toPlainText, truncateReply } from "@roost/agent-core";
 import { resolveConfig, type AgentCommandConfig, type ResolvedConfig } from "./config.js";
-import { resolveTurnParts } from "./attachments.js";
+import { resolveTurnParts, type ReleasableResolver } from "./attachments.js";
 import { decideTrigger, type TriggerResult } from "./trigger.js";
 import { checkAccess, createGroupSwitchStore, isPrivileged, type ActorIdentity, type GroupSwitchStore, type GroupSwitchTarget } from "./access.js";
 import { buildChatMessages, buildSourceContext, resolveMessageScope } from "./context.js";
@@ -100,37 +101,24 @@ interface DropContext {
 }
 function hasTemplatePlaceholder(template: string): boolean { return template.includes("{platform}") || template.includes("{botId}"); }
 function substituteTemplate(input: { template: string; platform: string; botId: string }): string {
-  return input.template
-    .split("{platform}")
-    .join(input.platform)
-    .split("{botId}")
-    .join(input.botId);
+  return input.template.split("{platform}").join(input.platform).split("{botId}").join(input.botId);
 }
 function effectiveMaxTextLen(config: ResolvedConfig, capabilities: AdapterCapabilities | undefined): number {
   const capValue = capabilities?.maxTextLen;
   const capMax = typeof capValue === "number" && capValue > 0 ? Math.floor(capValue) : 2000;
   const configured = config.output.maxTextLen;
-  if (typeof configured === "number" && configured > 0) return Math.min(configured, capMax);
-  return capMax;
+  return typeof configured === "number" && configured > 0 ? Math.min(configured, capMax) : capMax;
 }
-function actorOf(message: Message): ActorIdentity {
-  return { id: message.sender?.id ?? "", platform: message.platform };
-}
-function switchTargetOf(message: Message): GroupSwitchTarget {
-  return { platform: message.platform, botAccount: message.botId, channelId: message.channel.id };
-}
-function isPrivateMessage(message: Message): boolean {
-  return message.channel?.type === "private";
-}
+const actorOf = (message: Message): ActorIdentity => ({ id: message.sender?.id ?? "", platform: message.platform });
+const switchTargetOf = (message: Message): GroupSwitchTarget => ({ platform: message.platform, botAccount: message.botId, channelId: message.channel.id });
+const isPrivateMessage = (message: Message): boolean => message.channel?.type === "private";
 function shouldQuoteChunk(input: { source: Message; quote: boolean; index: number }): boolean {
   const isGroup = input.source.channel?.type === "group";
   const hasSourceId = typeof input.source.id === "string" && input.source.id.length > 0;
   if (isGroup && hasSourceId) return true;
   return input.quote && input.index === 0;
 }
-function originOf(message: Message): SessionOrigin {
-  return { platform: message.platform, botAccount: message.botId, channelId: message.channel.id, senderId: message.sender?.id };
-}
+const originOf = (message: Message): SessionOrigin => ({ platform: message.platform, botAccount: message.botId, channelId: message.channel.id, senderId: message.sender?.id });
 function pickModel(input: { result: ChatResponse; configured: string | undefined }): string | null {
   if (input.result.model !== undefined) return input.result.model;
   return input.configured ?? null;
@@ -204,25 +192,20 @@ class AgentCommandRuntime {
     this.metrics.inc("received");
     const message = raw as Message;
     if (!message || typeof message !== "object") { this.metrics.incIgnored("invalid"); return; }
-    let scopeId: string;
     try {
-      scopeId = resolveMessageScope(message, this.config.scopePolicy);
+      const scopeId = resolveMessageScope(message, this.config.scopePolicy);
+      this.enqueue(scopeId, () => this.handleMessage(message, scopeId));
     } catch (error) {
       this.metrics.incIgnored("invalid");
       this.log("error", { op: "scope", error: summarizeError(error, this.config.secrets) });
-      return;
     }
-    this.enqueue(scopeId, () => this.handleMessage(message, scopeId));
   }
   private enqueue(scopeId: string, task: () => Promise<void>): void {
     const previous = this.queues.get(scopeId) ?? Promise.resolve();
     const run = previous.then(task, task);
-    const tail = run.then(
-      () => undefined,
-      (error) => {
-        this.log("task-error", { scopeId, error: summarizeError(error, this.config.secrets) });
-      },
-    );
+    const tail = run.then(() => undefined, (error) => {
+      this.log("task-error", { scopeId, error: summarizeError(error, this.config.secrets) });
+    });
     this.queues.set(scopeId, tail);
     this.tails.add(tail);
     void tail.finally(() => {
@@ -239,9 +222,7 @@ class AgentCommandRuntime {
     const botId = typeof message.botId === "string" ? message.botId : "";
     const configured = this.config.adapterService;
     if (configured) {
-      const name = hasTemplatePlaceholder(configured)
-        ? substituteTemplate({ template: configured, platform, botId })
-        : configured;
+      const name = hasTemplatePlaceholder(configured) ? substituteTemplate({ template: configured, platform, botId }) : configured;
       return this.ctx.get<AdapterBot>(name);
     }
     if (botId.length > 0) {
@@ -255,9 +236,7 @@ class AgentCommandRuntime {
     const botId = typeof message.botId === "string" ? message.botId : "";
     const configured = this.config.capabilitiesService;
     if (configured) {
-      const name = hasTemplatePlaceholder(configured)
-        ? substituteTemplate({ template: configured, platform, botId })
-        : configured;
+      const name = hasTemplatePlaceholder(configured) ? substituteTemplate({ template: configured, platform, botId }) : configured;
       return this.ctx.get<AdapterCapabilities>(name);
     }
     if (botId.length > 0) {
@@ -358,29 +337,32 @@ class AgentCommandRuntime {
     };
   }
   private pendingUserEntry(turn: TurnContext): SessionEntry {
-    return {
-      id: `pending:${turn.message.id}:${turn.scopeId}`,
-      scopeId: turn.scopeId,
-      seq: 0,
-      at: this.config.now(),
-      ...this.userInput(turn),
-    };
+    return { id: `pending:${turn.message.id}:${turn.scopeId}`, scopeId: turn.scopeId, seq: 0, at: this.config.now(), ...this.userInput(turn) };
   }
   private async runTurn(turn: TurnContext): Promise<void> {
-    const history = await this.readHistory(turn);
-    if (!history) return;
-    const messages = buildChatMessages(this.config.systemPrompt, history, this.pendingUserEntry(turn), {
-      sourceContext: this.config.sourceContext.enabled ? buildSourceContext({ message: turn.message, template: this.config.sourceContext.template }) : undefined,
-    });
-    // Task 044: current-turn attachments become multimodal parts on the last
-    // (current) user message only; history/storage/logs keep text placeholders.
-    await this.attachTurnParts(turn, messages);
-    if (this.disposed) {
-      this.ignore({ reason: "disposed", message: turn.message });
-      return;
+    try {
+      const history = await this.readHistory(turn);
+      if (!history) return;
+      const messages = buildChatMessages(this.config.systemPrompt, history, this.pendingUserEntry(turn), {
+        sourceContext: this.config.sourceContext.enabled ? buildSourceContext({ message: turn.message, template: this.config.sourceContext.template }) : undefined,
+      });
+      // Task 044: current-turn attachments become multimodal parts on the last
+      // (current) user message only; history/storage/logs keep text placeholders.
+      await this.attachTurnParts(turn, messages);
+      if (this.disposed) {
+        this.ignore({ reason: "disposed", message: turn.message });
+        return;
+      }
+      const result = await this.callModel(turn, messages);
+      await this.finishTurn(turn, result);
+    } finally {
+      // 062 #57-07: unclaimed inbound-attachment usages of this message are
+      // released when the turn ends; archive-claimed usages are kept.
+      this.releaseTurnUsages(turn);
     }
-    const result = await this.callModel(turn, messages);
-    if (!result) return;
+  }
+  private async finishTurn(turn: TurnContext, result: ChatResponse | undefined): Promise<void> {
+    if (result === undefined) return;
     if (this.disposed) {
       this.ignore({ reason: "disposed", message: turn.message });
       return;
@@ -394,15 +376,14 @@ class AgentCommandRuntime {
     if (!delivery.delivered) return;
     await this.appendTurn(turn, result, delivery.content);
   }
+  private releaseTurnUsages(turn: TurnContext): void {
+    const resolver = this.ctx.get<AttachmentResolveService>(CONTRACTS.attachmentResolve) as (AttachmentResolveService & ReleasableResolver) | undefined;
+    if (resolver?.releaseMessageUsages === undefined) return;
+    void resolver.releaseMessageUsages({ platform: turn.message.platform, botId: turn.message.botId, messageId: turn.message.id }).catch(() => undefined);
+  }
   private async attachTurnParts(turn: TurnContext, messages: ChatMessage[]): Promise<void> {
     try {
-      const resolved = await resolveTurnParts({
-        ctx: this.ctx,
-        message: turn.message,
-        config: this.config.attachments,
-        log: this.log,
-        messageId: turn.message.id,
-      });
+      const resolved = await resolveTurnParts({ ctx: this.ctx, message: turn.message, config: this.config.attachments, log: this.log, messageId: turn.message.id });
       if (resolved === undefined) return;
       const current = messages[messages.length - 1];
       if (current === undefined || current.role !== "user") return;
@@ -445,9 +426,7 @@ class AgentCommandRuntime {
   }
   private async callStream(ai: AiChatService, request: ChatRequest): Promise<ChatResponse> {
     let streamed = "";
-    const response = await ai.chatStream(request, (delta) => {
-      streamed += delta;
-    });
+    const response = await ai.chatStream(request, (delta) => { streamed += delta; });
     const result: ChatResponse = { content: response.content || streamed };
     if (response.model !== undefined) result.model = response.model;
     if (response.finishReason !== undefined) result.finishReason = response.finishReason;
@@ -512,9 +491,8 @@ class AgentCommandRuntime {
   }
   private async pace(scopeId: string): Promise<void> {
     const interval = this.config.output.minIntervalMs;
-    if (interval <= 0) return;
     const last = this.lastSendAt.get(scopeId);
-    if (last === undefined) return;
+    if (interval <= 0 || last === undefined) return;
     const wait = interval - (this.config.now() - last);
     if (wait <= 0) return;
     this.metrics.inc("rateLimited");
@@ -530,16 +508,14 @@ class AgentCommandRuntime {
     }
     this.log(context.event, fields);
   }
+  private droppedChunk(context: ChunkContext): { outcome: "dropped" } {
+    this.dropRemaining({ ...context, event: "send-dropped" });
+    return { outcome: "dropped" };
+  }
   private async sendChunk(context: ChunkContext): Promise<{ outcome: "sent" | "failed" | "dropped"; payload?: Record<string, unknown> }> {
-    if (this.disposed) {
-      this.dropRemaining({ ...context, event: "send-dropped" });
-      return { outcome: "dropped" };
-    }
+    if (this.disposed) return this.droppedChunk(context);
     await this.pace(context.request.scopeId);
-    if (this.disposed) {
-      this.dropRemaining({ ...context, event: "send-dropped" });
-      return { outcome: "dropped" };
-    }
+    if (this.disposed) return this.droppedChunk(context);
     const replyMessage = buildReplyMessage({
       source: context.request.source,
       botId: context.request.source.botId,

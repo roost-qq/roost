@@ -8,6 +8,7 @@
 import type { Context } from "@roost/kernel";
 import {
   CONTRACTS,
+  isFileRef,
   matchesIdentity,
   type AttachmentContent,
   type AttachmentResolveService,
@@ -219,11 +220,25 @@ function decodeImageContent(content: Extract<AttachmentContent, { status: "ok"; 
   if (!bytes.ok) return bytes;
   return validateImage(bytes.value, mime.value.declaredMime, mime.value.declaredFormat, config.thresholds);
 }
+type SharedResolverLike = AttachmentResolveService & {
+  resolveShared?(request: { attachment: MessageAttachment; messageId: string; platform: string; botId: string; attachmentIndex: number; signal?: AbortSignal }): Promise<AttachmentContent | undefined>;
+};
+
+/** One resolve call through the shared path when available, else the plain contract. */
+function resolveCall(shared: SharedResolverLike, input: { attachment: MessageAttachment; messageId: string; platform: string; botId: string; attachmentIndex: number; signal: AbortSignal }): Promise<AttachmentContent | undefined> {
+  if (shared.resolveShared !== undefined) {
+    return shared.resolveShared({ attachment: input.attachment, messageId: input.messageId, platform: input.platform, botId: input.botId, attachmentIndex: input.attachmentIndex, signal: input.signal });
+  }
+  return shared.resolve({ attachment: input.attachment, messageId: input.messageId, signal: input.signal });
+}
+
 function resolveBounded(input: {
   resolver: AttachmentResolveService; attachment: MessageAttachment; messageId: string;
+  platform: string; botId: string; attachmentIndex: number;
   timeoutMs: number; signal: AbortSignal;
 }): Promise<AttachmentContent | undefined> {
   if (input.signal.aborted) return Promise.resolve(undefined);
+  const call = (): Promise<AttachmentContent | undefined> => resolveCall(input.resolver as SharedResolverLike, input);
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
@@ -236,13 +251,39 @@ function resolveBounded(input: {
   });
   abortPromise.catch(() => {});
   timeoutPromise.catch(() => {});
-  const call = Promise.resolve().then(() => input.resolver.resolve({ attachment: input.attachment, messageId: input.messageId, signal: controller.signal }));
-  const settled = Promise.race([call, timeoutPromise, abortPromise]);
+  const settled = Promise.race([call(), timeoutPromise, abortPromise]);
   return settled.catch(() => undefined).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
     if (onAbort !== undefined) input.signal.removeEventListener("abort", onAbort);
   });
 }
+/** Kernel event consumed by messages-builtin to stamp resolved FileRefs (062). */
+const ATTACHMENT_RESOLVED_EVENT = "attachment.resolved";
+
+/**
+ * Notify the archive that this inbound attachment now has a persisted FileRef
+ * (062 #57-07): payload carries identity + ref + usage coordinates only — no
+ * URL, no bytes, no raw sender id (R-009).
+ */
+function emitResolvedRef(input: {
+  ctx: Context; message: ParsedMessage; index: number;
+  content: Extract<AttachmentContent, { status: "ok"; kind: "image" }>;
+  resolver: AttachmentResolveService;
+}): void {
+  if (!isFileRef(input.content.ref)) return;
+  const shared = input.resolver as AttachmentResolveService & {
+    usageKeyOf?(request: { platform: string; botId: string; messageId: string; attachmentIndex: number }): string | undefined;
+  };
+  const usageKey = shared.usageKeyOf?.({ platform: input.message.platform, botId: input.message.botId, messageId: input.message.id, attachmentIndex: input.index });
+  try {
+    input.ctx.emit(ATTACHMENT_RESOLVED_EVENT, {
+      platform: input.message.platform, botId: input.message.botId, messageId: input.message.id, attachmentIndex: input.index,
+      ref: input.content.ref, kind: "image",
+      ...(usageKey !== undefined ? { usage: { refKind: "message", refId: usageKey } } : {}),
+    });
+  } catch { /* emission never affects collection */ }
+}
+
 export function createStickerCollector(deps: StickerCollectorDeps): StickerCollector {
   const { ctx, host, config, index, runExclusive } = deps;
   const pending = new Set<Promise<void>>();
@@ -290,11 +331,13 @@ export function createStickerCollector(deps: StickerCollectorDeps): StickerColle
     if (store === undefined) return fail("no_store");
     const content = await resolveBounded({
       resolver, attachment: candidate.attachment, messageId: message.id,
+      platform: message.platform, botId: message.botId, attachmentIndex: candidate.index,
       timeoutMs: config.resolveTimeoutMs, signal: abort.signal,
     });
     if (content === undefined) return fail("resolve_failed");
     if (content.status !== "ok") return fail("unsupported");
     if (content.kind !== "image") return fail("not_image");
+    emitResolvedRef({ ctx, message, index: candidate.index, content, resolver });
     const decoded = decodeImageContent(content, config);
     if (!decoded.ok) return decoded;
     const sha256 = host.sha256(decoded.value.bytes).toLowerCase();
