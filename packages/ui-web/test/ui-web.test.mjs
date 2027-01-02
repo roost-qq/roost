@@ -5,8 +5,9 @@ import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createUiWebServer, createSandboxSession, UiWebError } from "../src/index.ts";
+import { createSandboxSession, UiWebError } from "../src/index.ts";
 import { assertJsonMediaType } from "../src/server.ts";
+import { startTestServer } from "./helpers.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const assetsDir = join(here, "..", "assets");
@@ -16,7 +17,7 @@ const SECRET_PROBES = ["sandbox-local-fake-key", "real-secret-key", "Bearer "];
 async function withServer(options, fn) {
   const session = await createSandboxSession({ script: (request) => `reply:${request.lastUserText}` });
   const logs = [];
-  const server = await createUiWebServer({
+  const server = await startTestServer({
     runtime: session.runtime,
     port: 0,
     assetsDir,
@@ -285,7 +286,7 @@ test("SSE clients are independent and cleaned up on disconnect; heartbeat is bou
 
 test("server.close() is idempotent, destroys connections and stops serving", async () => {
   const session = await createSandboxSession({});
-  const server = await createUiWebServer({ runtime: session.runtime, port: 0, assetsDir });
+  const server = await startTestServer({ runtime: session.runtime, port: 0, assetsDir });
   const url = server.url;
   await server.close();
   await server.close();

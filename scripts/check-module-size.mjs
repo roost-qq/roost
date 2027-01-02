@@ -15,6 +15,10 @@ const BUDGET_KEYS = ["maxSrcLines", "maxFiles", "maxExports"];
 const BASELINE_PATH = "scripts/budget-baseline.json";
 const GIT_TIMEOUT_MS = 15000;
 const GIT_MAX_BUFFER = 1024 * 1024;
+const TIGHT_RATIO = 0.05;
+const TIGHT_MIN_LINES = 80;
+const TIGHT_FILE_ROOM = 1;
+const TIGHT_EXPORT_ROOM = 2;
 
 function walk(dir, predicate, out = []) {
   if (!existsSync(dir)) return out;
@@ -461,30 +465,43 @@ function enforceBudgetBaseline(input) {
   }
 }
 
-function checkPackage(input) {
+function measurePackage(input) {
   const { root, packageDir, violations, api, baseline } = input;
   const srcDir = join(root, "packages", packageDir, "src");
-  if (!existsSync(srcDir)) return;
+  if (!existsSync(srcDir)) return null;
   const files = walk(srcDir, (full) => full.endsWith(".ts"));
   const srcLines = files.reduce((sum, file) => sum + countLines(readFileSync(file, "utf8")), 0);
   const indexFile = join(srcDir, "index.ts");
   const exportsCount = existsSync(indexFile) ? countExports(readFileSync(indexFile, "utf8"), api) : 0;
   const budget = loadBudget(root, packageDir, defaultBudget(packageDir), violations);
   enforceBudgetBaseline({ root, packageDir, budget, baseline, violations });
+  return { packageDir, srcLines, files: files.length, exports: exportsCount, budget };
+}
+
+function pushBudgetViolations(detail, violations) {
+  const { packageDir, srcLines, files, exports: exportsCount, budget } = detail;
   if (srcLines > budget.maxSrcLines) {
     violations.push(`packages/${packageDir}: srcLines ${srcLines} > budget ${budget.maxSrcLines}`);
   }
-  if (files.length > budget.maxFiles) {
-    violations.push(`packages/${packageDir}: files ${files.length} > budget ${budget.maxFiles}`);
+  if (files > budget.maxFiles) {
+    violations.push(`packages/${packageDir}: files ${files} > budget ${budget.maxFiles}`);
   }
   if (exportsCount > budget.maxExports) {
     violations.push(`packages/${packageDir}: exports ${exportsCount} > budget ${budget.maxExports}`);
   }
 }
 
-export function run(options = {}) {
+function checkPackage(input) {
+  const detail = measurePackage(input);
+  if (!detail) return null;
+  pushBudgetViolations(detail, input.violations);
+  return detail;
+}
+
+function evaluate(options = {}) {
   const root = options.root ? resolve(options.root) : defaultRoot;
   const violations = [];
+  const details = [];
   const api = new API();
   try {
     const packageDirs = listPackageDirs(root);
@@ -494,23 +511,92 @@ export function run(options = {}) {
       compareBaselines(current.raw, baseBaseline, packageDirs, violations);
     }
     for (const packageDir of packageDirs) {
-      checkPackage({ root, packageDir, violations, api, baseline: current.baseline });
+      const detail = checkPackage({ root, packageDir, violations, api, baseline: current.baseline });
+      if (detail) details.push(detail);
     }
   } finally {
     api.close();
   }
-  return { name: "module-size", ok: violations.length === 0, violations };
+  return { result: { name: "module-size", ok: violations.length === 0, violations }, details };
+}
+
+function formatSigned(value) {
+  return value >= 0 ? `+${value}` : `${value}`;
+}
+
+function tightLineLimit(maxSrcLines) {
+  return Math.max(TIGHT_MIN_LINES, Math.ceil(maxSrcLines * TIGHT_RATIO));
+}
+
+function toReportRow(detail) {
+  const { packageDir, srcLines, files, exports: exportsCount, budget } = detail;
+  const lineRoom = budget.maxSrcLines - srcLines;
+  const fileRoom = budget.maxFiles - files;
+  const exportRoom = budget.maxExports - exportsCount;
+  const tight =
+    lineRoom <= tightLineLimit(budget.maxSrcLines) ||
+    fileRoom <= TIGHT_FILE_ROOM ||
+    exportRoom <= TIGHT_EXPORT_ROOM;
+  return {
+    packageDir,
+    srcLines,
+    maxSrcLines: budget.maxSrcLines,
+    lineRoom,
+    files,
+    maxFiles: budget.maxFiles,
+    fileRoom,
+    exports: exportsCount,
+    maxExports: budget.maxExports,
+    exportRoom,
+    tight,
+  };
+}
+
+function compareReportRows(a, b) {
+  if (a.lineRoom !== b.lineRoom) return a.lineRoom - b.lineRoom;
+  if (a.packageDir < b.packageDir) return -1;
+  if (a.packageDir > b.packageDir) return 1;
+  return 0;
+}
+
+function formatReportRow(row) {
+  const tag = row.tight ? "[TIGHT]" : "       ";
+  return (
+    `  ${tag} ${row.packageDir.padEnd(30)} src ${String(row.srcLines).padStart(4)}/${row.maxSrcLines}(${formatSigned(row.lineRoom)})` +
+    `  files ${row.files}/${row.maxFiles}(${formatSigned(row.fileRoom)})` +
+    `  exports ${row.exports}/${row.maxExports}(${formatSigned(row.exportRoom)})`
+  );
+}
+
+const REPORT_HEADER =
+  "模块预算报表（src 余量升序；[TIGHT]=行余量<=5%(至少80行) 或 文件余量<=1 或 导出余量<=2）：";
+
+function formatReportRows(details) {
+  return [REPORT_HEADER, ...details.map(toReportRow).sort(compareReportRows).map(formatReportRow)];
+}
+
+export function run(options = {}) {
+  return evaluate(options).result;
+}
+
+export function runReport(options = {}) {
+  const { result, details } = evaluate(options);
+  return { result, report: formatReportRows(details) };
+}
+
+export function formatCliOutput(input) {
+  const { result, reportLines = [], json = false } = input;
+  if (json) return `${JSON.stringify({ ok: result.ok, checks: [result] }, null, 2)}\n`;
+  const head = result.ok ? ["check:module-size ok"] : result.violations;
+  return `${[...head, ...reportLines].join("\n")}\n`;
 }
 
 function main() {
-  const result = run();
-  if (process.argv.includes("--json")) {
-    process.stdout.write(`${JSON.stringify({ ok: result.ok, checks: [result] }, null, 2)}\n`);
-  } else if (result.ok) {
-    process.stdout.write("check:module-size ok\n");
-  } else {
-    for (const violation of result.violations) process.stdout.write(`${violation}\n`);
-  }
+  const { result, details } = evaluate();
+  const json = process.argv.includes("--json");
+  const report = process.argv.includes("--report");
+  const reportLines = report && !json ? formatReportRows(details) : [];
+  process.stdout.write(formatCliOutput({ result, reportLines, json }));
   process.exit(result.ok ? 0 : 1);
 }
 

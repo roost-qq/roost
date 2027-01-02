@@ -35,6 +35,31 @@ export const FIX = {
 
 export const C = FILE_ERROR_CODES;
 
+/**
+ * Bounded waits for concurrency/lifecycle tests. Each limit is well below the
+ * node:test 20s per-test timeout while leaving room for CPU contention under
+ * coverage or parallel runs (pre-fix values were 3000/4000/2000ms).
+ */
+export const WAIT_LIMITS = {
+  pollTimeoutMs: 8000,
+  disposeTimeoutMs: 8000,
+  streamReadTimeoutMs: 5000,
+};
+
+export function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Polls `check` every 10ms; returns false once `timeoutMs` elapses (always bounded). */
+export async function pollUntil(check, timeoutMs = WAIT_LIMITS.pollTimeoutMs) {
+  const start = Date.now();
+  while (!check()) {
+    if (Date.now() - start > timeoutMs) return false;
+    await sleep(10);
+  }
+  return true;
+}
+
 export function makeTempDir(label = "roost-fs") {
   return mkdtempSync(join(tmpdir(), `${label}-`));
 }
